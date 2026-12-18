@@ -29,8 +29,9 @@ export function liftDetails(t: OpsTarget): string {
 
 const ORDER_KEY = 'plan-des-pistes:rangement';
 
+/** Rangement des listes : par secteur, sauf si on a choisi « par type ». */
 export function loadOrder(): ListOrder {
-  return localStorage.getItem(ORDER_KEY) === 'secteur' ? 'secteur' : 'type';
+  return localStorage.getItem(ORDER_KEY) === 'type' ? 'type' : 'secteur';
 }
 
 /** Menu « Ranger par : type / secteur » (mémorisé). */

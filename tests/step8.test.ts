@@ -13,6 +13,7 @@ import {
   opsTargets,
   type OpsFeatureLike,
   pointAt,
+  sectorNames,
   sectorsOf,
   statusLabel,
   trackedTargets,
@@ -133,8 +134,12 @@ describe('mise en page des écrans', () => {
     expect(decodeLayout('n’importe quoi')).toBeUndefined();
     const n = normalizeLayout({ blocks: { list: { x: 95, w: 30, h: 200, scale: 9 } }, list: { columns: 7 } });
     expect(n.blocks.list).toMatchObject({ x: 70, w: 30, h: 100, scale: 3 });
-    expect(n.list.columns).toBe(4);
+    expect(n.list.columns).toBe(6);
     expect(defaultLayout(false).blocks.list.show).toBe(false);
+    // Colonnes automatiques par défaut, rangement par secteur, choix des pistes listées gardé.
+    expect(defaultLayout().list).toMatchObject({ columns: 0, order: 'secteur', hidden: [] });
+    const h = decodeLayout(encodeLayout({ ...l, list: { ...l.list, hidden: ['pistes:Lac', 3 as never] } }))!;
+    expect(h.list.hidden).toEqual(['pistes:Lac']);
   });
 
   it('l’adresse de l’écran porte la mise en page et le mode « aménager »', () => {
@@ -234,5 +239,40 @@ describe('plan des secteurs (impression)', () => {
     expect(pieces[1].rotation).toBe(0);
     expect(pieces[2].rotation).toBeGreaterThan(0);
     for (const p of pieces) expect(p.width * p.aspect).toBeLessThan(0.7);
+  });
+});
+
+describe('secteurs préréglés (Téchous, Lac, Céciré)', () => {
+  const seeds = [
+    { name: 'Téchous', lifts: ['Téchous'] },
+    { name: 'Lac', lifts: ['Lac'] },
+    { name: 'Céciré', lifts: ['Céciré Express'] },
+  ];
+  const features: OpsFeatureLike[] = [
+    line('l1', 'lifts', 'platter', [[10, 0], [10, 1]], 'Techous'),
+    line('l2', 'lifts', 'chair_lift', [[5, 0], [5, 1]], 'Lac'),
+    line('l3', 'lifts', 'chair_lift', [[0, 0], [0, 1]], 'Céciré express'),
+    line('p1', 'pistes', 'blue', [[9, 0], [9, 1]], 'Coumes'),
+    line('p2', 'pistes', 'red', [[4.5, 0], [4.5, 1]], 'Sarnailles'),
+    line('p3', 'pistes', 'black', [[1, 0], [1, 1]], 'Gouron'),
+    line('p4', 'pistes', 'green', [[1, 0], [1, 1]], 'Biches', { sector: 'Lac' }),
+  ];
+  it('chaque piste va dans le secteur de la remontée la plus proche, dans l’ordre de la station', () => {
+    const t = opsTargets(features, undefined, seeds);
+    const sec = (n: string) => t.find((x) => x.name === n)?.sector;
+    expect([sec('Coumes'), sec('Sarnailles'), sec('Gouron'), sec('Techous')]).toEqual(['Téchous', 'Lac', 'Céciré', 'Téchous']);
+    // Choisi à la main dans la fiche : passe avant le calcul.
+    expect(sec('Biches')).toBe('Lac');
+    expect(bySector(t).map((g) => g.sector)).toEqual(['Téchous', 'Lac', 'Céciré']);
+    expect(sectorNames(features, seeds)).toEqual(['Téchous', 'Lac', 'Céciré']);
+  });
+  it('une zone « Secteur » dessinée passe avant les secteurs préréglés', () => {
+    const t = opsTargets([...features, square('s', 8.5, 'Plateau')], undefined, seeds);
+    expect(t.find((x) => x.name === 'Coumes')?.sector).toBe('Plateau');
+  });
+  it('taille des bulles des remontées réglée à part', () => {
+    expect(normalizeOps({ size: 2 }).liftSize).toBe(2);
+    expect(normalizeOps({ size: 2, liftSize: 0.6 }).liftSize).toBe(0.6);
+    expect(normalizeOps({ liftSize: 99 }).liftSize).toBe(3);
   });
 });

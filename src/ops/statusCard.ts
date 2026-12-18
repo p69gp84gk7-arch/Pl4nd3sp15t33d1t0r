@@ -3,7 +3,7 @@
  * choix du statut (onglet « Ouverture des pistes ») ou simple information (écran de diffusion).
  */
 import { button, el } from '../ui/dom';
-import { statusImg } from './bubbles';
+import { shapeOf, statusImg } from './bubbles';
 import type { OpsModel } from './opsModel';
 import { STATUS_ORDER, statusOf, statusLabel } from './status';
 import { liftDetails, targetMark } from './targetUi';
@@ -56,7 +56,7 @@ export class StatusCard {
     const info = el(
       'p',
       { class: 'ops-card-info' },
-      statusImg(status, 20),
+      statusImg(status, 20, shapeOf(t)),
       ` ${statusLabel(status, t.family)}`,
       st?.since ? ` depuis ${hhmm(st.since)}` : '',
       el('small', {}, `${liftDetails(t)}${t.sector ? ` · ${t.sector}` : ''}`),
@@ -69,7 +69,7 @@ export class StatusCard {
       for (const s of STATUS_ORDER) {
         const label = statusLabel(s, t.family);
         const b = button('', label, () => this.model.setStatus([key], s), s === status ? 'ops-choice on' : 'ops-choice');
-        b.append(statusImg(s, 26), el('span', {}, label));
+        b.append(statusImg(s, 26, shapeOf(t)), el('span', {}, label));
         choices.append(b);
       }
       const more = el(

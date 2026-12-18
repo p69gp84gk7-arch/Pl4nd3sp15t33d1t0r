@@ -8,7 +8,7 @@ import type { Cadrage } from '../ui/viewSection';
 import { button, el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
 import { SubTabs } from '../ui/subTabs';
-import { type BubbleLayer, statusImg } from './bubbles';
+import { type BubbleLayer, shapeOf, statusImg } from './bubbles';
 import type { OpsModel } from './opsModel';
 import { diagnoseSheet, isSheetUrl, sheetBackups, sheetUrlProblem } from './sheet';
 import SHEET_SCRIPT from '../../docs/registre-google-sheet.gs?raw';
@@ -30,6 +30,7 @@ import {
   statusText,
   openPercent,
 } from './status';
+import { FullList } from './fullList';
 import { liftDetails, loadOrder, orderSelect, sectionTitle, targetMark } from './targetUi';
 
 export interface OpsPanelDeps {
@@ -74,6 +75,7 @@ export class OpsPanel {
   private search = el('input', { type: 'search', placeholder: 'Chercher une piste, une remontée, un secteur…', class: 'ops-search' });
   private openKey: string | undefined;
   private order: ListOrder = loadOrder();
+  private full: FullList | undefined;
   private logList = el('div', { class: 'ops-log' });
   private screenList = el('div', { class: 'ops-screens' });
   private syncStatus = el('p', { class: 'status' });
@@ -135,6 +137,16 @@ export class OpsPanel {
       this.title,
       el('h2', {}, 'Pistes et remontées suivies'),
       this.counts,
+      button(
+        'Liste en plein écran',
+        'Toutes les pistes et remontées sur tout l’écran, rangées par secteur : un toucher change le statut',
+        () => {
+          this.full ??= new FullList(this.model);
+          this.full.open();
+        },
+        'primary ops-full-open',
+        'expand',
+      ),
       el('label', { class: 'ops-who' }, 'Opérateur ', who),
       el('div', { class: 'ops-search-row' }, this.search, el('label', { class: 'ops-order-label' }, 'Ranger ', orderSelect((o) => {
         this.order = o;
@@ -221,7 +233,7 @@ export class OpsPanel {
       this.renderList();
     }, 'ops-row-line');
     line.append(
-      statusImg(status, 24),
+      statusImg(status, 24, shapeOf(t)),
       dot,
       el('span', { class: 'ops-name' }, t.name),
       el('small', { class: 'ops-since' }, st?.since ? hhmm(st.since) : ''),
@@ -237,7 +249,7 @@ export class OpsPanel {
     for (const s of STATUS_ORDER) {
       const label = statusLabel(s, t.family);
       const b = button('', label, () => this.model.setStatus([t.key], s), s === status ? 'ops-choice on' : 'ops-choice');
-      b.append(statusImg(s, 26), el('span', {}, label));
+      b.append(statusImg(s, 26, shapeOf(t)), el('span', {}, label));
       choices.append(b);
     }
     const note = el('textarea', { rows: '2', placeholder: 'Remarque (ex. « fermée en bas », « damage en cours »)' });

@@ -29,6 +29,7 @@ import {
   statusOf,
   targetKey,
   trackedTargets,
+  type SectorSeed,
 } from './status';
 
 const WHO_KEY = 'plan-des-pistes:operateur';
@@ -44,6 +45,8 @@ export class OpsModel {
   targets: OpsTarget[] = [];
   /** Zone du domaine : ce qui est en dehors (autre station) n'est pas géré. */
   domain: Domain | undefined;
+  /** Secteurs préréglés de la station. */
+  seeds: SectorSeed[] = [];
   sheet: SheetConfig | undefined = loadSheetConfig();
   /** Où en est l'envoi vers le tableur (texte affiché). */
   syncStatus = '';
@@ -96,8 +99,9 @@ export class OpsModel {
   async open(station: string): Promise<void> {
     this.station = station;
     this.domain = findStation(station)?.domain;
+    this.seeds = findStation(station)?.sectors ?? [];
     this.state = normalizeOps(await dbGet('ops', station));
-    this.targets = opsTargets(this.features, this.domain);
+    this.targets = opsTargets(this.features, this.domain, this.seeds);
     this.emit();
     for (const fn of this.logListeners) fn();
   }
@@ -105,7 +109,7 @@ export class OpsModel {
   /** Recalcule la liste des pistes d'après le plan (après chaque modification dans l'éditeur). */
   setFeatures(features: OpsFeatureLike[]): void {
     this.features = features;
-    this.targets = opsTargets(features, this.domain);
+    this.targets = opsTargets(features, this.domain, this.seeds);
     this.emit();
   }
 
@@ -238,7 +242,7 @@ export class OpsModel {
     this.touch(Date.now());
   }
 
-  setDisplay(patch: Partial<Pick<OpsState, 'size' | 'labels' | 'show'>>): void {
+  setDisplay(patch: Partial<Pick<OpsState, 'size' | 'liftSize' | 'labels' | 'show'>>): void {
     if (this.readOnly) return;
     Object.assign(this.state, patch);
     this.touch(Date.now());

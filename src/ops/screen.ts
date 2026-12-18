@@ -19,7 +19,7 @@ import type { Geometry, Position } from 'geojson';
 import { button, el } from '../ui/dom';
 import { glyphNode, icon } from '../ui/glyphs';
 import { LIFT_GROUPS, PISTE_DIFFICULTIES } from '../osm/categories';
-import { BubbleLayer, statusImg } from './bubbles';
+import { BubbleLayer, shapeOf, statusImg } from './bubbles';
 import { OpsModel } from './opsModel';
 import { isSheetUrl, sheetGet, unpackPlan } from './sheet';
 import type { ScreenOptions } from './screenUrl';
@@ -45,6 +45,7 @@ import {
   loadLayout,
   SCALE_MAX,
   SCALE_MIN,
+  COLUMNS_MAX,
   saveLayout,
 } from './screenLayout';
 import { sectionTitle, targetMark } from './targetUi';
@@ -105,8 +106,48 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
       e.style.height = `${b.h}%`;
       e.style.setProperty('--s', String(b.scale));
     }
-    bodies.list.style.columnCount = String(layout.list.columns);
+    fitList();
   };
+
+  /**
+   * Colonnes automatiques : on cherche le nombre de colonnes qui permet le plus grand
+   * texte, toute la liste tenant dans le cadre (sans défilement).
+   */
+  const fitList = () => {
+    const body = bodies.list;
+    const cols = layout.list.columns;
+    body.style.fontSize = '';
+    if (cols > 0) {
+      body.classList.remove('fit');
+      body.style.columnCount = String(cols);
+      return;
+    }
+    body.classList.add('fit');
+    if (!body.children.length || !body.clientHeight || !body.clientWidth) return;
+    const em = Number.parseFloat(getComputedStyle(body).fontSize) || 16;
+    const fits = (k: number) => {
+      body.style.fontSize = `${k}em`;
+      return body.scrollWidth <= body.clientWidth + 1 && body.scrollHeight <= body.clientHeight + 1;
+    };
+    let best = { cols: 1, k: 0.4 };
+    for (let c = 1; c <= COLUMNS_MAX; c++) {
+      body.style.columnCount = String(c);
+      let lo = 0.4;
+      let hi = 2.5;
+      if (!fits(lo)) continue;
+      for (let i = 0; i < 8; i++) {
+        const mid = (lo + hi) / 2;
+        if (fits(mid)) lo = mid;
+        else hi = mid;
+      }
+      // Une colonne doit garder la place d'un nom de piste (environ 9 lettres larges).
+      if (c > 1 && body.clientWidth / c < 9 * em * lo) break;
+      if (lo > best.k * 1.03) best = { cols: c, k: lo };
+    }
+    body.style.columnCount = String(best.cols);
+    body.style.fontSize = `${best.k}em`;
+  };
+  window.addEventListener('resize', () => fitList());
 
   // --- Pistes visibles dans la vue (liste « seulement ce qu'on voit », bouton « Mettre à jour ») ---
   const geoms = new Map<string, Geometry>();
@@ -183,6 +224,7 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
     let items = tracked.filter(
       (t) => (t.family === 'piste' && l.pistes) || (t.family === 'remontee' && l.remontees) || (t.family === 'loisir' && l.loisirs),
     );
+    if (l.hidden.length) items = items.filter((t) => !l.hidden.includes(t.key));
     if (l.onlyVisible && inView) items = items.filter((t) => inView!.has(t.key));
     const update = button('', 'Mettre à jour : lister les pistes visibles dans la vue actuelle', () => refreshInView(), 'mini screen-refresh', 'refresh');
     listHead.replaceChildren(
@@ -199,7 +241,7 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
           el(
             'div',
             { class: `screen-row ${status}` },
-            statusImg(status, 22),
+            statusImg(status, 22, shapeOf(t)),
             targetMark(t, 18),
             el('span', {}, t.name, note ? el('small', {}, note) : ''),
           ),
@@ -207,6 +249,7 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
       }
     }
     bodies.list.replaceChildren(...rows);
+    fitList();
   };
   blocks.list.prepend(listHead);
 
@@ -388,8 +431,9 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
       render();
       save();
     });
-    const cols = el('select', {});
-    for (const n of [1, 2, 3, 4]) cols.append(el('option', { value: String(n) }, `${n} colonne${n > 1 ? 's' : ''}`));
+    const cols = el('select', { title: 'Automatique : colonnes et taille du texte ajustées pour que toute la liste tienne dans le cadre' });
+    cols.append(el('option', { value: '0' }, 'colonnes automatiques'));
+    for (let n = 1; n <= COLUMNS_MAX; n++) cols.append(el('option', { value: String(n) }, `${n} colonne${n > 1 ? 's' : ''}`));
     cols.value = String(layout.list.columns);
     cols.addEventListener('change', () => {
       layout.list.columns = Number(cols.value);
@@ -439,6 +483,7 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
       check('Remontées', () => L.remontees, (v) => (L.remontees = v)),
       check('Luge, snowpark, espaces ludiques', () => L.loisirs, (v) => (L.loisirs = v)),
       check('Remarques', () => L.notes, (v) => (L.notes = v)),
+      pickList(),
       el('h4', {}, 'Pourcentage d’ouverture'),
       check('Pistes', () => P.pistes, (v) => (P.pistes = v)),
       check('Remontées', () => P.remontees, (v) => (P.remontees = v)),
@@ -451,6 +496,50 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
     );
     document.body.append(panel);
     save();
+  }
+
+  /** Choix, piste par piste, de ce que montre la liste de l'écran. */
+  function pickList(): HTMLElement {
+    const L = layout.list;
+    const box = el('div', { class: 'screen-pick' });
+    const fill = () => {
+      box.replaceChildren();
+      for (const sec of listSections(model.tracked, L.order)) {
+        box.append(el('h5', {}, sec.title));
+        for (const t of sec.targets) {
+          const i = el('input', { type: 'checkbox' });
+          i.checked = !L.hidden.includes(t.key);
+          i.addEventListener('change', () => {
+            L.hidden = i.checked ? L.hidden.filter((k) => k !== t.key) : [...L.hidden, t.key];
+            render();
+            save();
+          });
+          box.append(el('label', { class: 'ops-check' }, i, ' ', targetMark(t, 14), ` ${t.name}`));
+        }
+      }
+    };
+    const setAll = (show: boolean) => {
+      L.hidden = show ? [] : model.tracked.map((t) => t.key);
+      fill();
+      render();
+      save();
+    };
+    const d = el(
+      'details',
+      { class: 'screen-pick-wrap' },
+      el('summary', {}, 'Pistes affichées dans la liste…'),
+      el(
+        'div',
+        { class: 'buttons' },
+        button('Toutes', 'Lister toutes les pistes et remontées', () => setAll(true), 'mini'),
+        button('Aucune', 'Ne rien lister (puis cochez celles à montrer)', () => setAll(false), 'mini'),
+      ),
+      box,
+    );
+    d.addEventListener('toggle', () => {
+      if (d.open) fill();
+    });
+    return d;
   }
 
   // --- Retour au cadrage après un moment sans toucher l'écran ---
