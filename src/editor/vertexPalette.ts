@@ -3,6 +3,7 @@
  * la modification d'un tracé : pensée pour la tablette (pas de clic droit,
  * de gros boutons faciles à toucher).
  */
+import { icon, type IconName } from '../ui/glyphs';
 import type { Editor, VertexInfo } from './editor';
 
 export class VertexPalette {
@@ -29,10 +30,18 @@ export class VertexPalette {
     if (!info) return;
     this.ring.style.transform = `translate(${info.x}px, ${info.y}px)`;
     this.root.replaceChildren();
-    const btn = (label: string, title: string, fn: () => void, opts: { disabled?: boolean; cls?: string } = {}) => {
+    const btn = (
+      label: string,
+      glyph: IconName,
+      title: string,
+      fn: () => void,
+      opts: { disabled?: boolean; cls?: string } = {},
+    ) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.textContent = label;
+      b.append(icon(glyph));
+      if (label) b.append(label);
+      else b.setAttribute('aria-label', title);
       b.title = title;
       if (opts.cls) b.className = opts.cls;
       b.disabled = !!opts.disabled;
@@ -43,17 +52,17 @@ export class VertexPalette {
       this.root.append(b);
     };
     if (info.extending) {
-      btn('✔ Fin', 'Arrêter de prolonger le tracé', () => this.editor.stopExtending(), { cls: 'primary' });
+      btn('Fin', 'check', 'Arrêter de prolonger le tracé', () => this.editor.stopExtending(), { cls: 'primary' });
     } else {
-      btn('🗑 Point', 'Supprimer ce point', () => this.editor.deleteVertex(), {
+      btn('Point', 'trash', 'Supprimer ce point', () => this.editor.deleteVertex(), {
         disabled: !info.canDelete,
         cls: 'danger',
       });
-      btn('➕ Point', 'Ajouter un point à côté', () => this.editor.insertVertex());
-      if (info.isLine && info.end) btn('↦ Prolonger', 'Ajouter des points au bout du tracé', () => this.editor.startExtending());
-      if (info.canSplit) btn('✂ Couper', 'Couper le tracé en deux ici', () => this.editor.splitAtVertex());
+      btn('Point', 'plus', 'Ajouter un point à côté', () => this.editor.insertVertex());
+      if (info.isLine && info.end) btn('Prolonger', 'arrow-right-to-line', 'Ajouter des points au bout du tracé', () => this.editor.startExtending());
+      if (info.canSplit) btn('Couper', 'scissors', 'Couper le tracé en deux ici', () => this.editor.splitAtVertex());
     }
-    btn('✕', 'Fermer', () => this.editor.closeVertex());
+    btn('', 'x', 'Fermer', () => this.editor.closeVertex());
     // La palette s'affiche sous le point, sans sortir de la carte.
     const parent = this.root.parentElement;
     const w = this.root.offsetWidth || 260;

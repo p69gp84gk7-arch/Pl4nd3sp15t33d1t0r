@@ -9,11 +9,11 @@ import { FUN_ZONES, OTHER_ACTIVITIES, PISTE_DIFFICULTIES } from '../osm/categori
 
 export type OpsStatus = 'open' | 'closed' | 'opening' | 'partial';
 
-export const STATUSES: Record<OpsStatus, { label: string; color: string; symbol: string }> = {
-  open: { label: 'Ouverte', color: '#2e9e44', symbol: '✓' },
-  partial: { label: 'Partiellement ouverte', color: '#2e9e44', symbol: '◐' },
-  opening: { label: 'En cours d’ouverture', color: '#7b2cbf', symbol: '🕓' },
-  closed: { label: 'Fermée', color: '#d62828', symbol: '✕' },
+export const STATUSES: Record<OpsStatus, { label: string; color: string }> = {
+  open: { label: 'Ouverte', color: '#2e9e44' },
+  partial: { label: 'Partiellement ouverte', color: '#2e9e44' },
+  opening: { label: 'En cours d’ouverture', color: '#7b2cbf' },
+  closed: { label: 'Fermée', color: '#d62828' },
 };
 export const STATUS_ORDER: OpsStatus[] = ['open', 'partial', 'opening', 'closed'];
 export const isStatus = (v: unknown): v is OpsStatus => typeof v === 'string' && v in STATUSES;
@@ -26,8 +26,14 @@ export const FAMILY_LABELS: Record<Family, string> = {
 };
 
 const DIFFICULTY_ORDER = Object.keys(PISTE_DIFFICULTIES);
-/** Activités du calque « Fond, raquettes, luge… » qui s'ouvrent et se ferment ici. */
+/** Activités du calque « Fond, raquettes, luge… » suivies d'office (les autres peuvent être ajoutées). */
 const OPS_ACTIVITIES = new Set(['sled', 'snow_park']);
+
+/** Zone d'un domaine : [ouest, sud, est, nord] en degrés. */
+export type Domain = [number, number, number, number];
+
+export const inDomain = (d: Domain | undefined, p: [number, number]): boolean =>
+  !d || (p[0] >= d[0] && p[0] <= d[2] && p[1] >= d[1] && p[1] <= d[3]);
 
 /** Ce qu'il faut savoir d'un objet du plan (sous-ensemble de ses propriétés). */
 export interface OpsFeatureLike {
@@ -51,12 +57,20 @@ export interface OpsTarget {
   anchor: [number, number];
 }
 
-/** Vrai pour les objets dont on suit l'ouverture : pistes, luge, snowpark, espaces ludiques. */
+/**
+ * Vrai pour les objets dont on peut suivre l'ouverture : pistes, activités (luge,
+ * raquettes, fond…) et espaces ludiques (sauf les points photo).
+ */
 export function isOpsFeature(p: OpsFeatureLike['properties']): boolean {
-  if (p.layer === 'pistes') return true;
-  if (p.layer === 'activities') return OPS_ACTIVITIES.has(p.kind);
+  if (p.layer === 'pistes' || p.layer === 'activities') return true;
   if (p.layer === 'fun') return p.kind !== 'panorama';
   return false;
+}
+
+/** Suivie sans qu'on le demande : une piste, une luge, un snowpark ou un espace ludique qui a un nom. */
+export function trackedByDefault(t: Pick<OpsTarget, 'named' | 'layer' | 'kind'>): boolean {
+  if (!t.named) return false;
+  return t.layer !== 'activities' || OPS_ACTIVITIES.has(t.kind);
 }
 
 export function familyOf(p: OpsFeatureLike['properties']): Family {
@@ -130,6 +144,38 @@ export function midpoint(coords: Position[]): [number, number] {
   return [coords[0][0], coords[0][1]];
 }
 
+/**
+ * Le point des lignes le plus proche de `p` : la bulle glisse le long de la piste.
+ * Sans ligne (zone, point), `p` est rendu tel quel.
+ */
+export function snapToLines(geoms: Geometry[], p: [number, number]): [number, number] {
+  const k = Math.cos(p[1] * (Math.PI / 180));
+  let best: [number, number] | undefined;
+  let bestD = Infinity;
+  const visit = (line: Position[]) => {
+    for (let i = 1; i < line.length; i++) {
+      const [ax, ay] = line[i - 1];
+      const [bx, by] = line[i];
+      const dx = (bx - ax) * k;
+      const dy = by - ay;
+      const len = dx * dx + dy * dy;
+      let t = len > 0 ? (((p[0] - ax) * k) * dx + (p[1] - ay) * dy) / len : 0;
+      t = Math.max(0, Math.min(1, t));
+      const q: [number, number] = [ax + (bx - ax) * t, ay + (by - ay) * t];
+      const d = Math.hypot((q[0] - p[0]) * k, q[1] - p[1]);
+      if (d < bestD) {
+        bestD = d;
+        best = q;
+      }
+    }
+  };
+  for (const g of geoms) {
+    if (g.type === 'LineString') visit(g.coordinates);
+    else if (g.type === 'MultiLineString') g.coordinates.forEach(visit);
+  }
+  return best ?? p;
+}
+
 /** Centre d'une zone (barycentre de son contour extérieur). */
 function ringCenter(ring: Position[]): [number, number] {
   let a = 0;
@@ -167,15 +213,18 @@ function measure(g: Geometry): { size: number; at: [number, number] } | undefine
   }
 }
 
-/** Les pistes et espaces suivis, regroupés par nom et triés (verte, bleue, rouge, noire…, puis par nom). */
-export function opsTargets(features: OpsFeatureLike[]): OpsTarget[] {
+/**
+ * Les pistes et espaces qu'on peut suivre, regroupés par nom et triés (verte, bleue,
+ * rouge, noire…, puis par nom). Avec un domaine, ceux qui sont en dehors sont écartés.
+ */
+export function opsTargets(features: OpsFeatureLike[], domain?: Domain): OpsTarget[] {
   const groups = new Map<string, { target: OpsTarget; size: number }>();
   for (const f of features) {
     const p = f.properties;
     const key = targetKey(p);
     if (!key) continue;
     const m = measure(f.geometry);
-    if (!m) continue;
+    if (!m || !inDomain(domain, m.at)) continue;
     const g = groups.get(key);
     if (g) {
       if (p.id) g.target.featureIds.push(p.id);
@@ -224,7 +273,9 @@ export interface TargetState {
   /** Heure du dernier changement de statut (millisecondes). */
   since: number;
   note?: string;
-  /** Bulle affichée sur la carte (par défaut : oui pour les pistes qui ont un nom). */
+  /** Piste suivie (ajoutée ou retirée à la main ; sinon : voir `trackedByDefault`). */
+  included?: boolean;
+  /** Bulle affichée sur la carte (par défaut : oui pour les pistes suivies). */
   bubble?: boolean;
   /** Bulle déplacée à la main : sa position. */
   at?: [number, number];
@@ -265,6 +316,7 @@ export function normalizeOps(raw: unknown): OpsState {
       if (!v || !isStatus(v.status)) continue;
       const t: TargetState = { status: v.status, since: num(v.since, 0, 0, Number.MAX_SAFE_INTEGER) };
       if (typeof v.note === 'string' && v.note.trim()) t.note = v.note.slice(0, 500);
+      if (typeof v.included === 'boolean') t.included = v.included;
       if (typeof v.bubble === 'boolean') t.bubble = v.bubble;
       if (isLngLat(v.at)) t.at = [v.at[0], v.at[1]];
       s.targets[k] = t;
@@ -276,7 +328,13 @@ export function normalizeOps(raw: unknown): OpsState {
 /** Statut d'une piste : fermée tant qu'on ne l'a pas ouverte. */
 export const statusOf = (s: OpsState, key: string): OpsStatus => s.targets[key]?.status ?? 'closed';
 
-export const bubbleVisible = (s: OpsState, t: OpsTarget): boolean => s.targets[t.key]?.bubble ?? t.named;
+/** La piste est-elle suivie (dans la liste de l'onglet Ouverture, avec une bulle possible) ? */
+export const isTracked = (s: OpsState, t: OpsTarget): boolean => s.targets[t.key]?.included ?? trackedByDefault(t);
+
+export const bubbleVisible = (s: OpsState, t: OpsTarget): boolean => isTracked(s, t) && (s.targets[t.key]?.bubble ?? true);
+
+/** Les pistes suivies, dans l'ordre de la liste. */
+export const trackedTargets = (s: OpsState, targets: OpsTarget[]): OpsTarget[] => targets.filter((t) => isTracked(s, t));
 
 export function countStatuses(s: OpsState, targets: OpsTarget[]): Record<OpsStatus, number> {
   const c: Record<OpsStatus, number> = { open: 0, partial: 0, opening: 0, closed: 0 };
@@ -286,7 +344,7 @@ export function countStatuses(s: OpsState, targets: OpsTarget[]): Record<OpsStat
 
 // ---------- Registre ----------
 
-export type LogAction = 'status' | 'note' | 'trace' | 'rename' | 'kind' | 'create' | 'delete';
+export type LogAction = 'status' | 'note' | 'trace' | 'rename' | 'kind' | 'create' | 'delete' | 'include' | 'exclude';
 
 export const ACTION_LABELS: Record<LogAction, string> = {
   status: 'Statut',
@@ -296,6 +354,8 @@ export const ACTION_LABELS: Record<LogAction, string> = {
   kind: 'Type changé',
   create: 'Tracé ajouté',
   delete: 'Tracé supprimé',
+  include: 'Ajoutée au suivi',
+  exclude: 'Retirée du suivi',
 };
 
 /** Une ligne du registre. */
@@ -328,7 +388,10 @@ export interface EditChange {
 }
 
 /** Lignes du registre pour les modifications de pistes faites dans l'éditeur. */
-export function editEntries(changes: EditChange[], base: { station: string; t: number; who?: string }): LogEntry[] {
+export function editEntries(
+  changes: EditChange[],
+  base: { station: string; t: number; who?: string; followed?: (key: string) => boolean },
+): LogEntry[] {
   const out: LogEntry[] = [];
   // Plusieurs tronçons d'une même piste modifiés d'un coup : une seule ligne au registre.
   const seen = new Set<string>();
@@ -356,6 +419,9 @@ export function editEntries(changes: EditChange[], base: { station: string; t: n
     const b = before && isOpsFeature(before.properties) ? before : null;
     const a = after && isOpsFeature(after.properties) ? after : null;
     if (!b && !a) continue;
+    // Seules les pistes suivies sont notées (un nouveau tracé l'est toujours).
+    const bKey = b ? targetKey(b.properties) : undefined;
+    if (bKey && base.followed && !base.followed(bKey)) continue;
     if (!b && a) push(a, 'create');
     else if (b && !a) push(b, 'delete');
     else if (b && a) {

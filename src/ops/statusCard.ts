@@ -51,7 +51,7 @@ export class StatusCard {
       { class: 'ops-card-head' },
       dot,
       el('strong', {}, t.name),
-      button('✕', 'Fermer', () => this.close(), 'mini'),
+      button('', 'Fermer', () => this.close(), 'mini', 'x'),
     );
     const info = el(
       'p',
@@ -74,10 +74,16 @@ export class StatusCard {
       const more = el(
         'div',
         { class: 'buttons' },
-        button('☰ Dans la liste', 'Ouvrir cette piste dans la liste (remarque…)', () => {
-          this.opts.onShowInList?.(key);
-          this.close();
-        }),
+        button(
+          'Dans la liste',
+          'Ouvrir cette piste dans la liste (remarque…)',
+          () => {
+            this.opts.onShowInList?.(key);
+            this.close();
+          },
+          '',
+          'list',
+        ),
       );
       this.root.append(choices, more);
     }

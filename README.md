@@ -5,7 +5,24 @@ données d'une station, choisir ce qu'on affiche (pistes, remontées, forêt, se
 l'éditer, le styliser, l'imprimer en grand format, et suivre l'ouverture des pistes au
 quotidien.
 
-Stations préréglées : **Superbagnères**, **Le Mourtis**, **Bourg-d'Oueil**.
+Domaine géré pour l'instant : **Luchon-Superbagnères** (avec la vallée de Luchon). Les
+réglages du Mourtis et de Bourg-d'Oueil sont gardés dans `src/stations.ts` pour plus tard
+(`active: true` les fait réapparaître).
+
+## L'écran
+
+- **En haut**, une barre avec le logo, les deux onglets (**Éditeur** et **Ouverture des
+  pistes**) et le domaine géré. Le bouton tout à gauche replie le panneau de gauche
+  (pratique sur tablette).
+- **À gauche**, le panneau est rangé en **sous-onglets**, pour ne voir qu'une chose à la fois :
+  - dans l'éditeur : **Projet** (enregistrer, ouvrir, importer, données OpenStreetMap),
+    **Calques** (fond de carte, calques, filtres et couleurs), **Style**, **Vue** (3D,
+    ambiance, cadrages, composer et imprimer) et **Bulles** (ouverture des pistes) ;
+  - dans l'ouverture des pistes : **Pistes**, **Écrans** et **Tableur**.
+- **À droite**, une barre verticale de petits outils de dessin (leur nom s'affiche au
+  survol de la souris) ; la ligne d'aide de l'outil choisi est en bas de la carte.
+- Pas d'emoji : tous les pictogrammes (outils, boutons, services sur la carte, légende)
+  sont de petits dessins au trait, identiques sur tous les appareils.
 
 ## Lancer l'application
 
@@ -35,21 +52,23 @@ source brut, qu'il ne sait pas lire.)
 
 ## Ouverture des pistes (étape 7)
 
-L'application a maintenant **deux onglets**, en haut du panneau de gauche :
-**🛠 Éditeur** (le plan, comme avant) et **🚦 Ouverture des pistes**.
+L'application a **deux onglets**, dans la barre du haut : **Éditeur** (le plan) et
+**Ouverture des pistes**.
 
 ### Le domaine
 
-On gère l'ouverture **d'un seul domaine à la fois**, choisi en haut du bandeau (« Domaine »).
-Pour l'instant, seul **Superbagnères** est proposé : en ouvrant l'onglet depuis une autre
-station, l'application passe d'elle-même sur Superbagnères. D'autres domaines pourront
-être ajoutés plus tard (réglage `ops: true` dans `src/stations.ts`).
+On gère l'ouverture du domaine **Luchon-Superbagnères** seulement (de Superbagnères jusqu'à
+Luchon). Les pistes d'une autre station présentes sur le plan (par exemple **Peyragudes**,
+chargée avec « Zone affichée ») sont **écartées** : elles n'apparaissent ni dans la liste,
+ni en bulles. La zone du domaine se règle dans `src/stations.ts` (`domain`).
 
 ### La liste et les bulles
 
-- Le bandeau latéral liste les **pistes de ski**, les **pistes de luge**, les **snowparks** et
-  les **espaces ludiques** du plan, avec leur statut. Les tronçons qui portent le même nom
-  sont regroupés en une seule piste ; les tronçons sans nom sont rangés à part.
+- Le sous-onglet **Pistes** liste les **pistes suivies** avec leur statut. D'office : les
+  pistes de ski, pistes de luge, snowparks et espaces ludiques **qui ont un nom**. Les
+  tronçons qui portent le même nom sont regroupés en une seule piste. On peut **ajouter**
+  une autre piste (tronçon sans nom, piste de fond, raquettes…) ou en **retirer** une :
+  voir « Préparer les bulles » ci-dessous.
 - Quatre statuts, qui apparaissent aussi en **bulles sur la carte** :
   - ✓ rond **vert** : piste ouverte ;
   - ✕ rond **rouge** : piste fermée (statut de départ) ;
@@ -64,12 +83,24 @@ déplacent pas.
 
 ### Préparer les bulles (dans l'éditeur)
 
-Les bulles se préparent dans l'onglet **Éditeur**, rubrique **🚦 Bulles d'ouverture des
-pistes** du panneau. Tant que cette rubrique est ouverte, les bulles sont sur la carte :
-- on les **place où l'on veut** en les faisant glisser (↺ les remet au milieu de la piste) ;
+Les bulles se préparent dans l'onglet **Éditeur**, de deux façons.
+
+**Depuis la fiche d'une piste** : touchez une piste sur la carte (outil Sélection). Sa fiche
+s'ouvre avec un bouton **« Suivre l'ouverture de cette piste »** : la piste rejoint la liste
+de l'onglet Ouverture et **sa bulle apparaît sur la carte**. Faites-la glisser : elle
+**glisse le long de la piste** (pour un espace ludique, elle se pose où on la lâche).
+La fiche d'une piste déjà suivie montre son statut, et les boutons « Remettre au milieu »
+et « Ne plus suivre ». Si la fiche cache la bulle (tablette), la carte se décale toute seule.
+
+**Dans le sous-onglet Bulles** du panneau. Tant qu'il est affiché, toutes les bulles sont
+sur la carte :
+- on les **place** en les faisant glisser le long de la piste (le bouton « remettre » les
+  ramène au milieu) ;
+- on **ajoute une piste** au suivi : en bas de la liste, « Autres pistes et tronçons, non
+  suivis », bouton **Suivre** ; la croix d'une piste suivie la **retire** du suivi ;
 - on règle leur **taille** (de 40 % à 300 %) et l'affichage du nom des pistes à côté ;
 - on **ajoute ou enlève** la bulle d'une piste (case à cocher), ou de toutes d'un coup ;
-- on **renomme** une piste, ou un seul de ses **tronçons** (« 5 tronçons ▸ »). Donner à un
+- on **renomme** une piste, ou un seul de ses **tronçons** (« 5 tronçons »). Donner à un
   tronçon le nom d'une autre piste le rattache à celle-ci ; donner un nom à un tronçon sans
   nom en fait une piste suivie. Le statut et la bulle suivent le nouveau nom, et le
   changement est noté au registre.
@@ -77,11 +108,11 @@ pistes** du panneau. Tant que cette rubrique est ouverte, les bulles sont sur la
 ### Le registre
 
 Chaque ouverture, fermeture, remarque, **et chaque modification d'une piste dans l'éditeur**
-(tracé, nom, couleur, ajout, suppression) est notée avec la date, l'heure et le nom de
+suivie (tracé, nom, couleur, ajout, suppression, ajout ou retrait du suivi) est notée avec la date, l'heure et le nom de
 l'opérateur (à saisir en haut de la liste). Le registre est gardé dans le navigateur, même
 sans Internet.
 
-Le bandeau n'affiche que les derniers événements du jour. Le bouton **📒 Ouvrir le
+Le sous-onglet Pistes n'affiche que les derniers événements du jour. Le bouton **Ouvrir le
 registre** l'ouvre **dans une autre page**, en grand tableau :
 - filtres par dates (du… au…), piste ou remarque, type d'événement (ouvertures et
   fermetures, remarques, modifications du plan) et opérateur ;
@@ -117,7 +148,7 @@ sans doublon.
 
 ### Écrans de diffusion
 
-Chaque **cadrage enregistré** (onglet Éditeur → Vue et ambiance) devient un écran avec
+Chaque **cadrage enregistré** (onglet Éditeur → sous-onglet Vue) devient un écran avec
 **sa propre adresse** : plein écran, avec les bulles, l'heure, le nombre de pistes
 ouvertes et, si on le souhaite, un bandeau avec la liste des pistes. L'écran reste
 **interactif** (on peut déplacer la carte, toucher une bulle pour lire la remarque) et
@@ -126,8 +157,8 @@ revient tout seul à son cadrage au bout d'un moment.
 - Sur le **même appareil** (second écran branché à l'ordinateur) : l'écran suit les
   changements instantanément.
 - Sur un **autre appareil** (télévision, panneau, autre ordinateur) : reliez le tableur,
-  cliquez sur **📤 Publier le plan pour les écrans**, puis ouvrez l'adresse de l'écran
-  (bouton 🔗 pour la copier). L'état des pistes s'y met à jour toutes les 30 secondes.
+  cliquez sur **Publier le plan pour les écrans**, puis ouvrez l'adresse de l'écran
+  (bouton « maillon » pour la copier). L'état des pistes s'y met à jour toutes les 30 secondes.
 
 ## Déplacer un canon (ou un autre point)
 
@@ -138,7 +169,7 @@ nouvelle place. Cela marche pour tous les points : canons, pylônes, services, p
 ## Composer le plan et l'imprimer
 
 Sur un vrai plan des pistes, chaque versant est dessiné sous son meilleur angle, puis tous
-sont assemblés sur une seule feuille. Dans **Vue et ambiance**, le bouton **Composer le
+sont assemblés sur une seule feuille. Dans le sous-onglet **Vue**, le bouton **Composer le
 plan et imprimer…** fait la même chose :
 
 - **la page** : papier A4 à A0, **portrait ou paysage**, titre, couleur du fond ;
@@ -182,8 +213,8 @@ légende, les encarts et les mentions obligatoires.
 ## Légende : réglages élément par élément
 
 Dans **Calques**, ouvrez **Détail** : à côté de chaque élément (canon, WC, piste bleue…),
-- 🏷 **affiche ou masque son nom** ou son numéro (par exemple les numéros des canons) ;
-- ↕ ouvre un curseur de **taille** pour son icône et son nom, de 30 % à 300 %.
+- le bouton **étiquette** **affiche ou masque son nom** ou son numéro (par exemple les numéros des canons) ;
+- le bouton **flèche double** ouvre un curseur de **taille** pour son icône et son nom, de 30 % à 300 %.
 
 Ces réglages, et les éléments masqués, sont enregistrés avec le projet.
 
@@ -208,7 +239,7 @@ Ces réglages, et les éléments masqués, sont enregistrés avec le projet.
 
 ## Style du plan (étape 4)
 
-La section **Style du plan** du panneau de gauche change l'allure de toute la carte d'un clic :
+Le sous-onglet **Style** du panneau de gauche change l'allure de toute la carte d'un clic :
 
 - **Classique** : fond neige, relief ombré en bleu, forêt en aplat.
 - **Dessiné** : papier clair, montagnes ombrées en bleu, sapins dessinés (façon plan peint).
@@ -271,7 +302,7 @@ d'un coup.
 
 ## Vue 3D et ambiance (étape 3)
 
-La section **Vue et ambiance** du panneau de gauche permet de :
+Le sous-onglet **Vue** du panneau de gauche permet de :
 
 - **Vue 3D avec le relief** : la carte s'incline et les montagnes prennent leur vraie
   forme. Les altitudes viennent du LiDAR HD de l'IGN (précision de l'ordre du mètre), et
@@ -295,19 +326,21 @@ Tous ces réglages sont enregistrés avec le projet.
 
 ## L'éditeur (étape 2)
 
-La barre d'outils en haut de la carte permet de dessiner :
+La barre d'outils verticale, à droite de la carte, permet de dessiner (de haut en bas) :
 
 | Outil | Ce qu'il fait |
 | --- | --- |
-| ↖ Sélection | touche un objet pour ouvrir sa fiche |
-| ⛷ Piste | trace une piste point par point |
-| 🚡 Remontée | gare du bas, puis gare du haut |
-| 🥾 Chemin | trace un chemin ou un sentier |
-| 🍴 Service | place un restaurant, des toilettes, un parking… |
-| ❄ Canon, pylône | place un équipement |
-| 🥅 Filet, barrière | trace un filet de protection ou une barrière à neige |
-| 🌲 Zone | dessine une zone (forêt, rochers, lac, bâtiment…) |
-| ↶ ↷ | annuler / rétablir (aussi Ctrl+Z / Ctrl+Y) |
+| Sélection (flèche) | touche un objet pour ouvrir sa fiche |
+| Piste (courbe) | trace une piste point par point |
+| Remontée (cabine) | gare du bas, puis gare du haut |
+| Chemin (pas) | trace un chemin ou un sentier |
+| Service (repère) | place un restaurant, des toilettes, un parking… |
+| Canon, pylône (flocon) | place un équipement |
+| Filet, barrière | trace un filet de protection ou une barrière à neige |
+| Espace ludique, Pastille | dessine un espace (snowpark, luge…) ou pose sa pastille |
+| Effacer forêt (hache) | entoure une forêt à effacer |
+| Zone (arbres) | dessine une zone (forêt, rochers, lac, bâtiment…) |
+| Flèches courbes | annuler / rétablir (aussi Ctrl+Z / Ctrl+Y) |
 
 - **Terminer un tracé** : toucher à nouveau le dernier point (ou la touche Entrée).
   Pour une zone, toucher le premier point. Échap annule.
@@ -347,7 +380,7 @@ La barre d'outils en haut de la carte permet de dessiner :
 - **Fonds de carte** : neutre, plan IGN, photo aérienne IGN, OpenStreetMap, avec un
   réglage de transparence. Un relief mondial de secours est disponible pour les stations
   hors de France.
-- **Ordinateur et tablette** : le panneau se replie avec le bouton ☰, et les cases sont
+- **Ordinateur et tablette** : le panneau se replie avec le bouton en haut à gauche, et les cases sont
   plus grandes sur écran tactile.
 - **Fiche au clic** sur un objet : nom, type, lien vers OpenStreetMap.
 - **Mémoire locale** : une station déjà chargée se réaffiche instantanément.
@@ -377,7 +410,9 @@ Chaque étape fait l'objet d'une *pull request* séparée.
 6. ✅ Export PDF en haute résolution, en plusieurs tailles : A4, A3, A2, A1, A0, et
    formats personnalisés pour les panneaux ; encarts (zooms) et légende sur la page
 7. ✅ Ouverture des pistes : onglet dédié, statuts en bulles sur la carte, registre
-   (CSV et Google Sheet), écrans de diffusion ; déplacement des canons dans l'éditeur
+   (CSV et Google Sheet), écrans de diffusion ; déplacement des canons dans l'éditeur ;
+   puis barre du haut, sous-onglets, outils à droite, pictogrammes sans emoji, domaine
+   Luchon-Superbagnères seul, suivi d'une piste depuis sa fiche
 8. Sur le terrain : le plan sur téléphone, même sans réseau, avec la position GPS du
    skieur et le suivi de ses descentes (tracking)
 
@@ -444,16 +479,18 @@ src/
     status.ts        statuts, pistes suivies, registre, fichier CSV
     opsModel.ts      état du jour, enregistrement, envoi au tableur
     bubbles.ts       bulles de statut sur la carte (dessin, déplacement)
-    bubbleSection.ts rubrique « Bulles » de l'éditeur (placer, taille, renommer)
+    bubbleSection.ts sous-onglet « Bulles » de l'éditeur (suivre, placer, renommer)
     statusCard.ts    fiche d'une bulle
-    opsPanel.ts      bandeau latéral de l'onglet
+    opsPanel.ts      panneau de gauche de l'onglet (Pistes, Écrans, Tableur)
     sheet.ts         liaison avec le tableur Google Sheet
     screenUrl.ts     adresse d'un écran de diffusion
     screen.ts        écran de diffusion
     registerPage.ts  page du registre (tableau, filtres, CSV, impression)
   db.ts              mémoire locale du navigateur
   ui/dom.ts          petits outils pour créer la page
-  ui/panel.ts        panneau de gauche
+  ui/panel.ts        panneau de gauche de l'éditeur (Projet, Calques)
+  ui/subTabs.ts      sous-onglets du panneau de gauche
+  ui/glyphs.ts       pictogrammes (dessins au trait Lucide, pour la page et la carte)
   ui/viewSection.ts  réglages de vue (3D, angle, ambiance, cadrages)
   ui/styleSection.ts thèmes et ombrage du relief
   ui/importDialog.ts fenêtre d'import d'un fichier

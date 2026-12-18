@@ -5,6 +5,7 @@
  * Les objets du plan vivent dans le `PlanStore`. La bibliothèque terra-draw
  * ne sert que pendant un tracé ou pendant la modification d'une forme.
  */
+import type { IconName } from '../ui/glyphs';
 import type { Geometry } from 'geojson';
 import {
   TerraDraw,
@@ -35,7 +36,7 @@ import {
 export interface Tool {
   id: string;
   label: string;
-  icon: string;
+  icon: IconName;
   layer?: PlanLayerId;
   shape?: Shape;
   /** Type proposé par défaut au premier tracé. */
@@ -51,33 +52,33 @@ const LINE_HINT =
   'Touchez la carte pour poser les points. Touchez à nouveau le dernier point (ou Entrée) pour terminer. Échap pour annuler.';
 
 export const TOOLS: Tool[] = [
-  { id: 'select', label: 'Sélection', icon: '↖', hint: 'Touchez un objet pour voir et modifier sa fiche.' },
-  { id: 'piste', label: 'Piste', icon: '⛷', layer: 'pistes', shape: 'line', defaultKind: 'bleue', hint: LINE_HINT },
+  { id: 'select', label: 'Sélection', icon: 'pointer', hint: 'Touchez un objet pour voir et modifier sa fiche.' },
+  { id: 'piste', label: 'Piste', icon: 'spline', layer: 'pistes', shape: 'line', defaultKind: 'bleue', hint: LINE_HINT },
   {
     id: 'lift',
     label: 'Remontée',
-    icon: '🚡',
+    icon: 'cable-car',
     layer: 'lifts',
     shape: 'line',
     defaultKind: 'chair_lift',
     finishAfter: 2,
     hint: 'Touchez la gare du bas, puis la gare du haut. Échap pour annuler.',
   },
-  { id: 'path', label: 'Chemin', icon: '🥾', layer: 'paths', shape: 'line', hint: LINE_HINT },
-  { id: 'poi', label: 'Service', icon: '🍴', layer: 'pois', shape: 'point', defaultKind: 'restaurant', hint: 'Touchez la carte pour placer le service.' },
+  { id: 'path', label: 'Chemin', icon: 'footprints', layer: 'paths', shape: 'line', hint: LINE_HINT },
+  { id: 'poi', label: 'Service', icon: 'map-pin', layer: 'pois', shape: 'point', defaultKind: 'restaurant', hint: 'Touchez la carte pour placer le service.' },
   {
     id: 'equip',
     label: 'Canon, pylône',
-    icon: '❄',
+    icon: 'snowflake',
     layer: 'equipment',
     shape: 'point',
     hint: "Touchez la carte pour placer l'équipement.",
   },
-  { id: 'net', label: 'Filet, barrière', icon: '🥅', layer: 'equipment', shape: 'line', defaultKind: 'net', hint: LINE_HINT },
+  { id: 'net', label: 'Filet, barrière', icon: 'fence', layer: 'equipment', shape: 'line', defaultKind: 'net', hint: LINE_HINT },
   {
     id: 'fun',
     label: 'Espace ludique',
-    icon: '🏂',
+    icon: 'sparkles',
     layer: 'fun',
     shape: 'area',
     defaultKind: 'snowpark',
@@ -86,7 +87,7 @@ export const TOOLS: Tool[] = [
   {
     id: 'badge',
     label: 'Pastille',
-    icon: '🔵',
+    icon: 'circle-dot',
     layer: 'fun',
     shape: 'point',
     defaultKind: 'luge',
@@ -95,7 +96,7 @@ export const TOOLS: Tool[] = [
   {
     id: 'clearing',
     label: 'Effacer forêt',
-    icon: '🪓',
+    icon: 'axe',
     layer: 'forest',
     shape: 'area',
     fixedKind: 'clearing',
@@ -104,7 +105,7 @@ export const TOOLS: Tool[] = [
   {
     id: 'area',
     label: 'Zone (forêt…)',
-    icon: '🌲',
+    icon: 'trees',
     layer: 'forest',
     shape: 'area',
     hint: 'Touchez la carte pour poser les coins de la zone. Touchez le premier point pour la fermer. Échap pour annuler.',

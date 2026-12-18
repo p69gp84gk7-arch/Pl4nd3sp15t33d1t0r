@@ -188,7 +188,7 @@ export class PlanMap {
       // Nécessaire pour pouvoir exporter l'image de la carte plus tard.
       canvasContextAttributes: { preserveDrawingBuffer: true },
     });
-    this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left');
     this.map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
     this.map.on('styleimagemissing', () => registerIcons(this.map));
     // On n'attend que la structure de la carte, pas toutes les images (les tuiles LiDAR

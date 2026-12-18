@@ -2,6 +2,7 @@
  * Section « Vue et ambiance » du panneau : vue 3D, angle de cadrage,
  * hauteur du relief, hiver / été, et cadrages enregistrés.
  */
+import { icon } from './glyphs';
 import { AMBIANCES, type AmbianceId } from '../map/ambiance';
 import type { PlanMap } from '../map/planMap';
 import { openFlatDialog } from '../flatten/flatDialog';
@@ -148,7 +149,7 @@ export class ViewSection {
     // Cadrages enregistrés
     const saveCadrage = document.createElement('button');
     saveCadrage.type = 'button';
-    saveCadrage.textContent = '＋ Enregistrer ce cadrage';
+    saveCadrage.append(icon('plus'), 'Enregistrer ce cadrage');
     saveCadrage.addEventListener('click', () => this.addCadrage());
     this.cadrageList = document.createElement('div');
     this.cadrageList.className = 'cadrages';
@@ -169,7 +170,7 @@ export class ViewSection {
     const flatBtn = document.createElement('button');
     flatBtn.type = 'button';
     flatBtn.className = 'primary wide';
-    flatBtn.textContent = '🗺 Composer le plan et imprimer…';
+    flatBtn.append(icon('printer'), 'Composer le plan et imprimer…');
     flatBtn.addEventListener('click', async () => {
       flatBtn.disabled = true;
       try {
@@ -254,14 +255,15 @@ export class ViewSection {
       const go = document.createElement('button');
       go.type = 'button';
       go.className = 'cadrage-go';
-      go.textContent = `${c.view3d ? '⛰' : '🗺'} ${c.name}`;
+      go.append(icon(c.view3d ? 'mountain' : 'map'), c.name);
       go.title = 'Aller à ce cadrage';
       go.addEventListener('click', () => this.goTo(c));
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'mini';
-      del.textContent = '✕';
+      del.append(icon('x'));
       del.title = 'Supprimer ce cadrage';
+      del.setAttribute('aria-label', del.title);
       del.addEventListener('click', () => {
         this.settings.cadrages.splice(i, 1);
         this.render();

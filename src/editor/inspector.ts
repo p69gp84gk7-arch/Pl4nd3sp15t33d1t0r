@@ -2,11 +2,15 @@
  * La fiche d'un objet sélectionné : catégorie, type, nom, numéro, altitude,
  * et les boutons pour modifier sa forme ou le supprimer.
  */
+import { button } from '../ui/dom';
+import type { IconName } from '../ui/glyphs';
 import { EQUIPMENT, NETWORK_KINDS } from '../osm/categories';
 import type { PlanLayerId } from '../osm/convert';
 import type { Editor } from './editor';
 import { kindsFor, layersForShape, SCHEMA, shapeOf } from './schema';
 import type { EditableProperties, PlanStore } from './store';
+
+type Action = [label: string, cls: string, onClick: () => void, glyph?: IconName];
 
 const FIELD_LABELS = {
   name: 'Nom',
@@ -18,6 +22,9 @@ const FIELD_LABELS = {
 
 export class Inspector {
   readonly root: HTMLElement;
+  /** Bloc ajouté à la fiche par l'application (suivi de l'ouverture d'une piste). */
+  extra?: (id: string) => HTMLElement | null;
+  private extraBox = document.createElement('div');
 
   constructor(
     parent: HTMLElement,
@@ -55,7 +62,7 @@ export class Inspector {
       this.root.append(
         help,
         this.actions([
-          ['✔ Valider la forme', 'primary', () => this.editor.validateShapeEdit()],
+          ['Valider la forme', 'primary', () => this.editor.validateShapeEdit(), 'check'],
           ['Annuler', '', () => this.editor.cancelShapeEdit()],
         ]),
       );
@@ -151,11 +158,11 @@ export class Inspector {
       this.root.append(tip);
     }
     const canEdit = this.editor.canEditShape(id);
-    const editBtn: [string, string, () => void] = ['✎ Modifier la forme', '', () => this.editor.startShapeEdit()];
+    const editBtn: Action = ['Modifier la forme', '', () => this.editor.startShapeEdit(), 'pencil'];
     const actions = this.actions([
       editBtn,
-      ['🗑 Supprimer', 'danger', () => this.editor.deleteSelected()],
-      ['Fermer', '', () => this.editor.select(undefined)],
+      ['Supprimer', 'danger', () => this.editor.deleteSelected(), 'trash'],
+      ['Fermer', '', () => this.editor.select(undefined), 'x'],
     ]);
     if (!canEdit) {
       const b = actions.querySelector('button');
@@ -164,7 +171,17 @@ export class Inspector {
         b.title = 'Forme en plusieurs morceaux : modification point par point impossible';
       }
     }
-    this.root.append(origin, actions);
+    this.extraBox.className = 'inspector-extra';
+    this.root.append(this.extraBox, origin, actions);
+    this.refreshExtra();
+  }
+
+  /** Met à jour le bloc de l'application sans redessiner toute la fiche. */
+  refreshExtra(): void {
+    const id = this.editor.selectedId;
+    const block = id && !this.root.hidden && !this.editor.shapeEditId ? this.extra?.(id) : null;
+    this.extraBox.replaceChildren(...(block ? [block] : []));
+    this.extraBox.hidden = !block;
   }
 
   private field(label: string, control: HTMLElement): HTMLElement {
@@ -176,17 +193,10 @@ export class Inspector {
     return l;
   }
 
-  private actions(list: [string, string, () => void][]): HTMLElement {
+  private actions(list: Action[]): HTMLElement {
     const div = document.createElement('div');
     div.className = 'inspector-actions';
-    for (const [label, cls, fn] of list) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = label;
-      if (cls) b.className = cls;
-      b.addEventListener('click', fn);
-      div.append(b);
-    }
+    for (const [label, cls, fn, glyph] of list) div.append(button(label, label, fn, cls, glyph));
     return div;
   }
 }

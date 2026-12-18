@@ -6,7 +6,7 @@ import { CALQUES } from './map/calques';
 import { Panel } from './ui/panel';
 import { loadArea } from './osm/fetch';
 import type { BBox } from './osm/query';
-import { findStation, OPS_STATIONS, STATIONS, type Station } from './stations';
+import { ACTIVE_STATIONS, findStation, OPS_STATIONS, type Station } from './stations';
 import { PlanStore, withOsmIds } from './editor/store';
 import { Editor } from './editor/editor';
 import { Toolbar } from './editor/toolbar';
@@ -22,9 +22,13 @@ import { StatusCard } from './ops/statusCard';
 import { OpsPanel } from './ops/opsPanel';
 import { BubbleSection } from './ops/bubbleSection';
 import { packPlan, sheetPost } from './ops/sheet';
+import { snapToLines, STATUSES, targetKey } from './ops/status';
+import { statusImg } from './ops/bubbles';
+import { button, el } from './ui/dom';
+import { icon } from './ui/glyphs';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
-let station: Station = findStation(localStorage.getItem(STORAGE_KEY) ?? '') ?? STATIONS[0];
+let station: Station = findStation(localStorage.getItem(STORAGE_KEY) ?? '') ?? ACTIVE_STATIONS[0];
 
 const mapEl = document.getElementById('map')!;
 const planMap = new PlanMap(mapEl, station);
@@ -53,6 +57,7 @@ store.onChange(() => {
   panel.updateCounts(store.toCollection());
   toolbar.setHistory(store.canUndo(), store.canRedo());
   inspector.render();
+  syncBubbles();
   scheduleSave();
 });
 
@@ -177,7 +182,7 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
   },
 });
 
-// Sections « Style du plan » et « Vue et ambiance », placées après « Projet ».
+// Rubriques « Style » et « Vue » du panneau de l'éditeur.
 const viewSection = new ViewSection(planMap, () => scheduleSave());
 const styleSection = new StyleSection(planMap, () => scheduleSave());
 viewSection.beforeCapture = () => editor.select(undefined);
@@ -191,7 +196,8 @@ viewSection.legendEntries = () => {
       .map((i) => ({ label: i.label, color: i.color, icon: i.icon, dashed: i.dashed })),
   );
 };
-document.querySelector('#panel section:nth-of-type(2)')?.after(styleSection.root, viewSection.root);
+panel.tabs.add({ id: 'style', label: 'Style', title: 'Thème graphique, couleurs, taille des textes et des pictos', icon: 'palette' }, styleSection.root);
+panel.tabs.add({ id: 'vue', label: 'Vue', title: 'Vue 3D, ambiance, cadrages, composer et imprimer le plan', icon: 'camera' }, viewSection.root);
 planMap.trees.onStatus = (msg) => panel.setViewStatus(msg);
 planMap.onLegendChange(() => scheduleSave());
 
@@ -202,7 +208,10 @@ const toolbar = new Toolbar(mapEl, {
 });
 
 const editor = new Editor(planMap, store, {
-  onSelect: () => inspector.render(),
+  onSelect: () => {
+    inspector.render();
+    syncBubbles();
+  },
   onToolChange: (tool) => toolbar.setTool(tool),
   onShapeEdit: (editing) => {
     inspector.render();
@@ -264,17 +273,23 @@ window.addEventListener('beforeunload', () => {
   if (saveTimer !== undefined) void saveNow();
 });
 
-// Bouton pour replier le panneau (utile sur tablette).
-const toggle = document.createElement('button');
-toggle.type = 'button';
-toggle.className = 'panel-toggle';
-toggle.title = 'Afficher / masquer le panneau';
-toggle.textContent = '☰';
-toggle.addEventListener('click', () => {
+// ---------- Barre du haut ----------
+// Bouton pour replier le panneau de gauche (utile sur tablette), logo, onglets, domaine.
+const topbar = document.getElementById('topbar')!;
+const toggle = button('', 'Afficher / masquer le panneau de gauche', () => {
   document.body.classList.toggle('panel-hidden');
   planMap.map.resize();
-});
-document.body.append(toggle);
+}, 'panel-toggle', 'panel-left');
+const logo = el('span', { class: 'logo' }, icon('mountain-snow', 22));
+const tabs = el('nav', { id: 'tabs', role: 'tablist', 'aria-label': 'Onglets' });
+const domainChip = el('span', { class: 'domain-chip', title: 'Domaine skiable géré' }, icon('map-pin', 15), el('span', {}, station.name));
+topbar.append(
+  toggle,
+  el('div', { class: 'brand' }, logo, el('strong', {}, 'Plan des Pistes'), el('span', {}, 'Editor')),
+  tabs,
+  el('div', { class: 'topbar-space' }),
+  domainChip,
+);
 
 // ---------- Onglet « Ouverture des pistes » ----------
 const opsModel = new OpsModel();
@@ -287,6 +302,15 @@ const bubbles = new BubbleLayer(planMap, {
   editable: false,
   onTap: (key, point) => (document.body.classList.contains('mode-ops') ? card.open(key, point) : bubbleSection.focus(key)),
   onMove: (key, at) => opsModel.setBubble(key, { at }),
+  // La bulle glisse le long du tracé de la piste (pour une zone : là où on la lâche).
+  snap(key, at) {
+    const t = opsModel.target(key);
+    const geoms = (t?.featureIds ?? []).flatMap((id) => {
+      const f = store.get(id);
+      return f ? [f.geometry] : [];
+    });
+    return snapToLines(geoms, at);
+  },
 });
 const bubbleSection: BubbleSection = new BubbleSection(opsModel, {
   planMap,
@@ -308,19 +332,101 @@ const bubbleSection: BubbleSection = new BubbleSection(opsModel, {
     const f = store.get(id);
     if (f) fitTo([f]);
   },
-  onOpenChange(open) {
-    if (!document.body.classList.contains('mode-ops')) bubbles.setVisible(open);
+  reveal() {
+    document.body.classList.remove('panel-hidden');
+    panel.tabs.show('bulles');
   },
 });
-viewSection.root.after(bubbleSection.root);
+panel.tabs.add({ id: 'bulles', label: 'Bulles', title: 'Bulles d’ouverture des pistes : pistes suivies, place des bulles', icon: 'circle-check' }, bubbleSection.root);
+/** Les bulles sont toutes sur la carte dans la rubrique « Bulles » (et dans l'onglet Ouverture). */
+function bubblesShown(): boolean {
+  const ops = document.body.classList.contains('mode-ops');
+  return ops || (panel.tabs.current === 'bulles' && !document.body.classList.contains('panel-hidden'));
+}
+function syncBubbles(): void {
+  const all = bubblesShown();
+  bubbles.setVisible(all);
+  bubbleSection.setActive(!document.body.classList.contains('mode-ops') && panel.tabs.current === 'bulles');
+  // Dans l'éditeur, la piste sélectionnée montre sa bulle (on peut la faire glisser).
+  const id = editor.selectedId;
+  const f = id ? store.get(id) : undefined;
+  const focus = !all && f && editor.active ? targetKey(f.properties) : undefined;
+  bubbles.setFocus(focus);
+  if (focus && focus !== lastFocus && opsModel.isTracked(focus)) requestAnimationFrame(() => revealBubble(focus));
+  lastFocus = focus;
+}
+let lastFocus: string | undefined;
+
+/** Si la fiche cache la bulle (écran étroit, tablette), on décale la carte pour la montrer à côté. */
+function revealBubble(key: string): void {
+  const at = bubbles.positionOf(key);
+  if (!at || inspector.root.hidden) return;
+  const map = planMap.map;
+  const p = map.project(at);
+  const box = inspector.root.getBoundingClientRect();
+  const m = mapEl.getBoundingClientRect();
+  const left = box.left - m.left - 30;
+  const right = box.right - m.left + 30;
+  const bottom = box.bottom - m.top + 30;
+  if (p.x < left || p.x > right || p.y > bottom) return;
+  // Place libre à gauche de la fiche (sinon en dessous).
+  const target = left > 80 ? { x: left / 2, y: p.y } : { x: p.x, y: Math.min(m.height - 60, bottom + 40) };
+  map.panBy([p.x - target.x, p.y - target.y], { duration: 500 });
+}
+panel.tabs.onChange(() => syncBubbles());
+toggle.addEventListener('click', () => syncBubbles());
+
+// Fiche d'une piste : la suivre (ou non) dans l'onglet « Ouverture des pistes ».
+inspector.extra = (id) => {
+  const f = store.get(id);
+  const key = f ? targetKey(f.properties) : undefined;
+  if (!f || !key) return null;
+  const t = opsModel.target(key);
+  if (!t) {
+    return el(
+      'div',
+      { class: 'inspector-ops' },
+      el('p', { class: 'inspector-help' }, `Hors du domaine ${OPS_STATIONS[0]?.name ?? ''} : l’ouverture de cette piste n’est pas gérée ici.`),
+    );
+  }
+  if (!opsModel.isTracked(key)) {
+    return el(
+      'div',
+      { class: 'inspector-ops' },
+      button(
+        'Suivre l’ouverture de cette piste',
+        'Ajouter la piste à l’onglet « Ouverture des pistes » : sa bulle apparaît sur la carte',
+        () => {
+          opsModel.setIncluded(key, true);
+          requestAnimationFrame(() => revealBubble(key));
+        },
+        'primary',
+        'circle-check',
+      ),
+      t.featureIds.length > 1 ? el('p', { class: 'inspector-help' }, `Les ${t.featureIds.length} tronçons « ${t.name} » sont suivis ensemble.`) : '',
+    );
+  }
+  const status = opsModel.state.targets[key]?.status ?? 'closed';
+  return el(
+    'div',
+    { class: 'inspector-ops' },
+    el('p', { class: 'inspector-ops-status' }, statusImg(status, 20), el('span', {}, `Suivie : ${STATUSES[status].label.toLowerCase()}`)),
+    el('p', { class: 'inspector-help' }, 'Sa bulle est sur la carte : faites-la glisser le long de la piste pour la placer.'),
+    el(
+      'div',
+      { class: 'inspector-actions' },
+      button('Remettre au milieu', 'Remettre la bulle au milieu de la piste', () => opsModel.setBubble(key, { at: null }), '', 'rotate-ccw'),
+      button('Ne plus suivre', 'Retirer la piste de l’onglet « Ouverture des pistes »', () => opsModel.setIncluded(key, false), '', 'x'),
+    ),
+  );
+};
+opsModel.onChange(() => inspector.refreshExtra());
 editor.blockPoint = (p) => bubbles.hit(p);
 const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
   planMap,
   bubbles,
   stationId: () => station.id,
   stationName: () => station.name,
-  domains: () => OPS_STATIONS,
-  onDomain: (id) => changeStation(id),
   cadrages: () => viewSection.current.cadrages,
   async publishPlan() {
     const cfg = opsModel.sheet;
@@ -346,16 +452,15 @@ store.onEdit((changes) => opsModel.logEdits(changes));
 
 type Mode = 'editor' | 'ops';
 const MODE_KEY = 'plan-des-pistes:onglet';
-const tabs = document.getElementById('tabs')!;
 const tabButtons = new Map<Mode, HTMLButtonElement>();
-for (const [mode, label] of [
-  ['editor', '🛠 Éditeur'],
-  ['ops', '🚦 Ouverture des pistes'],
+for (const [mode, label, glyph] of [
+  ['editor', 'Éditeur', 'pencil'],
+  ['ops', 'Ouverture des pistes', 'circle-check'],
 ] as const) {
   const b = document.createElement('button');
   b.type = 'button';
   b.role = 'tab';
-  b.textContent = label;
+  b.append(icon(glyph, 17), el('span', {}, label));
   b.addEventListener('click', () => setMode(mode));
   tabs.append(b);
   tabButtons.set(mode, b);
@@ -382,7 +487,7 @@ function setMode(mode: Mode): void {
   document.body.classList.toggle('mode-ops', ops);
   document.getElementById('panel')!.hidden = ops;
   document.getElementById('ops-panel')!.hidden = !ops;
-  bubbles.setVisible(ops || bubbleSection.isOpen);
+  syncBubbles();
   planMap.map.resize();
 }
 const startOps = localStorage.getItem(MODE_KEY) === 'ops';

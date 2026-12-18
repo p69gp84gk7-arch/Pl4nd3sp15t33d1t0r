@@ -56,18 +56,18 @@ export type OtherActivity = keyof typeof OTHER_ACTIVITIES;
  * avec un pictogramme, comme sur les plans des pistes des stations.
  */
 export const FUN_ZONES = {
-  snowpark: { label: 'Snowpark', icon: '🏂', color: '#ff6f00' },
-  luge: { label: 'Piste de luge', icon: '🛷', color: '#00897b' },
-  boardercross: { label: 'Boardercross / skicross', icon: '🏁', color: '#e53935' },
-  ludique: { label: 'Piste ludique', icon: '🎢', color: '#8e24aa' },
-  kids: { label: 'Espace enfants', icon: '🧸', color: '#ec407a' },
-  beginner: { label: 'Espace débutants', icon: '🐣', color: '#7cb342' },
-  zen: { label: 'Zone lente / zen', icon: '🐢', color: '#43a047' },
-  slalom: { label: 'Stade de slalom / chrono', icon: '⏱', color: '#3949ab' },
-  freeride: { label: 'Espace freeride', icon: '⛰', color: '#6d4c41' },
-  airbag: { label: 'Big airbag', icon: '🛟', color: '#fb8c00' },
-  panorama: { label: 'Point photo / panorama', icon: '📷', color: '#00838f' },
-  other: { label: 'Autre espace ludique', icon: '★', color: '#5c6bc0' },
+  snowpark: { label: 'Snowpark', icon: 'i:rocket', color: '#ff6f00' },
+  luge: { label: 'Piste de luge', icon: 'i:sled', color: '#00897b' },
+  boardercross: { label: 'Boardercross / skicross', icon: 'i:flag', color: '#e53935' },
+  ludique: { label: 'Piste ludique', icon: 'i:sparkles', color: '#8e24aa' },
+  kids: { label: 'Espace enfants', icon: 'i:baby', color: '#ec407a' },
+  beginner: { label: 'Espace débutants', icon: 'i:sprout', color: '#7cb342' },
+  zen: { label: 'Zone lente / zen', icon: 'i:turtle', color: '#43a047' },
+  slalom: { label: 'Stade de slalom / chrono', icon: 'i:timer', color: '#3949ab' },
+  freeride: { label: 'Espace freeride', icon: 'i:mountain', color: '#6d4c41' },
+  airbag: { label: 'Big airbag', icon: 'i:life-buoy', color: '#fb8c00' },
+  panorama: { label: 'Point photo / panorama', icon: 'i:camera', color: '#00838f' },
+  other: { label: 'Autre espace ludique', icon: 'i:star', color: '#5c6bc0' },
 } as const;
 export type FunZone = keyof typeof FUN_ZONES;
 
@@ -98,14 +98,14 @@ export function liftTypeFromOsm(value: string | undefined): LiftType {
  * `line` = dessiné comme un trait (filets, barrières), sinon comme un point.
  */
 export const EQUIPMENT = {
-  snow_cannon: { label: 'Canon à neige', color: '#0288d1', icon: '❄', line: false },
-  snow_lance: { label: 'Perche à neige', color: '#4fc3f7', icon: '❄', line: false },
+  snow_cannon: { label: 'Canon à neige', color: '#0288d1', icon: 'i:snowflake', line: false },
+  snow_lance: { label: 'Perche à neige', color: '#4fc3f7', icon: 'i:snowflake', line: false },
   snowmaking_piste: { label: 'Piste avec neige de culture', color: '#4fc3f7', line: true },
   net: { label: 'Filet de protection', color: '#e53935', line: true },
   snow_fence: { label: 'Barrière à neige', color: '#fb8c00', line: true },
   pylon: { label: 'Pylône de remontée', color: '#37474f', line: false },
-  snow_plant: { label: 'Salle des machines (neige)', color: '#01579b', icon: '⚙', line: false },
-  transformer: { label: 'Poste de transformation', color: '#f57f17', icon: '⚡', line: false },
+  snow_plant: { label: 'Salle des machines (neige)', color: '#01579b', icon: 'i:cog', line: false },
+  transformer: { label: 'Poste de transformation', color: '#f57f17', icon: 'i:zap', line: false },
   snow_pipe: { label: 'Réseau neige (canalisation)', color: '#0277bd', line: true },
   power_line: { label: 'Câble électrique', color: '#f9a825', line: true },
   com_line: { label: 'Câble de dialogue (commande)', color: '#7e57c2', line: true },
@@ -138,26 +138,26 @@ export function hasSnowmaking(t: Tags): boolean {
 
 /** Points d'intérêt (services). `icon` est un pictogramme dessiné dans un rond. */
 export const POI_CATEGORIES = {
-  restaurant: { label: 'Restaurant', icon: '🍴', color: '#c0392b' },
-  bar: { label: 'Bar / café', icon: '☕', color: '#a0522d' },
+  restaurant: { label: 'Restaurant', icon: 'i:utensils', color: '#c0392b' },
+  bar: { label: 'Bar / café', icon: 'i:coffee', color: '#a0522d' },
   toilets: { label: 'Toilettes', icon: 'WC', color: '#1565c0' },
   parking: { label: 'Parking', icon: 'P', color: '#1e5aa8' },
-  first_aid: { label: 'Secours', icon: '✚', color: '#d32f2f' },
-  health: { label: 'Santé / pharmacie', icon: '⚕', color: '#2e7d32' },
+  first_aid: { label: 'Secours', icon: 'i:cross', color: '#d32f2f' },
+  health: { label: 'Santé / pharmacie', icon: 'i:pill', color: '#2e7d32' },
   info: { label: 'Information', icon: 'i', color: '#00838f' },
   tickets: { label: 'Forfaits / caisses', icon: '€', color: '#6a1b9a' },
-  rental: { label: 'Location de matériel', icon: '⛷', color: '#ef6c00' },
+  rental: { label: 'Location de matériel', icon: 'i:store', color: '#ef6c00' },
   ski_school: { label: 'École de ski', icon: 'ESF', color: '#c62828' },
-  lodging: { label: 'Hébergement / refuge', icon: '⌂', color: '#5d4037' },
-  shelter: { label: 'Abri', icon: '⛺', color: '#6d4c41' },
-  viewpoint: { label: 'Point de vue', icon: '👁', color: '#00695c' },
-  picnic: { label: 'Aire de pique-nique', icon: '🧺', color: '#558b2f' },
-  drinking_water: { label: "Point d'eau", icon: '💧', color: '#0277bd' },
-  bus: { label: 'Arrêt de bus / navette', icon: '🚌', color: '#283593' },
-  shop: { label: 'Commerce', icon: '🛒', color: '#ad1457' },
-  playground: { label: 'Aire de jeux', icon: '🛝', color: '#f9a825' },
-  worship: { label: 'Chapelle / église', icon: '✝', color: '#455a64' },
-  attraction: { label: 'Curiosité / patrimoine', icon: '★', color: '#bf360c' },
+  lodging: { label: 'Hébergement / refuge', icon: 'i:house', color: '#5d4037' },
+  shelter: { label: 'Abri', icon: 'i:tent', color: '#6d4c41' },
+  viewpoint: { label: 'Point de vue', icon: 'i:binoculars', color: '#00695c' },
+  picnic: { label: 'Aire de pique-nique', icon: 'i:sandwich', color: '#558b2f' },
+  drinking_water: { label: "Point d'eau", icon: 'i:droplet', color: '#0277bd' },
+  bus: { label: 'Arrêt de bus / navette', icon: 'i:bus', color: '#283593' },
+  shop: { label: 'Commerce', icon: 'i:shopping-cart', color: '#ad1457' },
+  playground: { label: 'Aire de jeux', icon: 'i:ferris-wheel', color: '#f9a825' },
+  worship: { label: 'Chapelle / église', icon: 'i:church', color: '#455a64' },
+  attraction: { label: 'Curiosité / patrimoine', icon: 'i:landmark', color: '#bf360c' },
 } as const;
 export type PoiCategory = keyof typeof POI_CATEGORIES;
 

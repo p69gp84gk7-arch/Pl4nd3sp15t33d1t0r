@@ -9,7 +9,7 @@
  */
 import { dbGet } from '../db';
 import { PlanMap } from '../map/planMap';
-import { findStation, STATIONS } from '../stations';
+import { ACTIVE_STATIONS, findStation } from '../stations';
 import { loadSavedProject, parseProject, type Project } from '../editor/project';
 import { type EditableFeature, withOsmIds } from '../editor/store';
 import { loadArea } from '../osm/fetch';
@@ -29,7 +29,8 @@ const PLAN_POLL_MS = 15 * 60_000;
 export async function startScreen(o: ScreenOptions): Promise<void> {
   document.body.classList.add('screen');
   document.getElementById('side')?.remove();
-  const station = findStation(o.station) ?? STATIONS[0];
+  document.getElementById('topbar')?.remove();
+  const station = findStation(o.station) ?? ACTIVE_STATIONS[0];
   document.title = `${o.name} — ${station.name}`;
   const mapEl = document.getElementById('map')!;
   const planMap = new PlanMap(mapEl, station);
@@ -58,7 +59,7 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
   );
   mapEl.append(head);
   const list = el('aside', { class: 'screen-list' });
-  if (o.list) document.body.append(list);
+  if (o.list) (document.getElementById('workspace') ?? document.body).append(list);
   const tick = () => {
     clock.textContent = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   };
@@ -67,7 +68,7 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
 
   const render = () => {
     bubbles.update(model.targets, model.state);
-    const named = model.targets.filter((t) => t.named);
+    const named = model.tracked;
     const c = countStatuses(model.state, named);
     counts.replaceChildren(...STATUS_ORDER.map((s) => el('span', { title: STATUSES[s].label }, statusImg(s, 26), ` ${c[s]}`)));
     updated.textContent = model.state.updated
