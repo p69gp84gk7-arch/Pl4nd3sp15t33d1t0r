@@ -6,7 +6,7 @@ import { CALQUES } from './map/calques';
 import { Panel } from './ui/panel';
 import { loadArea } from './osm/fetch';
 import type { BBox } from './osm/query';
-import { findStation, STATIONS, type Station } from './stations';
+import { findStation, OPS_STATIONS, STATIONS, type Station } from './stations';
 import { PlanStore, withOsmIds } from './editor/store';
 import { Editor } from './editor/editor';
 import { Toolbar } from './editor/toolbar';
@@ -94,6 +94,16 @@ async function openStation(s: Station): Promise<void> {
   }
 }
 
+/** Change de station (depuis le panneau de l'éditeur ou le choix du domaine de l'onglet Ouverture). */
+function changeStation(id: string): void {
+  const s = findStation(id);
+  if (!s || s.id === station.id) return;
+  const select = document.getElementById('station-select') as HTMLSelectElement | null;
+  if (select) select.value = s.id;
+  planMap.flyTo(s);
+  void openStation(s);
+}
+
 /** Met à jour les données OpenStreetMap en gardant les modifications. */
 async function refreshOsm(bbox: BBox): Promise<void> {
   try {
@@ -106,12 +116,7 @@ async function refreshOsm(bbox: BBox): Promise<void> {
 
 // ---------- Interface ----------
 const panel = new Panel(document.getElementById('panel')!, planMap, station.id, {
-  onStation(id) {
-    const s = findStation(id);
-    if (!s) return;
-    planMap.flyTo(s);
-    void openStation(s);
-  },
+  onStation: (id) => changeStation(id),
   onReload: () => void refreshOsm(station.bbox),
   onLoadView() {
     const b = planMap.map.getBounds();
@@ -286,6 +291,8 @@ const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
   bubbles,
   stationId: () => station.id,
   stationName: () => station.name,
+  domains: () => OPS_STATIONS,
+  onDomain: (id) => changeStation(id),
   cadrages: () => viewSection.current.cadrages,
   async publishPlan() {
     const cfg = opsModel.sheet;
@@ -334,6 +341,8 @@ function setMode(mode: Mode): void {
     b.setAttribute('aria-selected', String(m === mode));
   }
   if (ops) {
+    // L'ouverture des pistes ne concerne que les domaines prévus (pour l'instant Superbagnères).
+    if (!station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
     if (editor.shapeEditId) editor.cancelShapeEdit();
     if (editor.tool.id !== 'select') editor.setTool('select');
     editor.select(undefined);
@@ -347,9 +356,11 @@ function setMode(mode: Mode): void {
   bubbles.setVisible(ops);
   planMap.map.resize();
 }
-setMode(localStorage.getItem(MODE_KEY) === 'ops' ? 'ops' : 'editor');
-
-void openStation(station);
+const startOps = localStorage.getItem(MODE_KEY) === 'ops';
+// Ouvert directement sur l'onglet Ouverture : on va tout de suite sur un domaine géré.
+if (startOps && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
+else void openStation(station);
+setMode(startOps ? 'ops' : 'editor');
 
 // Pour les essais automatiques : « ?debug » dans l'adresse donne accès aux objets de l'app.
 if (new URLSearchParams(location.search).has('debug'))

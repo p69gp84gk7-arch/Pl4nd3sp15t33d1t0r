@@ -166,3 +166,25 @@ describe('tableur', () => {
     await expect(sheetGet('https://script.google.com/x/exec', { station: 'sb' }, html as unknown as typeof fetch)).rejects.toThrow('Tout le monde');
   });
 });
+
+describe('page du registre', () => {
+  it('filtre par dates, piste, type d’événement et opérateur', async () => {
+    const { filterEntries } = await import('../src/ops/registerPage');
+    const t = (d: string) => new Date(`${d}T10:00`).getTime();
+    const base = { station: 'sb', key: 'k', type: 'Piste rouge' };
+    const entries = [
+      { ...base, id: '1', t: t('2026-12-17'), name: 'Écureuil', action: 'status' as const, from: 'closed', to: 'open', who: 'Léa' },
+      { ...base, id: '2', t: t('2026-12-18'), name: 'Faucon', action: 'note' as const, to: 'verglas', who: 'Paul' },
+      { ...base, id: '3', t: t('2026-12-18') + 60_000, name: 'Faucon', action: 'trace' as const },
+      { ...base, id: '4', t: t('2026-12-19'), name: 'Lac', action: 'status' as const, from: 'open', to: 'closed', who: 'Léa' },
+    ];
+    const f = { from: '', to: '', text: '', action: '', who: '' };
+    expect(filterEntries(entries, f).map((e) => e.id)).toEqual(['4', '3', '2', '1']);
+    expect(filterEntries(entries, { ...f, from: '2026-12-18', to: '2026-12-18' }).map((e) => e.id)).toEqual(['3', '2']);
+    expect(filterEntries(entries, { ...f, text: 'ecureuil' }).map((e) => e.id)).toEqual(['1']);
+    expect(filterEntries(entries, { ...f, text: 'VERGLAS' }).map((e) => e.id)).toEqual(['2']);
+    expect(filterEntries(entries, { ...f, action: 'status' }).map((e) => e.id)).toEqual(['4', '1']);
+    expect(filterEntries(entries, { ...f, action: 'edit' }).map((e) => e.id)).toEqual(['3']);
+    expect(filterEntries(entries, { ...f, who: 'Léa', action: 'status', from: '2026-12-19' }).map((e) => e.id)).toEqual(['4']);
+  });
+});

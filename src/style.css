@@ -1389,3 +1389,156 @@ body.screen .maplibregl-ctrl-scale {
   font-size: 12px;
   color: #ffe082;
 }
+
+/* Choix du domaine, en haut de l'onglet « Ouverture des pistes » */
+.ops-domain-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.ops-domain {
+  flex: 1;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 700;
+}
+
+/* ---------- Page du registre ---------- */
+body.register-page {
+  display: block;
+  height: auto;
+  background: #f4f6f8;
+  font-size: 14px;
+}
+
+.register-head {
+  background: linear-gradient(135deg, #0f4d2a, #2e9e44);
+}
+
+.register-head h1 span {
+  font-weight: 400;
+}
+
+.register-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+.register-tools label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.register-tools input,
+.register-tools select {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  color: var(--ink);
+}
+
+.register-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.register-buttons button {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.register-summary {
+  margin: 10px 16px;
+  color: var(--muted);
+}
+
+.register-scroll {
+  margin: 0 16px 24px;
+  overflow-x: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.register-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.register-table th {
+  position: sticky;
+  top: 0;
+  padding: 8px;
+  background: #eef2f6;
+  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.register-table td {
+  padding: 6px 8px;
+  border-top: 1px solid #eef1f4;
+  vertical-align: top;
+}
+
+.register-table td:nth-child(-n + 2) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.register-table td:last-child {
+  text-align: center;
+  color: var(--muted);
+}
+
+.register-table tr.register-note td {
+  background: #fffbea;
+}
+
+.register-table tr:not(.register-status):not(.register-note) td {
+  background: #f3f6fb;
+}
+
+.register-empty {
+  padding: 24px !important;
+  text-align: center;
+  color: var(--muted);
+}
+
+@media print {
+  .register-tools,
+  .register-buttons {
+    display: none;
+  }
+  .register-head {
+    background: none;
+    color: #000;
+  }
+  .register-scroll {
+    border: none;
+    overflow: visible;
+  }
+  .register-table td:last-child,
+  .register-table th:last-child {
+    display: none;
+  }
+}

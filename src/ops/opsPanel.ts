@@ -32,6 +32,9 @@ export interface OpsPanelDeps {
   bubbles: BubbleLayer;
   stationId(): string;
   stationName(): string;
+  /** Domaines dont on peut gérer l'ouverture (choisis en haut du bandeau). */
+  domains(): { id: string; name: string }[];
+  onDomain(id: string): void;
   cadrages(): Cadrage[];
   /** Envoie le plan au tableur pour les écrans sur d'autres appareils ; renvoie un message. */
   publishPlan(): Promise<string>;
@@ -61,7 +64,7 @@ export class OpsPanel {
   private search = el('input', { type: 'search', placeholder: 'Chercher une piste…', class: 'ops-search' });
   private openKey: string | undefined;
   private logList = el('div', { class: 'ops-log' });
-  private logDay = el('input', { type: 'date' });
+  private domain = el('select', { class: 'ops-domain', 'aria-label': 'Domaine skiable' });
   private screenList = el('div', { class: 'ops-screens' });
   private syncStatus = el('p', { class: 'status' });
   private title = el('p', { class: 'subtitle' });
@@ -84,8 +87,16 @@ export class OpsPanel {
     }
     this.screenOpts = { bubbles: true, labels: false, list: true, back: 60, ...saved };
 
+    for (const d of deps.domains()) this.domain.append(el('option', { value: d.id }, d.name));
+    this.domain.addEventListener('change', () => deps.onDomain(this.domain.value));
     root.append(
-      el('header', {}, el('h1', {}, 'Ouverture ', el('span', {}, 'des pistes')), this.title),
+      el(
+        'header',
+        {},
+        el('h1', {}, 'Ouverture ', el('span', {}, 'des pistes')),
+        el('label', { class: 'ops-domain-row' }, 'Domaine ', this.domain),
+        this.title,
+      ),
       this.statusSection(),
       this.bubbleSection(),
       this.logSection(),
@@ -160,7 +171,8 @@ export class OpsPanel {
   }
 
   private render(): void {
-    this.title.textContent = `${this.deps.stationName()} — ${new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}`;
+    this.domain.value = this.deps.stationId();
+    this.title.textContent = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
     const c = countStatuses(this.model.state, this.model.targets.filter((t) => t.named));
     this.counts.replaceChildren(
       ...STATUS_ORDER.map((s) => el('span', { class: 'ops-count', title: STATUSES[s].label }, statusImg(s, 18), ` ${c[s]}`)),
@@ -284,15 +296,16 @@ export class OpsPanel {
   // ---------- Registre ----------
 
   private logSection(): HTMLElement {
-    this.logDay.value = dayOf(Date.now());
-    this.logDay.addEventListener('change', () => void this.renderLog());
-    const exportDay = button('⤓ Registre du jour (CSV)', 'Télécharger le registre de la journée choisie, lisible par Excel', async () => {
-      const day = this.logDay.value;
+    const open = button('📒 Ouvrir le registre', 'Afficher tout le registre dans une autre page (filtres, impression, CSV)', () => {
+      const u = new URL(location.href);
+      u.search = `?registre=${encodeURIComponent(this.deps.stationId())}`;
+      u.hash = '';
+      window.open(u.toString(), '_blank');
+    }, 'primary wide');
+    const exportDay = button('⤓ Registre du jour (CSV)', 'Télécharger le registre d’aujourd’hui, lisible par Excel', async () => {
+      const day = dayOf(Date.now());
       const list = (await this.model.entries()).filter((e) => dayOf(e.t) === day);
       download(`registre-${this.deps.stationId()}-${day}.csv`, logToCsv(list), 'text/csv;charset=utf-8');
-    });
-    const exportAll = button('⤓ Registre complet', 'Télécharger tout le registre de la station', async () => {
-      download(`registre-${this.deps.stationId()}-complet.csv`, logToCsv(await this.model.entries()), 'text/csv;charset=utf-8');
     });
     return el(
       'section',
@@ -301,24 +314,23 @@ export class OpsPanel {
       el(
         'p',
         { class: 'hint' },
-        'Chaque ouverture, fermeture, remarque et modification d’une piste dans l’éditeur est notée ici, avec l’heure et l’opérateur.',
+        'Chaque ouverture, fermeture, remarque et modification d’une piste dans l’éditeur est notée, avec l’heure et l’opérateur. Derniers événements :',
       ),
-      el('label', { class: 'ops-who' }, 'Journée ', this.logDay),
       this.logList,
-      el('div', { class: 'buttons' }, exportDay, exportAll),
+      open,
+      el('div', { class: 'buttons' }, exportDay),
     );
   }
 
   private async renderLog(): Promise<void> {
-    const day = this.logDay.value;
-    const list = (await this.model.entries()).filter((e) => dayOf(e.t) === day).reverse();
+    const list = (await this.model.entries()).filter((e) => dayOf(e.t) === dayOf(Date.now())).reverse();
     this.logList.replaceChildren();
     if (!list.length) {
-      this.logList.append(el('p', { class: 'status' }, 'Rien de noté ce jour-là.'));
+      this.logList.append(el('p', { class: 'status' }, 'Rien de noté aujourd’hui.'));
       return;
     }
-    for (const e of list.slice(0, 300)) this.logList.append(this.logLine(e));
-    if (list.length > 300) this.logList.append(el('p', { class: 'status' }, `… et ${list.length - 300} lignes plus anciennes (dans le fichier CSV).`));
+    for (const e of list.slice(0, 5)) this.logList.append(this.logLine(e));
+    if (list.length > 5) this.logList.append(el('p', { class: 'status' }, `… ${list.length - 5} autres aujourd’hui : voir le registre.`));
   }
 
   private logLine(e: LogEntry): HTMLElement {
