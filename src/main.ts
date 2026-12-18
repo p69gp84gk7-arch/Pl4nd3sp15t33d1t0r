@@ -1,103 +1,190 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
-import maplibregl from 'maplibre-gl';
 import { PlanMap } from './map/planMap';
-import { CALQUES } from './map/calques';
 import { Panel } from './ui/panel';
 import { loadArea } from './osm/fetch';
 import type { BBox } from './osm/query';
-import type { PlanCollection, PlanProperties } from './osm/convert';
-import { EQUIPMENT, LIFT_TYPES, OTHER_ACTIVITIES, PISTE_DIFFICULTIES, POI_CATEGORIES } from './osm/categories';
 import { findStation, STATIONS, type Station } from './stations';
+import { PlanStore, withOsmIds } from './editor/store';
+import { Editor } from './editor/editor';
+import { Toolbar } from './editor/toolbar';
+import { Inspector } from './editor/inspector';
+import { forgetProject, loadSavedProject, makeProject, parseProject, saveProject } from './editor/project';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
 let station: Station = findStation(localStorage.getItem(STORAGE_KEY) ?? '') ?? STATIONS[0];
-let currentData: PlanCollection = { type: 'FeatureCollection', features: [] };
 
-const planMap = new PlanMap(document.getElementById('map')!, station);
-const panel = new Panel(document.getElementById('panel')!, planMap, station.id, {
-  onStation(id) {
-    const s = findStation(id);
-    if (!s) return;
-    station = s;
-    localStorage.setItem(STORAGE_KEY, s.id);
-    planMap.flyTo(s);
-    void load(s.bbox);
-  },
-  onReload: () => void load(station.bbox, true),
-  onLoadView() {
-    const b = planMap.map.getBounds();
-    void load([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], true);
-  },
-  onExport() {
-    const blob = new Blob([JSON.stringify(currentData)], { type: 'application/geo+json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `plan-${station.id}.geojson`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  },
+const mapEl = document.getElementById('map')!;
+const planMap = new PlanMap(mapEl, station);
+const store = new PlanStore();
+
+// ---------- Enregistrement automatique du projet ----------
+let saveTimer: number | undefined;
+let loading = false;
+
+async function saveNow(): Promise<void> {
+  window.clearTimeout(saveTimer);
+  saveTimer = undefined;
+  const ok = await saveProject(makeProject(station.id, store.serialize()));
+  panel.setProjectStatus(
+    ok ? `Enregistré automatiquement à ${new Date().toLocaleTimeString('fr-FR')}` : 'Enregistrement automatique impossible',
+  );
+}
+
+store.onChange(() => {
+  panel.updateCounts(store.toCollection());
+  toolbar.setHistory(store.canUndo(), store.canRedo());
+  inspector.render();
+  if (loading) return;
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => void saveNow(), 600);
 });
 
-async function load(bbox: BBox, force = false): Promise<void> {
-  panel.setStatus('Chargement des données…');
+// ---------- Chargement des données ----------
+async function downloadOsm(bbox: BBox, force: boolean) {
+  const res = await loadArea(bbox, force, (m) => panel.setStatus(m));
+  const date = new Date(res.savedAt).toLocaleString('fr-FR');
+  panel.setStatus(
+    `${res.data.features.length} objets OpenStreetMap ${res.fromCache ? `(mémoire du ${date})` : 'téléchargés'} — © OpenStreetMap`,
+  );
+  return withOsmIds(res.data);
+}
+
+/** Ouvre la station : reprend le projet enregistré, sinon part des données OpenStreetMap. */
+async function openStation(s: Station): Promise<void> {
+  if (saveTimer !== undefined) await saveNow();
+  station = s;
+  localStorage.setItem(STORAGE_KEY, s.id);
+  loading = true;
   try {
-    const res = await loadArea(bbox, force, (m) => panel.setStatus(m));
-    currentData = res.data;
     await planMap.whenReady();
-    planMap.setData(res.data);
-    panel.updateCounts(res.data);
-    const date = new Date(res.savedAt).toLocaleString('fr-FR');
-    panel.setStatus(
-      `${res.data.features.length} objets ${res.fromCache ? `(mémoire du ${date})` : 'téléchargés'} — © OpenStreetMap`,
-    );
+    editor.select(undefined);
+    const saved = await loadSavedProject(s.id);
+    if (saved) {
+      store.reset(saved.features, saved.deletedOsm);
+      panel.setStatus(`${saved.features.length} objets`);
+      panel.setProjectStatus(`Projet repris (modifié le ${new Date(saved.savedAt).toLocaleString('fr-FR')})`);
+    } else {
+      panel.setStatus('Chargement des données…');
+      store.reset(await downloadOsm(s.bbox, false));
+      panel.setProjectStatus('Nouveau projet : vos modifications seront enregistrées automatiquement.');
+    }
+  } catch (err) {
+    panel.setStatus(err instanceof Error ? err.message : String(err), 'error');
+  } finally {
+    loading = false;
+  }
+}
+
+/** Met à jour les données OpenStreetMap en gardant les modifications. */
+async function refreshOsm(bbox: BBox): Promise<void> {
+  try {
+    panel.setStatus('Chargement des données…');
+    store.mergeOsm(await downloadOsm(bbox, true));
   } catch (err) {
     panel.setStatus(err instanceof Error ? err.message : String(err), 'error');
   }
 }
 
-/** Libellé lisible de la sous-catégorie d'un objet. */
-function kindLabel(p: PlanProperties): string {
-  const tables: Record<string, Record<string, { label: string }>> = {
-    pistes: PISTE_DIFFICULTIES,
-    activities: OTHER_ACTIVITIES,
-    lifts: { ...LIFT_TYPES, station: { label: 'Gare de remontée' } },
-    pois: POI_CATEGORIES,
-    equipment: EQUIPMENT,
-  };
-  const calque = CALQUES.find((c) => c.id === p.layer)?.label ?? p.layer;
-  const sub = tables[p.layer]?.[p.kind]?.label;
-  return sub ? `${calque} — ${sub}` : calque;
+// ---------- Interface ----------
+const panel = new Panel(document.getElementById('panel')!, planMap, station.id, {
+  onStation(id) {
+    const s = findStation(id);
+    if (!s) return;
+    planMap.flyTo(s);
+    void openStation(s);
+  },
+  onReload: () => void refreshOsm(station.bbox),
+  onLoadView() {
+    const b = planMap.map.getBounds();
+    void refreshOsm([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);
+  },
+  onExport() {
+    download(`plan-${station.id}.geojson`, JSON.stringify(store.toCollection()), 'application/geo+json');
+  },
+  onSaveFile() {
+    const date = new Date().toISOString().slice(0, 10);
+    download(
+      `projet-${station.id}-${date}.json`,
+      JSON.stringify(makeProject(station.id, store.serialize())),
+      'application/json',
+    );
+  },
+  async onOpenFile(file) {
+    try {
+      const project = parseProject(await file.text());
+      const s = findStation(project.stationId);
+      if (s && s.id !== station.id) {
+        station = s;
+        localStorage.setItem(STORAGE_KEY, s.id);
+        planMap.flyTo(s);
+        (document.getElementById('station-select') as HTMLSelectElement).value = s.id;
+      }
+      editor.select(undefined);
+      store.reset(project.features, project.deletedOsm);
+      await saveNow();
+      panel.setProjectStatus(`Projet « ${file.name} » ouvert`);
+    } catch (err) {
+      panel.setProjectStatus(err instanceof Error ? err.message : String(err));
+    }
+  },
+  async onResetProject() {
+    if (!confirm('Effacer toutes les modifications de cette station et repartir des données OpenStreetMap ?')) return;
+    window.clearTimeout(saveTimer);
+    await forgetProject(station.id);
+    await openStation(station);
+  },
+});
+
+const toolbar = new Toolbar(mapEl, {
+  onTool: (id) => editor.setTool(id),
+  onUndo: () => store.undo(),
+  onRedo: () => store.redo(),
+});
+
+const editor = new Editor(planMap, store, {
+  onSelect: () => inspector.render(),
+  onToolChange: (tool) => toolbar.setTool(tool),
+  onShapeEdit: (editing) => {
+    inspector.render();
+    toolbar.root.classList.toggle('disabled', editing);
+  },
+  onMessage: (msg) => toolbar.setHint(msg),
+});
+const inspector = new Inspector(mapEl, store, editor);
+toolbar.setTool(editor.tool);
+toolbar.setHistory(false, false);
+
+function download(name: string, content: string, type: string): void {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type }));
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
-// Fiche d'information au clic sur un objet.
-const clickable = CALQUES.flatMap((c) => c.layers.map((l) => l.id)).filter((id) => id !== 'hillshade');
-planMap.map.on('click', (e) => {
-  const layers = clickable.filter((id) => planMap.map.getLayer(id));
-  const f = planMap.map.queryRenderedFeatures(e.point, { layers })[0];
-  if (!f) return;
-  const p = f.properties as PlanProperties;
-  const box = document.createElement('div');
-  box.className = 'popup';
-  const title = document.createElement('strong');
-  title.textContent = p.name ?? p.ref ?? 'Sans nom';
-  const type = document.createElement('div');
-  type.textContent = kindLabel(p) + (p.ele ? ` — ${p.ele} m` : '');
-  box.append(title, type);
-  if (p.osmId) {
-    const link = document.createElement('a');
-    link.href = `https://www.openstreetmap.org/${p.osmId}`;
-    link.target = '_blank';
-    link.rel = 'noopener';
-    link.textContent = 'Voir sur OpenStreetMap';
-    box.append(link);
+// ---------- Raccourcis clavier ----------
+document.addEventListener('keydown', (e) => {
+  const target = e.target as HTMLElement;
+  if (target.closest('input, select, textarea')) return;
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+    if (!editor.shapeEditId && !editor.tool.shape) store.undo();
+    e.preventDefault();
+  } else if (ctrl && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
+    if (!editor.shapeEditId && !editor.tool.shape) store.redo();
+    e.preventDefault();
+  } else if (e.key === 'Escape') {
+    if (editor.shapeEditId) editor.cancelShapeEdit();
+    else if (editor.tool.shape) editor.setTool('select');
+    else editor.select(undefined);
+  } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedId && !editor.shapeEditId) {
+    editor.deleteSelected();
+    e.preventDefault();
   }
-  new maplibregl.Popup({ maxWidth: '260px' }).setLngLat(e.lngLat).setDOMContent(box).addTo(planMap.map);
 });
-planMap.map.on('mousemove', (e) => {
-  const layers = clickable.filter((id) => planMap.map.getLayer(id));
-  const hit = planMap.map.queryRenderedFeatures(e.point, { layers }).length > 0;
-  planMap.map.getCanvas().style.cursor = hit ? 'pointer' : '';
+window.addEventListener('beforeunload', () => {
+  if (saveTimer !== undefined) void saveNow();
 });
 
 // Bouton pour replier le panneau (utile sur tablette).
@@ -112,4 +199,4 @@ toggle.addEventListener('click', () => {
 });
 document.body.append(toggle);
 
-void load(station.bbox);
+void openStation(station);

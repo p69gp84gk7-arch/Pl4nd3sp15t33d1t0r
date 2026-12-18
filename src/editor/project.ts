@@ -1,0 +1,42 @@
+/**
+ * Projets : le plan d'une station avec toutes ses modifications.
+ * Enregistré automatiquement dans le navigateur, et exportable en fichier.
+ */
+import { dbDelete, dbGet, dbPut } from '../db';
+import type { EditableFeature } from './store';
+
+export const PROJECT_FORMAT = 'plan-des-pistes-editor';
+export const PROJECT_VERSION = 1;
+
+export interface Project {
+  format: typeof PROJECT_FORMAT;
+  version: number;
+  stationId: string;
+  savedAt: number;
+  features: EditableFeature[];
+  deletedOsm: string[];
+}
+
+export function makeProject(stationId: string, data: { features: EditableFeature[]; deletedOsm: string[] }): Project {
+  return { format: PROJECT_FORMAT, version: PROJECT_VERSION, stationId, savedAt: Date.now(), ...data };
+}
+
+/** Vérifie qu'un fichier ouvert est bien un projet, et le renvoie. */
+export function parseProject(text: string): Project {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("Ce fichier n'est pas un projet lisible (JSON invalide).");
+  }
+  const p = data as Partial<Project>;
+  if (p?.format !== PROJECT_FORMAT) throw new Error("Ce fichier n'est pas un projet Plan des Pistes Editor.");
+  if ((p.version ?? 0) > PROJECT_VERSION)
+    throw new Error('Ce projet a été créé avec une version plus récente de l’application.');
+  if (!Array.isArray(p.features) || typeof p.stationId !== 'string') throw new Error('Projet incomplet.');
+  return { ...p, deletedOsm: p.deletedOsm ?? [] } as Project;
+}
+
+export const loadSavedProject = (stationId: string) => dbGet<Project>('projects', stationId);
+export const saveProject = (p: Project) => dbPut('projects', p.stationId, p);
+export const forgetProject = (stationId: string) => dbDelete('projects', stationId);
