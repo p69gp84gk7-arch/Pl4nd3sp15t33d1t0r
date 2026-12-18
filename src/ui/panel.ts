@@ -1,0 +1,159 @@
+/**
+ * Le panneau latéral : choix de la station, du fond de carte et des calques.
+ */
+import { BASEMAPS } from '../map/basemaps';
+import { CALQUES, type Calque, type LegendItem } from '../map/calques';
+import type { PlanMap } from '../map/planMap';
+import type { PlanCollection } from '../osm/convert';
+import { STATIONS } from '../stations';
+
+export interface PanelCallbacks {
+  onStation(id: string): void;
+  onReload(): void;
+  onLoadView(): void;
+  onExport(): void;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string> = {},
+  ...children: (Node | string)[]
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...children);
+  return e;
+}
+
+function swatch(item: { color?: string; icon?: string; dashed?: boolean }): HTMLElement {
+  if (item.icon) {
+    const s = el('span', { class: 'swatch icon' }, item.icon);
+    s.style.background = item.color ?? '#888';
+    return s;
+  }
+  const s = el('span', { class: item.dashed ? 'swatch dashed' : 'swatch' });
+  s.style.setProperty('--c', item.color ?? '#888');
+  return s;
+}
+
+export class Panel {
+  private status: HTMLElement;
+  private counts = new Map<string, HTMLElement>();
+
+  constructor(
+    root: HTMLElement,
+    private planMap: PlanMap,
+    stationId: string,
+    cb: PanelCallbacks,
+  ) {
+    // --- Station ---
+    const select = el('select', { id: 'station-select' });
+    for (const s of STATIONS) select.append(el('option', { value: s.id }, s.name));
+    select.value = stationId;
+    select.addEventListener('change', () => cb.onStation(select.value));
+
+    const reload = el('button', { type: 'button', title: 'Ignorer la mémoire et retélécharger' }, '↻ Retélécharger');
+    reload.addEventListener('click', cb.onReload);
+    const loadView = el('button', { type: 'button', title: 'Charger les données de la zone affichée à l’écran' }, '⌖ Zone affichée');
+    loadView.addEventListener('click', cb.onLoadView);
+    const exportBtn = el('button', { type: 'button', title: 'Enregistrer les données au format GeoJSON' }, '⤓ Exporter');
+    exportBtn.addEventListener('click', cb.onExport);
+
+    this.status = el('p', { class: 'status', role: 'status' }, '');
+
+    const stationSection = el(
+      'section',
+      {},
+      el('h2', {}, 'Station'),
+      select,
+      el('div', { class: 'buttons' }, reload, loadView, exportBtn),
+      this.status,
+    );
+
+    // --- Fond de carte ---
+    const basemapList = el('div', { class: 'radio-list' });
+    for (const b of BASEMAPS) {
+      const input = el('input', { type: 'radio', name: 'basemap', value: b.id });
+      if (b.id === 'neutral') input.checked = true;
+      input.addEventListener('change', () => planMap.setBasemap(b.id));
+      basemapList.append(el('label', {}, input, ' ', b.label));
+    }
+    const opacity = el('input', { type: 'range', min: '0', max: '1', step: '0.05', value: '1' });
+    opacity.addEventListener('input', () => planMap.setBasemapOpacity(Number(opacity.value)));
+    const basemapSection = el(
+      'section',
+      {},
+      el('h2', {}, 'Fond de carte'),
+      basemapList,
+      el('label', { class: 'slider' }, 'Transparence du fond ', opacity),
+    );
+
+    // --- Calques ---
+    const calqueSection = el('section', {}, el('h2', {}, 'Calques'));
+    const groups = [...new Set(CALQUES.map((c) => c.group))];
+    for (const g of groups) {
+      calqueSection.append(el('h3', {}, g));
+      for (const c of CALQUES.filter((x) => x.group === g)) calqueSection.append(this.calqueRow(c));
+    }
+
+    root.append(
+      el(
+        'header',
+        {},
+        el('h1', {}, 'Plan des Pistes ', el('span', {}, 'Editor')),
+        el('p', { class: 'subtitle' }, 'Données, calques et fonds de carte'),
+      ),
+      stationSection,
+      basemapSection,
+      calqueSection,
+    );
+  }
+
+  private calqueRow(c: Calque): HTMLElement {
+    const check = el('input', { type: 'checkbox', 'data-calque': c.id });
+    check.checked = this.planMap.isVisible(c.id);
+    check.addEventListener('change', () => this.planMap.setVisible(c.id, check.checked));
+    const count = el('span', { class: 'count' });
+    this.counts.set(c.id, count);
+    const head = el('label', { class: 'calque' }, check, swatch({ color: c.swatch }), el('span', { class: 'name' }, c.label), count);
+
+    if (!c.items) return el('div', { class: 'calque-row' }, head);
+
+    head.querySelector('.swatch')?.remove();
+    const details = el('details', {}, el('summary', {}, 'Détail'));
+    for (const item of c.items) details.append(this.itemRow(c, item));
+    return el('div', { class: 'calque-row' }, head, details);
+  }
+
+  private itemRow(c: Calque, item: LegendItem): HTMLElement {
+    const check = el('input', { type: 'checkbox', 'data-calque': c.id, 'data-kind': item.kind });
+    check.checked = this.planMap.isKindVisible(c.id, item.kind);
+    check.addEventListener('change', () => this.planMap.setKindVisible(c.id, item.kind, check.checked));
+    const count = el('span', { class: 'count' });
+    this.counts.set(`${c.id}/${item.kind}`, count);
+    return el('label', { class: 'item' }, check, swatch(item), el('span', { class: 'name' }, item.label), count);
+  }
+
+  setStatus(msg: string, kind: 'info' | 'error' = 'info'): void {
+    this.status.textContent = msg;
+    this.status.classList.toggle('error', kind === 'error');
+  }
+
+  /** Affiche le nombre d'objets trouvés pour chaque calque et sous-catégorie. */
+  updateCounts(data: PlanCollection): void {
+    const n = new Map<string, number>();
+    for (const f of data.features) {
+      const { layer, kind } = f.properties;
+      n.set(layer, (n.get(layer) ?? 0) + 1);
+      n.set(`${layer}/${kind}`, (n.get(`${layer}/${kind}`) ?? 0) + 1);
+    }
+    for (const [key, span] of this.counts) {
+      const v = n.get(key);
+      span.textContent = v ? String(v) : '';
+      span.closest('label')?.classList.toggle('empty', !v && key.includes('/'));
+    }
+  }
+}

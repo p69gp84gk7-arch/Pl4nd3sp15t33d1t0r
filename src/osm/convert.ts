@@ -1,0 +1,175 @@
+/**
+ * Transforme les données brutes d'OpenStreetMap en objets du plan :
+ * chaque objet reçoit un calque (`layer`) et une sorte (`kind`)
+ * qui servent ensuite à le dessiner et à le ranger dans la légende.
+ */
+import osmtogeojson from 'osmtogeojson';
+import type { Feature, FeatureCollection, Geometry, Point, Position } from 'geojson';
+import {
+  OTHER_ACTIVITIES,
+  type OtherActivity,
+  liftTypeFromOsm,
+  pisteDifficultyFromOsm,
+  poiCategoryFromTags,
+} from './categories';
+
+export type PlanLayerId =
+  | 'skiArea'
+  | 'forest'
+  | 'rock'
+  | 'water'
+  | 'roads'
+  | 'paths'
+  | 'buildings'
+  | 'pistes'
+  | 'activities'
+  | 'lifts'
+  | 'peaks'
+  | 'pois';
+
+export interface PlanProperties {
+  layer: PlanLayerId;
+  /** Sous-type : couleur de piste, type de remontée, catégorie de service… */
+  kind: string;
+  /** true si l'objet est une surface (ex. une piste dessinée en zone). */
+  area: boolean;
+  name?: string;
+  ref?: string;
+  ele?: string;
+  osmId?: string;
+}
+
+export type PlanFeature = Feature<Geometry, PlanProperties>;
+export type PlanCollection = FeatureCollection<Geometry, PlanProperties>;
+
+type Tags = Record<string, string | undefined>;
+
+const ROAD_CLASSES = new Set([
+  'motorway',
+  'trunk',
+  'primary',
+  'secondary',
+  'tertiary',
+  'unclassified',
+  'residential',
+  'service',
+  'living_street',
+  'road',
+]);
+const PATH_CLASSES = new Set(['path', 'footway', 'track', 'bridleway', 'steps', 'cycleway', 'pedestrian']);
+
+function isArea(g: Geometry): boolean {
+  return g.type === 'Polygon' || g.type === 'MultiPolygon';
+}
+function isLine(g: Geometry): boolean {
+  return g.type === 'LineString' || g.type === 'MultiLineString';
+}
+
+/** Point représentatif d'une géométrie (centre de son rectangle englobant). */
+export function representativePoint(g: Geometry): Point {
+  if (g.type === 'Point') return g;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const visit = (c: unknown): void => {
+    if (Array.isArray(c) && typeof c[0] === 'number') {
+      const [x, y] = c as Position;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    } else if (Array.isArray(c)) {
+      c.forEach(visit);
+    }
+  };
+  if (g.type === 'GeometryCollection') g.geometries.forEach((sub) => visit(representativePoint(sub).coordinates));
+  else visit(g.coordinates);
+  return { type: 'Point', coordinates: [(minX + maxX) / 2, (minY + maxY) / 2] };
+}
+
+/** Range un objet OpenStreetMap dans zéro, un ou plusieurs calques du plan. */
+export function classify(tags: Tags, geometry: Geometry, osmId?: string): PlanFeature[] {
+  const out: PlanFeature[] = [];
+  const name = tags.name;
+  const add = (layer: PlanLayerId, kind: string, g: Geometry = geometry, extra: Partial<PlanProperties> = {}) => {
+    const props: PlanProperties = { layer, kind, area: isArea(g), ...extra };
+    if (name && props.name === undefined) props.name = name;
+    if (osmId) props.osmId = osmId;
+    out.push({ type: 'Feature', geometry: g, properties: props });
+  };
+
+  // --- Pistes et autres activités de neige ---
+  const pisteType = tags['piste:type'];
+  if (pisteType && !(geometry.type === 'Point')) {
+    const pisteName = tags['piste:name'] ?? name;
+    const ref = tags['piste:ref'] ?? tags.ref;
+    const extra: Partial<PlanProperties> = {};
+    if (pisteName) extra.name = pisteName;
+    if (ref) extra.ref = ref;
+    if (pisteType === 'downhill') {
+      add('pistes', pisteDifficultyFromOsm(tags['piste:difficulty']), geometry, extra);
+    } else {
+      const activity: OtherActivity = pisteType in OTHER_ACTIVITIES ? (pisteType as OtherActivity) : 'other';
+      add('activities', activity, geometry, extra);
+    }
+  }
+
+  // --- Remontées mécaniques ---
+  const aerialway = tags.aerialway;
+  if (aerialway && aerialway !== 'pylon' && aerialway !== 'no') {
+    if (aerialway === 'station') add('lifts', 'station', representativePoint(geometry));
+    else if (isLine(geometry)) add('lifts', liftTypeFromOsm(aerialway));
+  }
+
+  // --- Fond de carte : nature et terrain ---
+  if (isArea(geometry)) {
+    if (tags.landuse === 'winter_sports') add('skiArea', 'domain');
+    if (tags.landuse === 'forest' || tags.natural === 'wood') add('forest', tags.leaf_type ?? 'mixed');
+    if (tags.natural === 'bare_rock' || tags.natural === 'scree' || tags.natural === 'shingle') add('rock', tags.natural);
+    if (tags.natural === 'water') add('water', 'lake');
+    if (tags.building && tags.building !== 'no') add('buildings', tags.building);
+  }
+  if (isLine(geometry)) {
+    if (tags.natural === 'cliff') add('rock', 'cliff');
+    if (tags.waterway === 'river' || tags.waterway === 'stream') add('water', tags.waterway);
+    const hw = tags.highway;
+    if (hw && ROAD_CLASSES.has(hw)) add('roads', hw);
+    else if (hw && PATH_CLASSES.has(hw)) add('paths', hw);
+  }
+  if (geometry.type === 'Point' && (tags.natural === 'peak' || tags.natural === 'saddle')) {
+    const extra: Partial<PlanProperties> = {};
+    if (tags.ele) extra.ele = tags.ele;
+    add('peaks', tags.natural, geometry, extra);
+  }
+
+  // --- Services (points d'intérêt) ---
+  if (aerialway !== 'station') {
+    const poi = poiCategoryFromTags(tags);
+    if (poi) add('pois', poi, representativePoint(geometry));
+  }
+
+  return out;
+}
+
+/** Convertit une réponse Overpass (JSON) en collection d'objets du plan. */
+export function convertOverpass(overpassJson: unknown): PlanCollection {
+  const raw = osmtogeojson(overpassJson, { flatProperties: true });
+  const features: PlanFeature[] = [];
+  for (const f of raw.features) {
+    if (!f.geometry) continue;
+    const props = (f.properties ?? {}) as Record<string, unknown>;
+    const tags: Tags = {};
+    for (const [k, v] of Object.entries(props)) if (typeof v === 'string') tags[k] = v;
+    const osmId = typeof f.id === 'string' ? f.id : (tags.id ?? undefined);
+    features.push(...classify(tags, f.geometry, osmId));
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+/** Compte les objets par calque (utile pour la légende et les tests). */
+export function countByLayer(fc: PlanCollection): Partial<Record<PlanLayerId, number>> {
+  const counts: Partial<Record<PlanLayerId, number>> = {};
+  for (const f of fc.features) counts[f.properties.layer] = (counts[f.properties.layer] ?? 0) + 1;
+  return counts;
+}

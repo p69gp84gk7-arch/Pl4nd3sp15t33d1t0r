@@ -1,0 +1,444 @@
+/**
+ * Les « calques » du plan : chacun regroupe des couches de dessin de la carte
+ * et peut être affiché ou masqué d'un clic dans le panneau.
+ */
+import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from 'maplibre-gl';
+import {
+  LIFT_TYPES,
+  OTHER_ACTIVITIES,
+  PISTE_DIFFICULTIES,
+  POI_CATEGORIES,
+} from '../osm/categories';
+import type { PlanLayerId } from '../osm/convert';
+
+export type CalqueId = PlanLayerId | 'hillshade' | 'labels';
+
+export interface LegendItem {
+  kind: string;
+  label: string;
+  color?: string;
+  icon?: string;
+  dashed?: boolean;
+}
+
+export interface Calque {
+  id: CalqueId;
+  label: string;
+  group: 'Domaine skiable' | 'Terrain' | 'Services' | 'Affichage';
+  defaultVisible: boolean;
+  /** Sous-catégories que l'on peut masquer une par une. */
+  items?: LegendItem[];
+  /** Couleur de la pastille dans le panneau (si pas de sous-catégories). */
+  swatch?: string;
+  layers: LayerSpecification[];
+}
+
+export const SOURCE_ID = 'plan';
+export const TERRAIN_SOURCE_ID = 'terrain-dem';
+export const FONT_REGULAR = ['Noto Sans Regular'];
+export const FONT_BOLD = ['Open Sans Semibold'];
+
+const isLayer = (id: PlanLayerId): FilterSpecification => ['==', ['get', 'layer'], id];
+const all = (...f: FilterSpecification[]): FilterSpecification => ['all', ...f] as FilterSpecification;
+const areaOnly: FilterSpecification = ['==', ['get', 'area'], true];
+const lineOnly: FilterSpecification = ['==', ['get', 'area'], false];
+
+function matchColor(table: Record<string, { color: string }>, fallback: string): ExpressionSpecification {
+  const pairs = Object.entries(table).flatMap(([k, v]) => [k, v.color]);
+  return ['match', ['get', 'kind'], ...pairs, fallback] as unknown as ExpressionSpecification;
+}
+
+const pisteColor = matchColor(PISTE_DIFFICULTIES, PISTE_DIFFICULTIES.inconnue.color);
+const activityColor = matchColor(OTHER_ACTIVITIES, OTHER_ACTIVITIES.other.color);
+const draggedLifts = Object.entries(LIFT_TYPES)
+  .filter(([, v]) => v.dashed)
+  .map(([k]) => k);
+
+const zoomWidth = (a: number, b: number): ExpressionSpecification => [
+  'interpolate',
+  ['exponential', 1.6],
+  ['zoom'],
+  12,
+  a,
+  17,
+  b,
+];
+
+const textHalo = { 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 };
+
+export const CALQUES: Calque[] = [
+  {
+    id: 'hillshade',
+    label: 'Ombrage du relief',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#9a9a9a',
+    layers: [
+      {
+        id: 'hillshade',
+        type: 'hillshade',
+        source: TERRAIN_SOURCE_ID,
+        paint: {
+          'hillshade-exaggeration': 0.55,
+          'hillshade-shadow-color': '#5b6475',
+          'hillshade-highlight-color': '#ffffff',
+          'hillshade-accent-color': '#8b93a3',
+        },
+      },
+    ],
+  },
+  {
+    id: 'forest',
+    label: 'Forêt',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#7fae6a',
+    layers: [
+      {
+        id: 'forest-fill',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: all(isLayer('forest'), areaOnly),
+        paint: { 'fill-color': '#8fbc73', 'fill-opacity': 0.7 },
+      },
+      {
+        id: 'forest-outline',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('forest'), areaOnly),
+        paint: { 'line-color': '#5e8c4a', 'line-width': 0.6, 'line-opacity': 0.6 },
+      },
+    ],
+  },
+  {
+    id: 'rock',
+    label: 'Rochers, éboulis et falaises',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#bdb6ab',
+    layers: [
+      {
+        id: 'rock-fill',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: all(isLayer('rock'), areaOnly),
+        paint: { 'fill-color': '#c9c2b6', 'fill-opacity': 0.75 },
+      },
+      {
+        id: 'rock-cliff',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('rock'), lineOnly),
+        paint: { 'line-color': '#6f665b', 'line-width': zoomWidth(1, 3) },
+      },
+    ],
+  },
+  {
+    id: 'water',
+    label: 'Lacs et ruisseaux',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#7cbde8',
+    layers: [
+      {
+        id: 'water-fill',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: all(isLayer('water'), areaOnly),
+        paint: { 'fill-color': '#9fd0f0' },
+      },
+      {
+        id: 'water-line',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('water'), lineOnly),
+        paint: {
+          'line-color': '#5aa9e6',
+          'line-width': ['match', ['get', 'kind'], 'river', 2.5, 1.2] as ExpressionSpecification,
+        },
+      },
+    ],
+  },
+  {
+    id: 'roads',
+    label: 'Routes',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#ffffff',
+    layers: [
+      {
+        id: 'roads-casing',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: isLayer('roads'),
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#8a8a8a', 'line-width': zoomWidth(2.5, 9) },
+      },
+      {
+        id: 'roads-fill',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: isLayer('roads'),
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': zoomWidth(1.5, 7) },
+      },
+    ],
+  },
+  {
+    id: 'paths',
+    label: 'Chemins et sentiers',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#8d6e63',
+    layers: [
+      {
+        id: 'paths-line',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: isLayer('paths'),
+        paint: {
+          'line-color': '#8d6e63',
+          'line-width': zoomWidth(0.8, 2.2),
+          'line-dasharray': [3, 2],
+        },
+      },
+    ],
+  },
+  {
+    id: 'buildings',
+    label: 'Bâtiments',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#b9a99a',
+    layers: [
+      {
+        id: 'buildings-fill',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: isLayer('buildings'),
+        paint: { 'fill-color': '#c4b3a3', 'fill-outline-color': '#8a7766' },
+      },
+    ],
+  },
+  {
+    id: 'skiArea',
+    label: 'Limite du domaine skiable',
+    group: 'Domaine skiable',
+    defaultVisible: true,
+    swatch: '#6a5acd',
+    layers: [
+      {
+        id: 'skiarea-line',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: isLayer('skiArea'),
+        paint: { 'line-color': '#6a5acd', 'line-width': 1.5, 'line-dasharray': [4, 3], 'line-opacity': 0.8 },
+      },
+    ],
+  },
+  {
+    id: 'pistes',
+    label: 'Pistes de ski alpin',
+    group: 'Domaine skiable',
+    defaultVisible: true,
+    items: Object.entries(PISTE_DIFFICULTIES).map(([kind, v]) => ({ kind, label: v.label, color: v.color })),
+    layers: [
+      {
+        id: 'pistes-area',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: all(isLayer('pistes'), areaOnly),
+        paint: { 'fill-color': pisteColor, 'fill-opacity': 0.22 },
+      },
+      {
+        id: 'pistes-casing',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('pistes'), lineOnly),
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': zoomWidth(3.5, 10), 'line-opacity': 0.9 },
+      },
+      {
+        id: 'pistes-line',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('pistes'), lineOnly),
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': pisteColor, 'line-width': zoomWidth(2, 6.5) },
+      },
+      {
+        id: 'labels:pistes',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('pistes'), lineOnly),
+        layout: {
+          'symbol-placement': 'line',
+          'text-field': ['coalesce', ['get', 'name'], ['get', 'ref'], ''],
+          'text-font': FONT_BOLD,
+          'text-size': 12,
+          'text-offset': [0, -1],
+        },
+        paint: { 'text-color': pisteColor, ...textHalo },
+      },
+    ],
+  },
+  {
+    id: 'activities',
+    label: 'Fond, raquettes, luge…',
+    group: 'Domaine skiable',
+    defaultVisible: true,
+    items: Object.entries(OTHER_ACTIVITIES).map(([kind, v]) => ({ kind, label: v.label, color: v.color, dashed: true })),
+    layers: [
+      {
+        id: 'activities-line',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('activities'), lineOnly),
+        paint: { 'line-color': activityColor, 'line-width': zoomWidth(1.5, 4), 'line-dasharray': [2, 1.5] },
+      },
+      {
+        id: 'activities-area',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: all(isLayer('activities'), areaOnly),
+        paint: { 'fill-color': activityColor, 'fill-opacity': 0.2 },
+      },
+      {
+        id: 'labels:activities',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('activities'), lineOnly),
+        layout: {
+          'symbol-placement': 'line',
+          'text-field': ['coalesce', ['get', 'name'], ''],
+          'text-font': FONT_REGULAR,
+          'text-size': 11,
+          'text-offset': [0, -0.9],
+        },
+        paint: { 'text-color': activityColor, ...textHalo },
+      },
+    ],
+  },
+  {
+    id: 'lifts',
+    label: 'Remontées mécaniques',
+    group: 'Domaine skiable',
+    defaultVisible: true,
+    items: [
+      ...Object.entries(LIFT_TYPES).map(([kind, v]) => ({ kind, label: v.label, color: '#1b1b1b', dashed: v.dashed })),
+      { kind: 'station', label: 'Gares (départ / arrivée)', color: '#1b1b1b' },
+    ],
+    layers: [
+      {
+        id: 'lifts-cable',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('lifts'), lineOnly, ['!', ['in', ['get', 'kind'], ['literal', draggedLifts]]]),
+        paint: { 'line-color': '#1b1b1b', 'line-width': zoomWidth(1.6, 3.5) },
+      },
+      {
+        id: 'lifts-drag',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('lifts'), lineOnly, ['in', ['get', 'kind'], ['literal', draggedLifts]]),
+        paint: { 'line-color': '#1b1b1b', 'line-width': zoomWidth(1.4, 3), 'line-dasharray': [2.5, 1.2] },
+      },
+      {
+        id: 'lifts-station',
+        type: 'circle',
+        source: SOURCE_ID,
+        filter: all(isLayer('lifts'), ['==', ['get', 'kind'], 'station']),
+        paint: {
+          'circle-color': '#1b1b1b',
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 17, 6] as ExpressionSpecification,
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.2,
+        },
+      },
+      {
+        id: 'labels:lifts',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('lifts'), lineOnly),
+        layout: {
+          'symbol-placement': 'line-center',
+          'text-field': ['coalesce', ['get', 'name'], ''],
+          'text-font': FONT_BOLD,
+          'text-size': 11,
+          'text-offset': [0, -0.9],
+        },
+        paint: { 'text-color': '#1b1b1b', ...textHalo },
+      },
+    ],
+  },
+  {
+    id: 'peaks',
+    label: 'Sommets et cols',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#5d4037',
+    layers: [
+      {
+        id: 'peaks-symbol',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: isLayer('peaks'),
+        layout: {
+          'icon-image': ['match', ['get', 'kind'], 'saddle', 'icon-saddle', 'icon-peak'] as ExpressionSpecification,
+          'icon-size': 0.5,
+          'text-field': [
+            'format',
+            ['coalesce', ['get', 'name'], ''],
+            { 'font-scale': 1 },
+            ['case', ['has', 'ele'], ['concat', '\n', ['get', 'ele'], ' m'], ''],
+            { 'font-scale': 0.85 },
+          ] as ExpressionSpecification,
+          'text-font': FONT_BOLD,
+          'text-size': 11,
+          'text-anchor': 'top',
+          'text-offset': [0, 0.6],
+          'text-optional': true,
+        },
+        paint: { 'text-color': '#4e342e', ...textHalo },
+      },
+    ],
+  },
+  {
+    id: 'pois',
+    label: 'Services et points remarquables',
+    group: 'Services',
+    defaultVisible: true,
+    items: Object.entries(POI_CATEGORIES).map(([kind, v]) => ({ kind, label: v.label, color: v.color, icon: v.icon })),
+    layers: [
+      {
+        id: 'pois-symbol',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: isLayer('pois'),
+        layout: {
+          'icon-image': ['concat', 'poi-', ['get', 'kind']] as ExpressionSpecification,
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.32, 17, 0.5] as ExpressionSpecification,
+          'icon-allow-overlap': false,
+          'text-field': ['step', ['zoom'], '', 15.5, ['coalesce', ['get', 'name'], '']] as ExpressionSpecification,
+          'text-font': FONT_REGULAR,
+          'text-size': 11,
+          'text-anchor': 'top',
+          'text-offset': [0, 1.1],
+          'text-optional': true,
+        },
+        paint: { 'text-color': '#333333', ...textHalo },
+      },
+    ],
+  },
+  {
+    id: 'labels',
+    label: 'Noms des pistes et remontées',
+    group: 'Affichage',
+    defaultVisible: true,
+    swatch: '#333333',
+    layers: [],
+  },
+];
+
+/** Vrai pour une couche qui affiche des noms (contrôlée aussi par le calque « Noms »). */
+export const isLabelLayer = (layerId: string): boolean => layerId.startsWith('labels:');

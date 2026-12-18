@@ -1,0 +1,24 @@
+{
+  "name": "plan-des-pistes-editor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Éditeur de plans des pistes de stations de ski",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "maplibre-gl": "^5.24.2",
+    "osmtogeojson": "^2.2.12"
+  },
+  "devDependencies": {
+    "@types/geojson": "^7946.0.16",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.2.7"
+  }
+}
