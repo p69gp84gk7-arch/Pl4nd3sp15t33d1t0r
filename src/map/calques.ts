@@ -2,7 +2,12 @@
  * Les « calques » du plan : chacun regroupe des couches de dessin de la carte
  * et peut être affiché ou masqué d'un clic dans le panneau.
  */
-import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from 'maplibre-gl';
+import type {
+  ExpressionSpecification,
+  FilterSpecification,
+  LayerSpecification,
+  SourceSpecification,
+} from 'maplibre-gl';
 import {
   EQUIPMENT,
   LIFT_TYPES,
@@ -11,8 +16,9 @@ import {
   POI_CATEGORIES,
 } from '../osm/categories';
 import type { PlanLayerId } from '../osm/convert';
+import { LIDAR_ATTRIBUTION, LIDAR_CLASS_TILES, lidarTiles } from './lidar';
 
-export type CalqueId = PlanLayerId | 'hillshade' | 'labels';
+export type CalqueId = PlanLayerId | 'hillshade' | 'lidarRelief' | 'lidarTrees' | 'lidarClass' | 'labels';
 
 export interface LegendItem {
   kind: string;
@@ -31,11 +37,20 @@ export interface Calque {
   items?: LegendItem[];
   /** Couleur de la pastille dans le panneau (si pas de sous-catégories). */
   swatch?: string;
+  /** Réglage d'intensité (opacité) proposé dans le panneau, valeur par défaut. */
+  intensity?: number;
   layers: LayerSpecification[];
 }
 
 export const SOURCE_ID = 'plan';
 export const TERRAIN_SOURCE_ID = 'terrain-dem';
+
+/** Sources d'images LiDAR de l'IGN (relief, arbres, classes). */
+export const LIDAR_SOURCES: Record<string, SourceSpecification> = {
+  'lidar-relief': { type: 'raster', tiles: lidarTiles('relief'), tileSize: 256, maxzoom: 18, attribution: LIDAR_ATTRIBUTION },
+  'lidar-trees': { type: 'raster', tiles: lidarTiles('trees'), tileSize: 256, maxzoom: 18, attribution: LIDAR_ATTRIBUTION },
+  'lidar-class': { type: 'raster', tiles: LIDAR_CLASS_TILES, tileSize: 256, maxzoom: 18, attribution: LIDAR_ATTRIBUTION },
+};
 export const FONT_REGULAR = ['Noto Sans Regular'];
 export const FONT_BOLD = ['Open Sans Semibold'];
 
@@ -70,10 +85,28 @@ const textHalo = { 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 };
 
 export const CALQUES: Calque[] = [
   {
-    id: 'hillshade',
-    label: 'Ombrage du relief',
+    id: 'lidarRelief',
+    label: 'Relief LiDAR HD (IGN)',
     group: 'Terrain',
     defaultVisible: true,
+    swatch: '#7a7a7a',
+    intensity: 0.85,
+    layers: [{ id: 'lidar-relief', type: 'raster', source: 'lidar-relief', paint: { 'raster-opacity': 0.85 } }],
+  },
+  {
+    id: 'lidarClass',
+    label: 'Carte LiDAR : sol, végétation, bâtiments',
+    group: 'Terrain',
+    defaultVisible: false,
+    swatch: '#3f7d3a',
+    intensity: 0.7,
+    layers: [{ id: 'lidar-class', type: 'raster', source: 'lidar-class', paint: { 'raster-opacity': 0.7 } }],
+  },
+  {
+    id: 'hillshade',
+    label: 'Relief mondial (hors France)',
+    group: 'Terrain',
+    defaultVisible: false,
     swatch: '#9a9a9a',
     layers: [
       {
@@ -111,6 +144,15 @@ export const CALQUES: Calque[] = [
         paint: { 'line-color': '#5e8c4a', 'line-width': 0.6, 'line-opacity': 0.6 },
       },
     ],
+  },
+  {
+    id: 'lidarTrees',
+    label: 'Arbres en relief (LiDAR HD)',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#3e6b2f',
+    intensity: 0.9,
+    layers: [{ id: 'lidar-trees', type: 'raster', source: 'lidar-trees', paint: { 'raster-opacity': 0.9 } }],
   },
   {
     id: 'rock',

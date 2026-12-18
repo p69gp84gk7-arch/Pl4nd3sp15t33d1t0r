@@ -10,7 +10,8 @@ import maplibregl, {
   type StyleSpecification,
 } from 'maplibre-gl';
 import { BASEMAPS, TERRAIN_SOURCE } from './basemaps';
-import { CALQUES, type CalqueId, isLabelLayer, SOURCE_ID, TERRAIN_SOURCE_ID } from './calques';
+import { CALQUES, type CalqueId, isLabelLayer, LIDAR_SOURCES, SOURCE_ID, TERRAIN_SOURCE_ID } from './calques';
+import { registerLidarProtocol } from './lidar';
 import { registerIcons } from './icons';
 import type { PlanCollection } from '../osm/convert';
 import type { Station } from '../stations';
@@ -25,6 +26,7 @@ for (const c of CALQUES) for (const l of c.layers) baseFilters.set(l.id, 'filter
 function buildStyle(): StyleSpecification {
   const sources: StyleSpecification['sources'] = {
     [TERRAIN_SOURCE_ID]: TERRAIN_SOURCE,
+    ...LIDAR_SOURCES,
     [SOURCE_ID]: {
       type: 'geojson',
       data: EMPTY,
@@ -44,7 +46,14 @@ function buildStyle(): StyleSpecification {
       layout: { visibility: 'none' },
     });
   }
-  for (const c of CALQUES) layers.push(...c.layers);
+  // Chaque couche démarre visible ou masquée selon le réglage par défaut de son calque.
+  const labelsOn = CALQUES.find((c) => c.id === 'labels')?.defaultVisible ?? true;
+  for (const c of CALQUES) {
+    for (const l of c.layers) {
+      const on = c.defaultVisible && (!isLabelLayer(l.id) || labelsOn);
+      layers.push({ ...l, layout: { ...('layout' in l ? l.layout : {}), visibility: on ? 'visible' : 'none' } } as LayerSpecification);
+    }
+  }
   return {
     version: 8,
     glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
@@ -61,6 +70,7 @@ export class PlanMap {
   private basemapOpacity = 1;
 
   constructor(container: HTMLElement, station: Station) {
+    registerLidarProtocol();
     for (const c of CALQUES) this.visible.set(c.id, c.defaultVisible);
     this.map = new maplibregl.Map({
       container,
@@ -112,6 +122,12 @@ export class PlanMap {
   setVisible(id: CalqueId, on: boolean): void {
     this.visible.set(id, on);
     this.refreshVisibility();
+  }
+
+  /** Règle l'intensité (opacité) des images d'un calque. */
+  setIntensity(id: CalqueId, value: number): void {
+    const calque = CALQUES.find((c) => c.id === id);
+    for (const l of calque?.layers ?? []) if (l.type === 'raster') this.map.setPaintProperty(l.id, 'raster-opacity', value);
   }
 
   isKindVisible(id: CalqueId, kind: string): boolean {

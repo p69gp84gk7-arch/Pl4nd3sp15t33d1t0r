@@ -120,6 +120,18 @@ export class Panel {
     this.counts.set(c.id, count);
     const head = el('label', { class: 'calque' }, check, swatch({ color: c.swatch }), el('span', { class: 'name' }, c.label), count);
 
+    if (c.intensity !== undefined) {
+      const range = el('input', {
+        type: 'range',
+        min: '0',
+        max: '1',
+        step: '0.05',
+        value: String(c.intensity),
+        'aria-label': `Intensité : ${c.label}`,
+      });
+      range.addEventListener('input', () => this.planMap.setIntensity(c.id, Number(range.value)));
+      return el('div', { class: 'calque-row' }, head, el('label', { class: 'slider item-slider' }, 'Intensité', range));
+    }
     if (!c.items) return el('div', { class: 'calque-row' }, head);
 
     head.querySelector('.swatch')?.remove();

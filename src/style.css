@@ -226,7 +226,53 @@ details summary {
   font-size: 12px;
 }
 
+label.slider.item-slider {
+  margin: 0 0 4px 26px;
+}
+
+.panel-toggle {
+  position: fixed;
+  top: 10px;
+  left: calc(var(--panel-w) + 10px);
+  z-index: 5;
+  width: 36px;
+  height: 36px;
+  font-size: 18px;
+  border: none;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.1);
+  cursor: pointer;
+}
+
+body.panel-hidden #panel {
+  display: none;
+}
+
+body.panel-hidden .panel-toggle {
+  left: 10px;
+}
+
+/* Écrans tactiles (tablettes) : cibles plus grandes pour le doigt. */
+@media (pointer: coarse) {
+  label.calque,
+  label.item {
+    padding: 7px 0;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 20px;
+    height: 20px;
+  }
+  .buttons button {
+    padding: 10px 4px;
+  }
+}
+
 @media (max-width: 700px) {
+  .panel-toggle {
+    display: none;
+  }
   body {
     flex-direction: column-reverse;
   }

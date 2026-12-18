@@ -36,8 +36,17 @@ Autres commandes :
 - **Calques** : chaque élément s'affiche ou se masque d'un clic, par exemple la forêt.
   Le bouton « Détail » permet de masquer une seule sous-catégorie, comme les pistes
   noires ou les toilettes.
+- **LiDAR HD de l'IGN** (relevé laser public, très précis) :
+  - **relief** du terrain, détaillé au mètre près ;
+  - **arbres en relief** : on voit chaque arbre, d'après leur hauteur mesurée ;
+  - **carte des classes** (sol, végétation, bâtiments), masquée par défaut.
+
+  Chacun a un réglage d'intensité, et ils se posent par-dessus n'importe quel fond de carte.
 - **Fonds de carte** : neutre, plan IGN, photo aérienne IGN, OpenStreetMap, avec un
-  réglage de transparence, plus un **ombrage du relief**.
+  réglage de transparence. Un relief mondial de secours est disponible pour les stations
+  hors de France.
+- **Ordinateur et tablette** : le panneau se replie avec le bouton ☰, et les cases sont
+  plus grandes sur écran tactile.
 - **Fiche au clic** sur un objet : nom, type, lien vers OpenStreetMap.
 - **Mémoire locale** : une station déjà chargée se réaffiche instantanément.
   « Retélécharger » force une mise à jour.
@@ -52,10 +61,13 @@ Chaque étape fait l'objet d'une *pull request* séparée.
 1. ✅ Données, calques et fonds de carte
 2. Éditeur : tracer et modifier les pistes, remontées, chemins et services, puis enregistrer
    ou ouvrir un projet
-3. Vue 3D avec le relief, choix de l'angle de cadrage, ambiance hiver ou été
+3. Vue 3D avec le relief de l'IGN (altitudes au mètre près, issues en grande partie du
+   LiDAR), arbres en 3D à leur vraie hauteur, choix de l'angle de cadrage, ambiance hiver
+   ou été
 4. Thèmes graphiques : simplifié, dessiné, réaliste, photo, mixte…
 5. Cadres de zoom (encarts) et mise à plat de la vue en 2D
-6. Export PDF grand format en haute résolution
+6. Export PDF en haute résolution, en plusieurs tailles : A4, A3, A2, A1, A0, et
+   formats personnalisés pour les panneaux
 7. Sur le terrain : le plan sur téléphone, même sans réseau, avec la position GPS du
    skieur et le suivi de ses descentes (tracking)
 
@@ -68,7 +80,8 @@ endroit (étape 7).
 - Données des pistes et services : © contributeurs [OpenStreetMap](https://www.openstreetmap.org/copyright),
   licence ODbL. **La mention « © OpenStreetMap » doit figurer sur tout plan publié ou imprimé.**
 - Plan et photos aériennes : © IGN – Géoplateforme (données ouvertes).
-- Relief : tuiles d'altitude « Terrarium » (Mapzen / AWS Open Data).
+- Relief et arbres : LiDAR HD © IGN (données ouvertes, licence Etalab 2.0).
+- Relief mondial de secours : tuiles d'altitude « Terrarium » (Mapzen / AWS Open Data).
 
 ## Organisation du code
 
@@ -84,6 +97,7 @@ src/
     basemaps.ts      fonds de carte
     calques.ts       dessin de chaque calque (couleurs, épaisseurs, noms)
     icons.ts         pictogrammes des services
+    lidar.ts         relief et arbres LiDAR HD de l'IGN
     planMap.ts       affichage, masquage et filtrage
   ui/panel.ts        panneau de gauche
 tests/               tests automatiques

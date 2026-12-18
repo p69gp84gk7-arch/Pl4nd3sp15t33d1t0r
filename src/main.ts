@@ -100,4 +100,16 @@ planMap.map.on('mousemove', (e) => {
   planMap.map.getCanvas().style.cursor = hit ? 'pointer' : '';
 });
 
+// Bouton pour replier le panneau (utile sur tablette).
+const toggle = document.createElement('button');
+toggle.type = 'button';
+toggle.className = 'panel-toggle';
+toggle.title = 'Afficher / masquer le panneau';
+toggle.textContent = '☰';
+toggle.addEventListener('click', () => {
+  document.body.classList.toggle('panel-hidden');
+  planMap.map.resize();
+});
+document.body.append(toggle);
+
 void load(station.bbox);
