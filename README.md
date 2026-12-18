@@ -2,7 +2,8 @@
 
 Application web pour créer des **plans des pistes** de stations de ski : récupérer les
 données d'une station, choisir ce qu'on affiche (pistes, remontées, forêt, services…),
-puis, dans les prochaines étapes, éditer, styliser et imprimer le plan en grand format.
+l'éditer, le styliser, l'imprimer en grand format, et suivre l'ouverture des pistes au
+quotidien.
 
 Stations préréglées : **Superbagnères**, **Le Mourtis**, **Bourg-d'Oueil**.
 
@@ -31,6 +32,80 @@ branche `main` : <https://p69gp84gk7-arch.github.io/Pl4nd3sp15t33d1t0r/>.
 Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source : GitHub Actions**.
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
+
+## Ouverture des pistes (étape 7)
+
+L'application a maintenant **deux onglets**, en haut du panneau de gauche :
+**🛠 Éditeur** (le plan, comme avant) et **🚦 Ouverture des pistes**.
+
+### La liste et les bulles
+
+- Le bandeau latéral liste les **pistes de ski**, les **pistes de luge**, les **snowparks** et
+  les **espaces ludiques** du plan, avec leur statut. Les tronçons qui portent le même nom
+  sont regroupés en une seule piste ; les tronçons sans nom sont rangés à part.
+- Quatre statuts, qui apparaissent aussi en **bulles sur la carte** :
+  - ✓ rond **vert** : piste ouverte ;
+  - ✕ rond **rouge** : piste fermée (statut de départ) ;
+  - horloge dans un rond **violet** : en cours d'ouverture ;
+  - rond **moitié vert, moitié rouge** : partiellement ouverte.
+- Toucher une piste dans la liste (ou sa bulle sur la carte) permet de changer son statut,
+  d'ajouter une **remarque** (« fermée en bas »…), de masquer ou de replacer sa bulle.
+- Les bulles se **placent où l'on veut** : il suffit de les faire glisser. Leur **taille**
+  se règle (de 40 % à 300 %), et le nom des pistes peut s'afficher à côté.
+- « Tout changer d'un coup » ouvre ou ferme toutes les pistes de la liste (pratique le soir).
+
+### Le registre
+
+Chaque ouverture, fermeture, remarque, **et chaque modification d'une piste dans l'éditeur**
+(tracé, nom, couleur, ajout, suppression) est notée avec la date, l'heure et le nom de
+l'opérateur (à saisir en haut de la liste). Le registre est gardé dans le navigateur, même
+sans Internet, et se télécharge en **fichier CSV** (s'ouvre directement dans Excel) : pour
+une journée ou en entier.
+
+### Registre dans un tableur Google Sheet
+
+Facultatif, mais conseillé pour garder le registre à l'abri et le consulter de partout.
+L'application écrit directement dans **votre** tableur, grâce à un petit script :
+
+1. Créez un tableur Google Sheet vide.
+2. Menu **Extensions → Apps Script**. Effacez ce qui s'y trouve et collez le contenu du
+   fichier [`docs/registre-google-sheet.gs`](docs/registre-google-sheet.gs).
+3. Dans ce script, remplacez `changez-moi` par un **mot de passe** de votre choix, puis
+   enregistrez.
+4. **Déployer → Nouveau déploiement → Application Web**, avec « Exécuter en tant que :
+   Moi » et « Qui peut accéder : Tout le monde ». Acceptez l'autorisation demandée par
+   Google (c'est votre propre script).
+5. Copiez l'adresse obtenue (elle finit par `/exec`) dans l'onglet Ouverture des pistes →
+   **Tableur Google Sheet**, avec le mot de passe, puis **Relier**.
+
+Le tableur reçoit alors une feuille **Registre** (une ligne par événement), une feuille
+**État** par station (en couleur) et une feuille **Données** (à ne pas modifier). Si
+Internet coupe, les lignes attendent dans le navigateur et partent au retour du réseau,
+sans doublon.
+
+> Le mot de passe protège l'écriture. La lecture de l'état des pistes et du plan publié
+> (pour les écrans) est possible pour qui connaît l'adresse du script : n'y mettez rien de
+> confidentiel.
+
+### Écrans de diffusion
+
+Chaque **cadrage enregistré** (onglet Éditeur → Vue et ambiance) devient un écran avec
+**sa propre adresse** : plein écran, avec les bulles, l'heure, le nombre de pistes
+ouvertes et, si on le souhaite, un bandeau avec la liste des pistes. L'écran reste
+**interactif** (on peut déplacer la carte, toucher une bulle pour lire la remarque) et
+revient tout seul à son cadrage au bout d'un moment.
+
+- Sur le **même appareil** (second écran branché à l'ordinateur) : l'écran suit les
+  changements instantanément.
+- Sur un **autre appareil** (télévision, panneau, autre ordinateur) : reliez le tableur,
+  cliquez sur **📤 Publier le plan pour les écrans**, puis ouvrez l'adresse de l'écran
+  (bouton 🔗 pour la copier). L'état des pistes s'y met à jour toutes les 30 secondes.
+
+## Déplacer un canon (ou un autre point)
+
+Dans l'éditeur, touchez le canon pour le sélectionner, puis **faites-le glisser** à sa
+nouvelle place. Cela marche pour tous les points : canons, pylônes, services, pastilles…
+(« Annuler » le remet en place.)
 
 ## Composer le plan et l'imprimer
 
@@ -273,12 +348,14 @@ Chaque étape fait l'objet d'une *pull request* séparée.
    viendront avec l'export PDF
 6. ✅ Export PDF en haute résolution, en plusieurs tailles : A4, A3, A2, A1, A0, et
    formats personnalisés pour les panneaux ; encarts (zooms) et légende sur la page
-7. Sur le terrain : le plan sur téléphone, même sans réseau, avec la position GPS du
+7. ✅ Ouverture des pistes : onglet dédié, statuts en bulles sur la carte, registre
+   (CSV et Google Sheet), écrans de diffusion ; déplacement des canons dans l'éditeur
+8. Sur le terrain : le plan sur téléphone, même sans réseau, avec la position GPS du
    skieur et le suivi de ses descentes (tracking)
 
 Le plan garde toujours les vraies coordonnées GPS de chaque objet. Même quand la vue est
 déformée ou stylisée (étape 5), on saura donc placer la position d'un skieur au bon
-endroit (étape 7).
+endroit (étape 8).
 
 ## Sources des données et mentions obligatoires
 
@@ -294,6 +371,8 @@ endroit (étape 7).
 
 ```
 src/
+  main.ts            point d'entrée : l'application, ou un écran de diffusion
+  app.ts             l'application et ses deux onglets
   stations.ts        stations préréglées (centre, zone à télécharger)
   osm/               récupération et tri des données OpenStreetMap
     query.ts         requête envoyée au serveur
@@ -333,10 +412,21 @@ src/
     compose.ts       dessin de la page entière (vues, encarts, légende, titre, mentions)
     pdf.ts           fabrication du PDF, morceau par morceau
     flatDialog.ts    fenêtre « Composer le plan », image et impression
+  ops/               ouverture des pistes
+    status.ts        statuts, pistes suivies, registre, fichier CSV
+    opsModel.ts      état du jour, enregistrement, envoi au tableur
+    bubbles.ts       bulles de statut sur la carte (dessin, déplacement)
+    statusCard.ts    fiche d'une bulle
+    opsPanel.ts      bandeau latéral de l'onglet
+    sheet.ts         liaison avec le tableur Google Sheet
+    screenUrl.ts     adresse d'un écran de diffusion
+    screen.ts        écran de diffusion
   db.ts              mémoire locale du navigateur
+  ui/dom.ts          petits outils pour créer la page
   ui/panel.ts        panneau de gauche
   ui/viewSection.ts  réglages de vue (3D, angle, ambiance, cadrages)
   ui/styleSection.ts thèmes et ombrage du relief
   ui/importDialog.ts fenêtre d'import d'un fichier
 tests/               tests automatiques
+docs/registre-google-sheet.gs  script à coller dans le tableur Google Sheet
 ```

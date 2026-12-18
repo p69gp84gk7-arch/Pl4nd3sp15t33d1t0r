@@ -54,6 +54,7 @@ export class PlanStore {
   private undoStack: Change[][] = [];
   private redoStack: Change[][] = [];
   private listeners = new Set<Listener>();
+  private editListeners = new Set<(changes: { before: EditableFeature | null; after: EditableFeature | null }[]) => void>();
 
   onChange(fn: Listener): () => void {
     this.listeners.add(fn);
@@ -62,6 +63,19 @@ export class PlanStore {
 
   private emit(): void {
     for (const fn of this.listeners) fn();
+  }
+
+  /**
+   * Prévient de chaque modification faite par l'utilisateur (y compris « annuler » / « rétablir »),
+   * avec l'objet avant et après. Sert au registre des pistes.
+   */
+  onEdit(fn: (changes: { before: EditableFeature | null; after: EditableFeature | null }[]) => void): void {
+    this.editListeners.add(fn);
+  }
+
+  private emitEdit(changes: Change[], backward = false): void {
+    const list = changes.map((c) => (backward ? { before: c.after, after: c.before } : { before: c.before, after: c.after }));
+    for (const fn of this.editListeners) fn(list);
   }
 
   get(id: string): EditableFeature | undefined {
@@ -129,6 +143,7 @@ export class PlanStore {
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.emit();
+    this.emitEdit(changes);
   }
 
   add(feature: EditableFeature): void {
@@ -187,6 +202,7 @@ export class PlanStore {
     this.apply(changes, 'backward');
     this.redoStack.push(changes);
     this.emit();
+    this.emitEdit(changes, true);
   }
 
   redo(): void {
@@ -195,6 +211,7 @@ export class PlanStore {
     this.apply(changes, 'forward');
     this.undoStack.push(changes);
     this.emit();
+    this.emitEdit(changes);
   }
 
   /** Données à enregistrer dans un projet. */

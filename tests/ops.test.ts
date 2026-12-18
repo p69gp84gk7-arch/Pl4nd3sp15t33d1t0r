@@ -1,0 +1,168 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  bubbleVisible,
+  countStatuses,
+  editEntries,
+  emptyOps,
+  logToCsv,
+  midpoint,
+  normalizeOps,
+  opsTargets,
+  type OpsFeatureLike,
+  statusOf,
+  targetKey,
+} from '../src/ops/status';
+import { parseScreen, screenUrl } from '../src/ops/screenUrl';
+import { isSheetUrl, packPlan, sheetGet, sheetPost, unpackPlan } from '../src/ops/sheet';
+
+const line = (id: string, layer: string, kind: string, coords: number[][], name?: string): OpsFeatureLike => ({
+  geometry: { type: 'LineString', coordinates: coords },
+  properties: { id, layer, kind, ...(name ? { name } : {}) },
+});
+
+describe('pistes suivies', () => {
+  const features: OpsFeatureLike[] = [
+    line('a1', 'pistes', 'rouge', [[0, 0], [0, 0.001]], 'Les Crêtes'),
+    line('a2', 'pistes', 'rouge', [[0, 0.001], [0, 0.004]], 'les cretes'),
+    line('b', 'pistes', 'verte', [[1, 0], [1, 0.002]], 'Écureuil'),
+    line('c', 'pistes', 'bleue', [[2, 0], [2, 0.002]]),
+    line('d', 'activities', 'sled', [[3, 0], [3, 0.002]], 'Luge du Lac'),
+    line('e', 'activities', 'nordic', [[4, 0], [4, 0.002]], 'Fond'),
+    line('f', 'roads', 'primary', [[5, 0], [5, 0.002]], 'Route'),
+    {
+      geometry: { type: 'Polygon', coordinates: [[[6, 0], [6.002, 0], [6.002, 0.002], [6, 0.002], [6, 0]]] },
+      properties: { id: 'g', layer: 'fun', kind: 'snowpark', name: 'Park' },
+    },
+    { geometry: { type: 'Point', coordinates: [7, 0] }, properties: { id: 'h', layer: 'fun', kind: 'panorama', name: 'Vue' } },
+  ];
+
+  it('regroupe les tronçons homonymes et ne garde que pistes, luge et espaces ludiques', () => {
+    const t = opsTargets(features);
+    expect(t.map((x) => x.name)).toEqual(['Écureuil', 'Les Crêtes', 'Luge du Lac', 'Park', 'Piste bleue sans nom']);
+    const cretes = t.find((x) => x.name === 'Les Crêtes')!;
+    expect(cretes.featureIds).toEqual(['a1', 'a2']);
+    // La bulle se pose au milieu du plus long tronçon (a2).
+    expect(cretes.anchor[1]).toBeCloseTo(0.0025, 6);
+    expect(t.find((x) => x.name === 'Park')!.anchor).toEqual([expect.closeTo(6.001, 6), expect.closeTo(0.001, 6)]);
+    expect(targetKey(features[0].properties)).toBe(targetKey(features[1].properties));
+    expect(targetKey(features[6].properties)).toBeUndefined();
+  });
+
+  it('milieu d’une ligne', () => {
+    expect(midpoint([[0, 0], [0, 1], [0, 3]])).toEqual([0, 1.5]);
+  });
+
+  it('statuts : fermée par défaut, comptes, bulles des tronçons sans nom masquées', () => {
+    const t = opsTargets(features);
+    const s = emptyOps();
+    s.targets[t[0].key] = { status: 'open', since: 1 };
+    s.targets[t[1].key] = { status: 'partial', since: 1 };
+    expect(statusOf(s, t[2].key)).toBe('closed');
+    expect(countStatuses(s, t)).toEqual({ open: 1, partial: 1, opening: 0, closed: 3 });
+    expect(bubbleVisible(s, t[4])).toBe(false);
+    expect(bubbleVisible(s, t[0])).toBe(true);
+  });
+
+  it('relit un état en écartant le reste', () => {
+    const s = normalizeOps({
+      size: 99,
+      labels: true,
+      targets: { a: { status: 'opening', since: 5, at: [1, 2], note: ' x ' }, b: { status: 'bizarre' }, c: null },
+    });
+    expect(s.size).toBe(3);
+    expect(s.labels).toBe(true);
+    expect(s.show).toBe(true);
+    expect(Object.keys(s.targets)).toEqual(['a']);
+    expect(s.targets.a).toMatchObject({ status: 'opening', since: 5, at: [1, 2] });
+  });
+});
+
+describe('registre', () => {
+  const base = { station: 'sb', t: Date.UTC(2026, 11, 18, 8, 30), who: 'Léa' };
+  const a = line('a', 'pistes', 'bleue', [[0, 0], [0, 1]], 'Ancien');
+
+  it('note les modifications de pistes faites dans l’éditeur', () => {
+    const b = { ...a, properties: { ...a.properties, name: 'Nouveau', kind: 'rouge' }, geometry: { type: 'LineString' as const, coordinates: [[0, 0], [0, 2]] } };
+    const e = editEntries(
+      [
+        { before: a, after: b },
+        { before: null, after: a },
+        { before: a, after: null },
+        { before: null, after: line('r', 'roads', 'primary', [[0, 0], [1, 1]], 'Route') },
+      ],
+      base,
+    );
+    expect(e.map((x) => [x.action, x.from, x.to])).toEqual([
+      ['rename', 'Ancien', 'Nouveau'],
+      ['kind', 'Piste bleue', 'Piste rouge'],
+      ['trace', undefined, undefined],
+      ['create', undefined, undefined],
+      ['delete', undefined, undefined],
+    ]);
+    expect(e[0]).toMatchObject({ station: 'sb', who: 'Léa', name: 'Nouveau' });
+  });
+
+  it('fichier CSV lisible par Excel', () => {
+    const csv = logToCsv([
+      { id: 'z', t: base.t + 1000, station: 'sb', key: 'k', name: 'Les "Crêtes"', type: 'Piste rouge', action: 'note', to: 'bosses; verglas' },
+      { id: 'y', t: base.t, station: 'sb', key: 'k', name: 'Écureuil', type: 'Piste verte', action: 'status', from: 'closed', to: 'open', who: 'Léa' },
+    ]);
+    expect(csv.startsWith('\uFEFFDate;Heure;Station;Piste')).toBe(true);
+    const lines = csv.trim().split('\r\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain(';Écureuil;Piste verte;Statut;Fermée;Ouverte;;Léa;y');
+    expect(lines[2]).toContain(';"Les ""Crêtes""";Piste rouge;Remarque;;"bosses; verglas";');
+  });
+});
+
+describe('écrans de diffusion', () => {
+  it('adresse aller-retour', () => {
+    const url = screenUrl('https://exemple.fr/app/?x=1#16/1/2', {
+      name: 'Front de neige',
+      station: 'superbagneres',
+      camera: { center: [0.591234567, 42.7612345], zoom: 14.567, bearing: 20.04, pitch: 55, view3d: true },
+      bubbles: true,
+      labels: false,
+      list: true,
+      back: 60,
+      sheet: 'https://script.google.com/macros/s/abc/exec',
+    });
+    expect(url.startsWith('https://exemple.fr/app/?ecran=Front+de+neige&station=superbagneres&c=0.59123%2C42.76123%2C14.57%2C20%2C55%2C1')).toBe(true);
+    const o = parseScreen(new URL(url).search)!;
+    expect(o).toMatchObject({ name: 'Front de neige', station: 'superbagneres', bubbles: true, labels: false, list: true, back: 60 });
+    expect(o.camera).toEqual({ center: [0.59123, 42.76123], zoom: 14.57, bearing: 20, pitch: 55, view3d: true });
+    expect(o.sheet).toBe('https://script.google.com/macros/s/abc/exec');
+    expect(parseScreen('?station=x')).toBeUndefined();
+    expect(parseScreen('?ecran=&bulles=0&retour=0')).toMatchObject({ name: 'Écran', bubbles: false, back: 0 });
+  });
+});
+
+describe('tableur', () => {
+  it('n’accepte que les adresses de scripts Google', () => {
+    expect(isSheetUrl('https://script.google.com/macros/s/abc/exec')).toBe(true);
+    expect(isSheetUrl('http://script.google.com/macros/s/abc/exec')).toBe(false);
+    expect(isSheetUrl('https://exemple.fr/exec')).toBe(false);
+    expect(isSheetUrl('n’importe quoi')).toBe(false);
+  });
+
+  it('plan compressé aller-retour', () => {
+    const project = { features: Array.from({ length: 500 }, (_, i) => ({ id: i, name: 'Piste é' })) };
+    const packed = packPlan(project);
+    expect(packed.length).toBeLessThan(JSON.stringify(project).length / 5);
+    expect(unpackPlan(packed)).toEqual(project);
+  });
+
+  it('envoi en text/plain avec le mot de passe, erreurs claires', async () => {
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ ok: true, added: 1 })));
+    const r = await sheetPost({ url: 'https://script.google.com/x/exec', key: 'secret' }, { action: 'log' }, fetchFn as unknown as typeof fetch);
+    expect(r.added).toBe(1);
+    const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.headers).toEqual({ 'Content-Type': 'text/plain;charset=utf-8' });
+    expect(JSON.parse(init.body as string)).toEqual({ action: 'log', key: 'secret' });
+
+    const refused = vi.fn(async () => new Response(JSON.stringify({ ok: false, error: 'Mot de passe incorrect.' })));
+    await expect(sheetPost({ url: 'u', key: '' }, {}, refused as unknown as typeof fetch)).rejects.toThrow('Mot de passe incorrect.');
+    const html = vi.fn(async () => new Response('<html>Connexion</html>'));
+    await expect(sheetGet('https://script.google.com/x/exec', { station: 'sb' }, html as unknown as typeof fetch)).rejects.toThrow('Tout le monde');
+  });
+});
