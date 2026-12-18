@@ -22,7 +22,7 @@ export interface KindOption {
 }
 
 /** Champs de la fiche d'un objet. */
-export type FieldKey = 'name' | 'ref' | 'ele' | 'height' | 'note';
+export type FieldKey = 'name' | 'ref' | 'ele' | 'height' | 'seats' | 'note';
 
 export interface LayerSchema {
   label: string;
@@ -52,7 +52,7 @@ export const SCHEMA: Record<PlanLayerId, LayerSchema> = {
     label: 'Remontée mécanique',
     shapes: ['line', 'point'],
     kinds: [...fromTable(LIFT_TYPES, ['line']), { kind: 'station', label: 'Gare (départ / arrivée)', shapes: ['point'] }],
-    fields: ['name', 'ref', 'ele', 'height', 'note'],
+    fields: ['name', 'ref', 'seats', 'ele', 'height', 'note'],
   },
   equipment: {
     label: 'Équipement du domaine',
@@ -150,9 +150,12 @@ export const SCHEMA: Record<PlanLayerId, LayerSchema> = {
     fields: ['name', 'note'],
   },
   skiArea: {
-    label: 'Limite du domaine skiable',
+    label: 'Domaine skiable et secteurs',
     shapes: ['area'],
-    kinds: [{ kind: 'domain', label: 'Domaine skiable' }],
+    kinds: [
+      { kind: 'domain', label: 'Limite du domaine skiable' },
+      { kind: 'sector', label: 'Secteur du domaine' },
+    ],
     fields: ['name'],
   },
 };

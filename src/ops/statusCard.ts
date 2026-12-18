@@ -5,7 +5,8 @@
 import { button, el } from '../ui/dom';
 import { statusImg } from './bubbles';
 import type { OpsModel } from './opsModel';
-import { STATUS_ORDER, STATUSES, statusOf } from './status';
+import { STATUS_ORDER, statusOf, statusLabel } from './status';
+import { liftDetails, targetMark } from './targetUi';
 
 const hhmm = (t: number) => (t ? new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '');
 
@@ -44,8 +45,7 @@ export class StatusCard {
     if (!key || !t) return this.close();
     const st = this.model.state.targets[key];
     const status = statusOf(this.model.state, key);
-    const dot = el('span', { class: 'ops-dot' });
-    dot.style.background = t.color;
+    const dot = targetMark(t);
     const head = el(
       'div',
       { class: 'ops-card-head' },
@@ -57,9 +57,9 @@ export class StatusCard {
       'p',
       { class: 'ops-card-info' },
       statusImg(status, 20),
-      ` ${STATUSES[status].label}`,
+      ` ${statusLabel(status, t.family)}`,
       st?.since ? ` depuis ${hhmm(st.since)}` : '',
-      el('small', {}, t.kindLabel),
+      el('small', {}, `${liftDetails(t)}${t.sector ? ` · ${t.sector}` : ''}`),
     );
     this.root.replaceChildren(head, info);
     if (st?.note) this.root.append(el('p', { class: 'ops-card-note' }, st.note));
@@ -67,8 +67,9 @@ export class StatusCard {
     if (!this.opts.readOnly) {
       const choices = el('div', { class: 'ops-choices' });
       for (const s of STATUS_ORDER) {
-        const b = button('', STATUSES[s].label, () => this.model.setStatus([key], s), s === status ? 'ops-choice on' : 'ops-choice');
-        b.append(statusImg(s, 26), el('span', {}, STATUSES[s].label));
+        const label = statusLabel(s, t.family);
+        const b = button('', label, () => this.model.setStatus([key], s), s === status ? 'ops-choice on' : 'ops-choice');
+        b.append(statusImg(s, 26), el('span', {}, label));
         choices.append(b);
       }
       const more = el(

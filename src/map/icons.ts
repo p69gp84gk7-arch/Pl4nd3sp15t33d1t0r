@@ -3,7 +3,7 @@
  * dans le navigateur, sans fichiers d'images à télécharger.
  */
 import type { Map as MlMap } from 'maplibre-gl';
-import { EQUIPMENT, FUN_ZONES, POI_CATEGORIES } from '../osm/categories';
+import { EQUIPMENT, FUN_ZONES, LIFT_GROUPS, LIFT_TYPES, liftGroupOf, PISTE_DIFFICULTIES, POI_CATEGORIES } from '../osm/categories';
 import { drawGlyph } from '../ui/glyphs';
 
 const SIZE = 64;
@@ -158,6 +158,13 @@ export function registerIcons(map: MlMap): void {
   for (const [kind, def] of Object.entries(FUN_ZONES)) {
     const id = `fun-${kind}`;
     if (!map.hasImage(id)) map.addImage(id, drawBadge(def.color, def.icon), { pixelRatio: 2 });
+  }
+  // Espace débutant : pastille verte avec une pousse.
+  if (!map.hasImage('piste-debutant')) map.addImage('piste-debutant', drawBadge(PISTE_DIFFICULTIES.debutant.color, 'i:sprout'), { pixelRatio: 2 });
+  // Remontées : pictogramme du type (télésiège, téléski, télécabine…) au milieu du câble.
+  for (const kind of Object.keys(LIFT_TYPES)) {
+    const id = `lift-${kind}`;
+    if (!map.hasImage(id)) map.addImage(id, drawPoiIcon('#263238', LIFT_GROUPS[liftGroupOf(kind)].icon));
   }
   if (!map.hasImage('icon-peak')) map.addImage('icon-peak', drawTriangle('#5d4037', false));
   if (!map.hasImage('icon-saddle')) map.addImage('icon-saddle', drawTriangle('#8d6e63', true));

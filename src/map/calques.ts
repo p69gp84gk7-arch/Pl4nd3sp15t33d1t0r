@@ -333,17 +333,44 @@ export const CALQUES: Calque[] = [
   },
   {
     id: 'skiArea',
-    label: 'Limite du domaine skiable',
+    label: 'Domaine skiable et secteurs',
     group: 'Domaine skiable',
     defaultVisible: true,
     swatch: '#6a5acd',
+    items: [
+      { kind: 'domain', label: 'Limite du domaine skiable', color: '#6a5acd', dashed: true },
+      { kind: 'sector', label: 'Secteurs du domaine', color: '#00695c', dashed: true },
+    ],
     layers: [
       {
         id: 'skiarea-line',
         type: 'line',
         source: SOURCE_ID,
-        filter: isLayer('skiArea'),
+        filter: all(isLayer('skiArea'), ['!=', ['get', 'kind'], 'sector']),
         paint: { 'line-color': '#6a5acd', 'line-width': 1.5, 'line-dasharray': [4, 3], 'line-opacity': 0.8 },
+      },
+      {
+        id: 'sector-line',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('skiArea'), ['==', ['get', 'kind'], 'sector']),
+        layout: { 'line-join': 'round' },
+        paint: { 'line-color': '#00695c', 'line-width': zoomWidth(1, 2.2), 'line-dasharray': [1, 2], 'line-opacity': 0.75 },
+      },
+      {
+        // Nom du secteur en grandes capitales espacées, au milieu de la zone.
+        id: 'labels:sectors',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('skiArea'), ['==', ['get', 'kind'], 'sector']),
+        layout: {
+          'text-field': ['upcase', ['coalesce', ['get', 'name'], '']] as ExpressionSpecification,
+          'text-font': FONT_BOLD,
+          'text-size': ['interpolate', ['linear'], ['zoom'], 11, 13, 16, 24] as ExpressionSpecification,
+          'text-letter-spacing': 0.25,
+          'text-max-width': 14,
+        },
+        paint: { 'text-color': '#00695c', 'text-opacity': 0.8, ...textHalo },
       },
     ],
   },
@@ -376,6 +403,26 @@ export const CALQUES: Calque[] = [
         filter: all(isLayer('pistes'), lineOnly),
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': pisteColor, 'line-width': zoomWidth(2, 6.5) },
+      },
+      {
+        // Espace débutant : pastille verte (pictogramme de pousse) au milieu de la zone ou du tracé.
+        id: 'pistes-debutant',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('pistes'), ['==', ['get', 'kind'], 'debutant']),
+        layout: {
+          'icon-image': 'piste-debutant',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.5, 17, 0.9] as ExpressionSpecification,
+          'icon-allow-overlap': true,
+          'text-field': ['coalesce', ['get', 'name'], 'Espace débutant'],
+          'text-font': FONT_BOLD,
+          'text-size': 12,
+          'text-anchor': 'top',
+          'text-offset': [0, 1.8],
+          'text-optional': true,
+          'text-max-width': 10,
+        },
+        paint: { 'text-color': '#2e7d32', ...textHalo },
       },
       {
         id: 'labels:pistes',
@@ -464,6 +511,22 @@ export const CALQUES: Calque[] = [
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 17, 6] as ExpressionSpecification,
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 1.2,
+        },
+      },
+      {
+        // Pictogramme du type de remontée au milieu du câble.
+        id: 'lifts-icon',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('lifts'), lineOnly),
+        minzoom: 13,
+        layout: {
+          'symbol-placement': 'line-center',
+          'icon-image': ['concat', 'lift-', ['get', 'kind']] as ExpressionSpecification,
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.26, 17, 0.42] as ExpressionSpecification,
+          'icon-rotation-alignment': 'viewport',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
         },
       },
       {

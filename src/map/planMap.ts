@@ -3,6 +3,7 @@
  * des calques et le filtrage des sous-catégories.
  */
 import maplibregl, {
+  type ExpressionSpecification,
   type FilterSpecification,
   type RasterTileSource,
   type MapGeoJSONFeature,
@@ -289,6 +290,8 @@ export class PlanMap {
     this.refreshVisibility();
     if (id === 'equipment' || id === 'lifts') this.refreshLifts3d();
     for (const fn of this.visibilityListeners) fn(id, on);
+    // Mémorisé avec le projet (un calque décoché le reste au retour).
+    this.emitLegend();
   }
 
   onVisibilityChange(fn: (id: CalqueId, on: boolean) => void): void {
@@ -321,6 +324,7 @@ export class PlanMap {
     const calque = CALQUES.find((c) => c.id === id);
     for (const l of calque?.layers ?? []) if (l.type === 'raster') this.map.setPaintProperty(l.id, 'raster-opacity', value);
     for (const fn of this.intensityListeners) fn(id, value);
+    this.emitLegend();
   }
 
   intensityOf(id: CalqueId): number | undefined {
@@ -453,6 +457,13 @@ export class PlanMap {
     if (animate && !on && pitch > 0) this.map.easeTo({ pitch: 0, duration: 600, freezeElevation: true });
     // En 3D, le tracé au sol des remontées devient une ombre légère sous le câble.
     for (const id of ['lifts-cable', 'lifts-drag']) this.map.setPaintProperty(id, 'line-opacity', on ? 0.3 : 1);
+    // En 3D, de près, le pictogramme des canons s'efface : on voit la perche et son matelas rouge.
+    const cannons: ExpressionSpecification = ['in', ['get', 'kind'], ['literal', ['snow_cannon', 'snow_lance']]];
+    this.map.setPaintProperty(
+      'equipment-points',
+      'icon-opacity',
+      on ? (['interpolate', ['linear'], ['zoom'], 17, 1, 18, ['case', cannons, 0, 1]] as ExpressionSpecification) : 1,
+    );
     this.refreshVisibility();
   }
 
@@ -547,13 +558,28 @@ export class PlanMap {
   get legendSettings(): LegendSettings {
     const hidden: string[] = [];
     for (const [id, set] of this.hiddenKinds) for (const k of set) hidden.push(legendKey(id, k));
-    return { sizes: { ...this.legend.sizes }, noLabels: [...this.legend.noLabels], hidden };
+    const calques: Record<string, boolean> = {};
+    for (const c of CALQUES) calques[c.id] = this.isVisible(c.id);
+    return {
+      sizes: { ...this.legend.sizes },
+      noLabels: [...this.legend.noLabels],
+      hidden,
+      calques,
+      intensities: Object.fromEntries(this.intensities),
+    };
   }
 
   /** Applique des réglages de légende (ouverture d'un projet). */
   setLegend(raw: unknown): void {
     const s = normalizeLegend(raw);
-    this.legend = { ...s, hidden: [] };
+    this.legend = { sizes: s.sizes, noLabels: s.noLabels, hidden: [] };
+    // Calques cochés / décochés et intensités enregistrés (sinon : ceux par défaut).
+    for (const c of CALQUES) {
+      const on = s.calques?.[c.id] ?? c.defaultVisible;
+      if (this.isVisible(c.id) !== on) this.setVisible(c.id, on);
+      const v = s.intensities?.[c.id];
+      if (v !== undefined && v !== this.intensities.get(c.id)) this.setIntensity(c.id, v);
+    }
     const wanted = new Set(s.hidden);
     for (const c of CALQUES) {
       for (const item of c.items ?? []) {

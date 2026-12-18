@@ -5,7 +5,14 @@
  * Tout ce qui est ici est du calcul pur (testé sans navigateur).
  */
 import type { Geometry, Position } from 'geojson';
-import { FUN_ZONES, OTHER_ACTIVITIES, PISTE_DIFFICULTIES } from '../osm/categories';
+import {
+  FUN_ZONES,
+  LIFT_GROUPS,
+  LIFT_TYPES,
+  liftGroupOf,
+  OTHER_ACTIVITIES,
+  PISTE_DIFFICULTIES,
+} from '../osm/categories';
 
 export type OpsStatus = 'open' | 'closed' | 'opening' | 'partial';
 
@@ -18,12 +25,28 @@ export const STATUSES: Record<OpsStatus, { label: string; color: string }> = {
 export const STATUS_ORDER: OpsStatus[] = ['open', 'partial', 'opening', 'closed'];
 export const isStatus = (v: unknown): v is OpsStatus => typeof v === 'string' && v in STATUSES;
 
+/** Les mêmes statuts au masculin, pour les remontées (« Ouvert », « Fermé »). */
+const LIFT_STATUS_LABELS: Record<OpsStatus, string> = {
+  open: 'Ouvert',
+  partial: 'Partiellement ouvert',
+  opening: 'En cours d’ouverture',
+  closed: 'Fermé',
+};
+
+/** Libellé d'un statut, accordé à la famille (une piste « ouverte », un télésiège « ouvert »). */
+export const statusLabel = (s: OpsStatus, family?: Family): string =>
+  family === 'remontee' ? LIFT_STATUS_LABELS[s] : STATUSES[s].label;
+
 /** Familles affichées dans la liste : pistes de ski, puis luge / snowpark / espaces ludiques. */
-export type Family = 'piste' | 'loisir';
+export type Family = 'piste' | 'remontee' | 'loisir';
 export const FAMILY_LABELS: Record<Family, string> = {
   piste: 'Pistes de ski',
+  remontee: 'Remontées mécaniques',
   loisir: 'Luge, snowpark, espaces ludiques',
 };
+export const FAMILY_ORDER: Family[] = ['piste', 'remontee', 'loisir'];
+const LIFT_GROUP_ORDER = Object.keys(LIFT_GROUPS);
+const LIFT_COLOR = '#263238';
 
 const DIFFICULTY_ORDER = Object.keys(PISTE_DIFFICULTIES);
 /** Activités du calque « Fond, raquettes, luge… » suivies d'office (les autres peuvent être ajoutées). */
@@ -38,7 +61,7 @@ export const inDomain = (d: Domain | undefined, p: [number, number]): boolean =>
 /** Ce qu'il faut savoir d'un objet du plan (sous-ensemble de ses propriétés). */
 export interface OpsFeatureLike {
   geometry: Geometry;
-  properties: { id?: string; layer: string; kind: string; name?: string; ref?: string };
+  properties: { id?: string; layer: string; kind: string; name?: string; ref?: string; seats?: number };
 }
 
 /** Une piste (ou un espace) suivie : plusieurs tronçons du plan peuvent porter le même nom. */
@@ -55,6 +78,12 @@ export interface OpsTarget {
   featureIds: string[];
   /** Position par défaut de la bulle : au milieu du plus long tronçon. */
   anchor: [number, number];
+  /** Secteur du domaine où se trouve la piste (zone « Secteur » dessinée sur le plan). */
+  sector?: string;
+  /** Remontées : télécabine, télésiège, téléski… */
+  liftGroup?: keyof typeof LIFT_GROUPS;
+  /** Remontées : places par siège ou par cabine. */
+  seats?: number;
 }
 
 /**
@@ -63,6 +92,7 @@ export interface OpsTarget {
  */
 export function isOpsFeature(p: OpsFeatureLike['properties']): boolean {
   if (p.layer === 'pistes' || p.layer === 'activities') return true;
+  if (p.layer === 'lifts') return p.kind !== 'station';
   if (p.layer === 'fun') return p.kind !== 'panorama';
   return false;
 }
@@ -74,13 +104,18 @@ export function trackedByDefault(t: Pick<OpsTarget, 'named' | 'layer' | 'kind'>)
 }
 
 export function familyOf(p: OpsFeatureLike['properties']): Family {
-  return p.layer === 'pistes' ? 'piste' : 'loisir';
+  return p.layer === 'pistes' ? 'piste' : p.layer === 'lifts' ? 'remontee' : 'loisir';
 }
 
 export function kindInfo(layer: string, kind: string): { label: string; color: string } {
   if (layer === 'pistes') {
     const d = PISTE_DIFFICULTIES[kind as keyof typeof PISTE_DIFFICULTIES] ?? PISTE_DIFFICULTIES.inconnue;
-    return { label: kind === 'horspiste' ? d.label : `Piste ${d.label.toLowerCase()}`, color: d.color };
+    const plain = kind === 'horspiste' || kind === 'debutant';
+    return { label: plain ? d.label : `Piste ${d.label.toLowerCase()}`, color: d.color };
+  }
+  if (layer === 'lifts') {
+    const l = LIFT_TYPES[kind as keyof typeof LIFT_TYPES] ?? LIFT_TYPES.other;
+    return { label: l.label, color: LIFT_COLOR };
   }
   if (layer === 'activities') {
     const a = OTHER_ACTIVITIES[kind as keyof typeof OTHER_ACTIVITIES] ?? OTHER_ACTIVITIES.other;
@@ -176,6 +211,50 @@ export function snapToLines(geoms: Geometry[], p: [number, number]): [number, nu
   return best ?? p;
 }
 
+/** Le point situé à une fraction `f` (0 à 1) de la longueur d'une ligne. */
+export function pointAt(coords: Position[], f: number): [number, number] {
+  const target = lineLength(coords) * Math.min(1, Math.max(0, f));
+  let done = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const d = dist(coords[i - 1], coords[i]);
+    if (done + d >= target && d > 0) {
+      const t = (target - done) / d;
+      return [
+        coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * t,
+        coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * t,
+      ];
+    }
+    done += d;
+  }
+  const last = coords[coords.length - 1];
+  return [last[0], last[1]];
+}
+
+/** Où poser la n-ième pastille supplémentaire le long d'une piste (en haut, en bas, puis entre les deux). */
+const EXTRA_SPOTS = [0.2, 0.8, 0.35, 0.65, 0.1, 0.9, 0.45, 0.55];
+
+/**
+ * Place de la pastille supplémentaire numéro `n` (0 = la première) : sur le plus long
+ * tronçon de la piste ; pour une zone, un peu à côté de sa bulle.
+ */
+export function extraSpot(geoms: Geometry[], n: number, fallback: [number, number]): [number, number] {
+  let best: Position[] | undefined;
+  let bestL = 0;
+  for (const g of geoms) {
+    const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    for (const l of lines) {
+      const len = lineLength(l);
+      if (len > bestL) {
+        bestL = len;
+        best = l;
+      }
+    }
+  }
+  if (best && bestL > 0) return pointAt(best, EXTRA_SPOTS[n % EXTRA_SPOTS.length]);
+  const a = ((n + 1) * Math.PI) / 3;
+  return [fallback[0] + 0.0012 * Math.cos(a), fallback[1] + 0.0008 * Math.sin(a)];
+}
+
 /** Centre d'une zone (barycentre de son contour extérieur). */
 function ringCenter(ring: Position[]): [number, number] {
   let a = 0;
@@ -190,6 +269,43 @@ function ringCenter(ring: Position[]): [number, number] {
   if (Math.abs(a) < 1e-14) return [ring[0][0], ring[0][1]];
   return [x / (3 * a), y / (3 * a)];
 }
+
+function inRing(ring: Position[], p: [number, number]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Vrai si le point est dans la zone (en tenant compte des trous). */
+export function inArea(g: Geometry, p: [number, number]): boolean {
+  const poly = (rings: Position[][]) => !!rings[0] && inRing(rings[0], p) && !rings.slice(1).some((h) => inRing(h, p));
+  if (g.type === 'Polygon') return poly(g.coordinates);
+  if (g.type === 'MultiPolygon') return g.coordinates.some(poly);
+  return false;
+}
+
+/** Une zone « Secteur du domaine » dessinée sur le plan. */
+export interface Sector {
+  name: string;
+  geometry: Geometry;
+}
+
+/** Les secteurs du plan (calque « Limite du domaine », type « Secteur »), triés par nom. */
+export function sectorsOf(features: OpsFeatureLike[]): Sector[] {
+  return features
+    .filter((f) => f.properties.layer === 'skiArea' && f.properties.kind === 'sector')
+    .filter((f) => f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')
+    .map((f, i) => ({ name: displayName(f.properties) ?? `Secteur ${i + 1}`, geometry: f.geometry }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr', { numeric: true }));
+}
+
+/** Le secteur où tombe un point (le premier qui le contient). */
+export const sectorAt = (sectors: Sector[], p: [number, number]): string | undefined =>
+  sectors.find((s) => inArea(s.geometry, p))?.name;
 
 /** Taille (pour choisir le tronçon principal) et point d'ancrage d'une géométrie. */
 function measure(g: Geometry): { size: number; at: [number, number] } | undefined {
@@ -232,6 +348,7 @@ export function opsTargets(features: OpsFeatureLike[], domain?: Domain): OpsTarg
         // Le tronçon le plus long donne le type et la place de la bulle.
         const info = kindInfo(p.layer, p.kind);
         Object.assign(g.target, { layer: p.layer, kind: p.kind, kindLabel: info.label, color: info.color, anchor: m.at });
+        if (p.seats) g.target.seats = p.seats;
         g.size = m.size;
       }
       continue;
@@ -251,16 +368,24 @@ export function opsTargets(features: OpsFeatureLike[], domain?: Domain): OpsTarg
         color: info.color,
         featureIds: p.id ? [p.id] : [],
         anchor: m.at,
+        ...(p.seats ? { seats: p.seats } : {}),
       },
     });
   }
-  const rank = (t: OpsTarget) => (t.layer === 'pistes' ? DIFFICULTY_ORDER.indexOf(t.kind) : 0);
+  const sectors = sectorsOf(features);
+  for (const { target: t } of groups.values()) {
+    const sector = sectorAt(sectors, t.anchor);
+    if (sector) t.sector = sector;
+    if (t.layer === 'lifts') t.liftGroup = liftGroupOf(t.kind);
+  }
+  const rank = (t: OpsTarget) =>
+    t.layer === 'pistes' ? DIFFICULTY_ORDER.indexOf(t.kind) : t.liftGroup ? LIFT_GROUP_ORDER.indexOf(t.liftGroup) : 0;
   return [...groups.values()]
     .map((g) => g.target)
     .sort(
       (a, b) =>
         Number(b.named) - Number(a.named) ||
-        (a.family === b.family ? 0 : a.family === 'piste' ? -1 : 1) ||
+        FAMILY_ORDER.indexOf(a.family) - FAMILY_ORDER.indexOf(b.family) ||
         rank(a) - rank(b) ||
         a.name.localeCompare(b.name, 'fr', { numeric: true }),
     );
@@ -279,7 +404,12 @@ export interface TargetState {
   bubble?: boolean;
   /** Bulle déplacée à la main : sa position. */
   at?: [number, number];
+  /** Pastilles supplémentaires sur la même piste (une longue piste peut en avoir plusieurs). */
+  extra?: [number, number][];
 }
+
+/** Nombre maximal de pastilles supplémentaires sur une piste. */
+export const EXTRA_MAX = 8;
 
 export interface OpsState {
   version: 1;
@@ -319,6 +449,10 @@ export function normalizeOps(raw: unknown): OpsState {
       if (typeof v.included === 'boolean') t.included = v.included;
       if (typeof v.bubble === 'boolean') t.bubble = v.bubble;
       if (isLngLat(v.at)) t.at = [v.at[0], v.at[1]];
+      if (Array.isArray(v.extra)) {
+        const extra = v.extra.filter(isLngLat).slice(0, EXTRA_MAX).map((p) => [p[0], p[1]] as [number, number]);
+        if (extra.length) t.extra = extra;
+      }
       s.targets[k] = t;
     }
   }
@@ -340,6 +474,79 @@ export function countStatuses(s: OpsState, targets: OpsTarget[]): Record<OpsStat
   const c: Record<OpsStatus, number> = { open: 0, partial: 0, opening: 0, closed: 0 };
   for (const t of targets) c[statusOf(s, t.key)]++;
   return c;
+}
+
+/** Part des pistes ouvertes (ouvertes ou partiellement), en pour cent. */
+export function openPercent(s: OpsState, targets: OpsTarget[]): number {
+  if (!targets.length) return 0;
+  const c = countStatuses(s, targets);
+  return Math.round((100 * (c.open + c.partial)) / targets.length);
+}
+
+export const NO_SECTOR = 'Hors secteur';
+
+/** Les pistes rangées par secteur (dans l'ordre des secteurs ; « Hors secteur » à la fin). */
+export function bySector(targets: OpsTarget[]): { sector: string; targets: OpsTarget[] }[] {
+  const m = new Map<string, OpsTarget[]>();
+  for (const t of targets) {
+    const k = t.sector ?? NO_SECTOR;
+    const list = m.get(k);
+    if (list) list.push(t);
+    else m.set(k, [t]);
+  }
+  return [...m.entries()]
+    .sort(([a], [b]) => (a === NO_SECTOR ? 1 : b === NO_SECTOR ? -1 : a.localeCompare(b, 'fr', { numeric: true })))
+    .map(([sector, list]) => ({ sector, targets: list }));
+}
+
+/** Rangement d'une liste de pistes : par famille, puis par type de remontée. */
+export function groupLabel(t: OpsTarget): string {
+  if (t.family === 'remontee') return LIFT_GROUPS[t.liftGroup ?? 'autre'].label;
+  return FAMILY_LABELS[t.family];
+}
+
+export type ListOrder = 'type' | 'secteur';
+
+/** Un paquet de la liste : un titre et ses pistes. */
+export interface ListSection {
+  title: string;
+  /** Pictogramme du titre (remontées). */
+  glyph?: string;
+  /** Rangement par secteur : vrai pour le titre d'un secteur. */
+  sector?: boolean;
+  targets: OpsTarget[];
+}
+
+/**
+ * Range une liste : par type (pistes, puis télécabines, télésièges, téléskis…, puis
+ * luge et espaces ludiques), ou par secteur (puis par type dans chaque secteur).
+ */
+export function listSections(targets: OpsTarget[], order: ListOrder): ListSection[] {
+  const byType = (list: OpsTarget[]): ListSection[] => {
+    const out: ListSection[] = [];
+    for (const t of list) {
+      const title = groupLabel(t);
+      const last = out[out.length - 1];
+      if (last?.title === title) last.targets.push(t);
+      else
+        out.push({
+          title,
+          targets: [t],
+          ...(t.family === 'remontee' ? { glyph: LIFT_GROUPS[t.liftGroup ?? 'autre'].icon } : {}),
+        });
+    }
+    return out;
+  };
+  if (order === 'type') {
+    // Les pistes sans nom sont à la fin de la liste : on les rapproche de leur famille.
+    const sorted = [...targets].sort((a, b) => {
+      const ga = FAMILY_ORDER.indexOf(a.family) * 10 + (a.liftGroup ? LIFT_GROUP_ORDER.indexOf(a.liftGroup) : 0);
+      const gb = FAMILY_ORDER.indexOf(b.family) * 10 + (b.liftGroup ? LIFT_GROUP_ORDER.indexOf(b.liftGroup) : 0);
+      return ga - gb;
+    });
+    return byType(sorted);
+  }
+  return bySector(targets).map((g) => ({ title: g.sector, sector: true, targets: g.targets }));
 }
 
 // ---------- Registre ----------

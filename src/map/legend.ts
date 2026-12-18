@@ -12,6 +12,10 @@ export interface LegendSettings {
   noLabels: string[];
   /** Éléments masqués sur la carte. */
   hidden: string[];
+  /** Calques cochés (true) ou décochés (false) dans le panneau, pour les retrouver au retour. */
+  calques?: Record<string, boolean>;
+  /** Intensité des calques d'images (ombrage, photo…). */
+  intensities?: Record<string, number>;
 }
 
 export const EMPTY_LEGEND: LegendSettings = { sizes: {}, noLabels: [], hidden: [] };
@@ -33,7 +37,18 @@ export function normalizeLegend(raw: unknown): LegendSettings {
     }
   }
   const list = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))] : []);
-  return { sizes, noLabels: list(r.noLabels), hidden: list(r.hidden) };
+  const out: LegendSettings = { sizes, noLabels: list(r.noLabels), hidden: list(r.hidden) };
+  if (r.calques && typeof r.calques === 'object') {
+    const c: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(r.calques)) if (typeof v === 'boolean') c[k] = v;
+    out.calques = c;
+  }
+  if (r.intensities && typeof r.intensities === 'object') {
+    const c: Record<string, number> = {};
+    for (const [k, v] of Object.entries(r.intensities)) if (typeof v === 'number' && Number.isFinite(v)) c[k] = Math.min(1, Math.max(0, v));
+    out.intensities = c;
+  }
+  return out;
 }
 
 /**

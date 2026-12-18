@@ -82,7 +82,12 @@ export async function sheetGet(url: string, params: Record<string, string>, fetc
 }
 
 /** Message envoyé au tableur : nouvelles lignes du registre et état actuel des pistes. */
-export function logPayload(station: string, entries: LogEntry[], state: OpsState, states: { name: string; status: string; since: string; note: string }[]) {
+export function logPayload(
+  station: string,
+  entries: LogEntry[],
+  state: OpsState,
+  states: { name: string; type: string; sector: string; status: string; since: string; note: string }[],
+) {
   return {
     action: 'log',
     station,
@@ -106,4 +111,132 @@ export function unpackPlan(b64: string): unknown {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return JSON.parse(strFromU8(gunzipSync(bytes)));
+}
+
+// ---------- Test de la liaison ----------
+
+/** Version du script attendue (voir docs/registre-google-sheet.gs). */
+export const SCRIPT_VERSION = 2;
+
+/** Ce qui ne va pas dans l'adresse collée (ou undefined si elle a la bonne forme). */
+export function sheetUrlProblem(raw: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return 'Ce n’est pas une adresse web complète (elle doit commencer par https://script.google.com/).';
+  }
+  if (u.hostname === 'docs.google.com')
+    return 'C’est l’adresse du tableur lui-même. Il faut celle du script : dans Apps Script, « Déployer » → « Gérer les déploiements » → copier l’adresse « Application Web ».';
+  if (u.hostname !== 'script.google.com') return 'L’adresse doit commencer par https://script.google.com/macros/s/…';
+  if (/\/dev\/?$/.test(u.pathname))
+    return 'C’est l’adresse de test (elle finit par /dev) : elle ne marche que pour vous, connecté à Google. Prenez celle du déploiement, qui finit par /exec.';
+  if (!u.pathname.includes('/macros/'))
+    return 'C’est l’adresse de l’éditeur de script. Il faut celle du déploiement : « Déployer » → « Gérer les déploiements » → adresse « Application Web » (elle finit par /exec).';
+  if (!/\/exec\/?$/.test(u.pathname)) return 'L’adresse du script doit finir par /exec.';
+  return undefined;
+}
+
+export interface DiagnosisStep {
+  ok: boolean;
+  text: string;
+}
+
+const ACCESS_HELP =
+  'Dans Apps Script : « Déployer » → « Gérer les déploiements » → crayon (Modifier) → « Qui peut accéder » : « Tout le monde » (et non « Tout le monde avec un compte Google ») → Version : « Nouvelle version » → « Déployer ».';
+const UPDATE_HELP =
+  'Copiez le nouveau script (bouton « Copier le script »), collez-le à la place de l’ancien dans Apps Script (gardez votre mot de passe), enregistrez, puis « Déployer » → « Gérer les déploiements » → crayon → Version : « Nouvelle version » → « Déployer ».';
+
+/**
+ * Vérifie la liaison pas à pas et dit en clair ce qui ne va pas : adresse, accès
+ * « Tout le monde », version du script, mot de passe.
+ */
+export async function diagnoseSheet(cfg: SheetConfig, station: string, fetchFn: typeof fetch = fetch): Promise<DiagnosisStep[]> {
+  const steps: DiagnosisStep[] = [];
+  const urlProblem = sheetUrlProblem(cfg.url);
+  if (urlProblem) return [{ ok: false, text: urlProblem }];
+  steps.push({ ok: true, text: 'Adresse du script : bonne forme (…/exec).' });
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    steps.push({ ok: false, text: 'Pas de connexion Internet sur cet appareil.' });
+    return steps;
+  }
+
+  // 1. Lecture publique : le script répond-il à tout le monde ?
+  let version = 0;
+  try {
+    const res = await fetchFn(cfg.url, { redirect: 'follow' });
+    const text = await res.text();
+    let r: Reply;
+    try {
+      r = JSON.parse(text) as Reply;
+    } catch {
+      steps.push({ ok: false, text: `Google renvoie une page web au lieu d’une réponse du script : l’accès n’est pas ouvert à « Tout le monde », ou le script n’est pas autorisé. ${ACCESS_HELP}` });
+      return steps;
+    }
+    version = typeof r.version === 'number' ? r.version : 1;
+    steps.push({ ok: true, text: `Le script répond (version ${version}).` });
+  } catch {
+    steps.push({
+      ok: false,
+      text: `Google refuse de répondre à l’application. Le plus souvent, l’accès du déploiement n’est pas « Tout le monde ». ${ACCESS_HELP} Vérifiez aussi que l’adresse copiée est complète.`,
+    });
+    return steps;
+  }
+
+  // 2. Écriture : le mot de passe est-il le bon, le script est-il à jour ?
+  try {
+    const r = await readReply(
+      await fetchFn(cfg.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'ping', station, key: cfg.key }),
+        redirect: 'follow',
+      }),
+    );
+    if (r.error === 'Mot de passe incorrect.') {
+      steps.push({
+        ok: false,
+        text: 'Mot de passe refusé : il doit être exactement celui écrit dans le script (MOT_DE_PASSE, majuscules et espaces compris). Si vous l’avez changé dans le script, il faut redéployer une « Nouvelle version ».',
+      });
+      return steps;
+    }
+    if (!r.ok || version < SCRIPT_VERSION) {
+      steps.push({ ok: false, text: `Le script du tableur est une ancienne version : les sauvegardes ne marcheront pas. ${UPDATE_HELP}` });
+      return steps;
+    }
+    steps.push({ ok: true, text: 'Mot de passe accepté : l’envoi du registre et les sauvegardes sont possibles.' });
+  } catch (err) {
+    steps.push({ ok: false, text: `L’envoi vers le tableur échoue (${err instanceof Error ? err.message : String(err)}). ${ACCESS_HELP}` });
+  }
+  return steps;
+}
+
+// ---------- Sauvegardes du projet dans le tableur ----------
+
+export interface SheetBackup {
+  id: string;
+  date: string;
+  who: string;
+  /** Taille en ko. */
+  size: number;
+  /** Nombre d'objets du plan. */
+  count: number;
+}
+
+/** Envoie une sauvegarde du projet (compressée) ; les 20 dernières sont gardées par station. */
+export async function sheetBackup(cfg: SheetConfig, station: string, project: unknown, meta: { who?: string; count?: number }, fetchFn: typeof fetch = fetch): Promise<string> {
+  const r = await sheetPost(cfg, { action: 'backup', station, data: packPlan(project), who: meta.who ?? '', count: meta.count ?? 0 }, fetchFn);
+  return String(r.id ?? '');
+}
+
+export async function sheetBackups(cfg: SheetConfig, station: string, fetchFn: typeof fetch = fetch): Promise<SheetBackup[]> {
+  const r = await sheetPost(cfg, { action: 'backups', station }, fetchFn);
+  return Array.isArray(r.backups) ? (r.backups as SheetBackup[]) : [];
+}
+
+export async function sheetRestore(cfg: SheetConfig, station: string, id: string, fetchFn: typeof fetch = fetch): Promise<unknown> {
+  const r = await sheetPost(cfg, { action: 'restore', station, id }, fetchFn);
+  if (typeof r.data !== 'string') throw new Error('Sauvegarde vide.');
+  return unpackPlan(r.data);
 }

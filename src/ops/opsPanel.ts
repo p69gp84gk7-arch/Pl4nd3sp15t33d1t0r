@@ -10,22 +10,27 @@ import { icon } from '../ui/glyphs';
 import { SubTabs } from '../ui/subTabs';
 import { type BubbleLayer, statusImg } from './bubbles';
 import type { OpsModel } from './opsModel';
-import { isSheetUrl } from './sheet';
+import { diagnoseSheet, isSheetUrl, sheetBackups, sheetUrlProblem } from './sheet';
+import SHEET_SCRIPT from '../../docs/registre-google-sheet.gs?raw';
 import { screenUrl, type ScreenCamera } from './screenUrl';
+import { encodeLayout, loadLayout } from './screenLayout';
 import {
   ACTION_LABELS,
   countStatuses,
-  FAMILY_LABELS,
-  type Family,
+  type ListOrder,
+  listSections,
   type LogEntry,
   logToCsv,
   type OpsStatus,
   type OpsTarget,
   STATUS_ORDER,
   STATUSES,
+  statusLabel,
   statusOf,
   statusText,
+  openPercent,
 } from './status';
+import { liftDetails, loadOrder, orderSelect, sectionTitle, targetMark } from './targetUi';
 
 export interface OpsPanelDeps {
   planMap: PlanMap;
@@ -35,7 +40,15 @@ export interface OpsPanelDeps {
   cadrages(): Cadrage[];
   /** Envoie le plan au tableur pour les écrans sur d'autres appareils ; renvoie un message. */
   publishPlan(): Promise<string>;
+  /** Sauvegarde le projet dans le tableur ; renvoie un message. */
+  backupNow(): Promise<string>;
+  /** Remplace le projet par une sauvegarde du tableur ; renvoie un message. */
+  restoreBackup(id: string): Promise<string>;
 }
+
+/** Sauvegarde automatique du projet dans le tableur (réglage mémorisé, oui par défaut). */
+export const AUTO_BACKUP_KEY = 'plan-des-pistes:sauvegarde-auto';
+export const autoBackupOn = () => localStorage.getItem(AUTO_BACKUP_KEY) !== '0';
 
 /** Adresse de la notice d'installation du tableur (dans le README du dépôt). */
 const SHEET_HELP = 'https://github.com/p69gp84gk7-arch/Pl4nd3sp15t33d1t0r#registre-dans-un-tableur-google-sheet';
@@ -58,8 +71,9 @@ function download(name: string, content: string, type: string): void {
 export class OpsPanel {
   private counts = el('div', { class: 'ops-counts' });
   private list = el('div', { class: 'ops-list' });
-  private search = el('input', { type: 'search', placeholder: 'Chercher une piste…', class: 'ops-search' });
+  private search = el('input', { type: 'search', placeholder: 'Chercher une piste, une remontée, un secteur…', class: 'ops-search' });
   private openKey: string | undefined;
+  private order: ListOrder = loadOrder();
   private logList = el('div', { class: 'ops-log' });
   private screenList = el('div', { class: 'ops-screens' });
   private syncStatus = el('p', { class: 'status' });
@@ -82,7 +96,7 @@ export class OpsPanel {
 
     this.tabs.add({ id: 'pistes', label: 'Pistes', title: 'Ouvrir et fermer les pistes, registre', icon: 'list' }, this.statusSection(), this.logSection());
     this.tabs.add({ id: 'ecrans', label: 'Écrans', title: 'Écrans de diffusion', icon: 'monitor' }, this.screenSection());
-    this.tabs.add({ id: 'tableur', label: 'Tableur', title: 'Registre dans un tableur Google Sheet', icon: 'sheet' }, this.sheetSection());
+    this.tabs.add({ id: 'tableur', label: 'Tableur', title: 'Registre dans un tableur Google Sheet', icon: 'sheet' }, this.sheetSection(), this.backupSection());
     root.append(this.tabs.root);
     model.onChange(() => this.render());
     model.onLog(() => void this.renderLog());
@@ -100,7 +114,7 @@ export class OpsPanel {
     const all = (s: OpsStatus) => {
       const keys = this.visibleTargets().map((t) => t.key);
       if (!keys.length) return;
-      if (!confirm(`Passer ${keys.length} piste${keys.length > 1 ? 's' : ''} en « ${STATUSES[s].label} » ?`)) return;
+      if (!confirm(`Passer ${keys.length} piste${keys.length > 1 ? 's' : ''} et remontée${keys.length > 1 ? 's' : ''} en « ${STATUSES[s].label} » ?`)) return;
       this.model.setStatus(keys, s);
     };
     const bulk = el(
@@ -119,10 +133,13 @@ export class OpsPanel {
       'section',
       {},
       this.title,
-      el('h2', {}, 'Pistes suivies'),
+      el('h2', {}, 'Pistes et remontées suivies'),
       this.counts,
       el('label', { class: 'ops-who' }, 'Opérateur ', who),
-      this.search,
+      el('div', { class: 'ops-search-row' }, this.search, el('label', { class: 'ops-order-label' }, 'Ranger ', orderSelect((o) => {
+        this.order = o;
+        this.renderList();
+      }))),
       this.list,
       bulk,
       el('div', { class: 'ops-legend' }, ...STATUS_ORDER.map((st) => el('span', {}, statusImg(st, 18), ` ${STATUSES[st].label}`))),
@@ -142,7 +159,7 @@ export class OpsPanel {
       .trim();
     if (!q) return this.model.tracked;
     return this.model.tracked.filter((t) =>
-      `${t.name} ${t.kindLabel}`
+      `${t.name} ${t.kindLabel} ${t.sector ?? ''}`
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase()
@@ -161,9 +178,16 @@ export class OpsPanel {
 
   private render(): void {
     this.title.textContent = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-    const c = countStatuses(this.model.state, this.model.tracked);
+    const tracked = this.model.tracked;
+    const c = countStatuses(this.model.state, tracked);
+    const pistes = tracked.filter((t) => t.family !== 'remontee');
+    const lifts = tracked.filter((t) => t.family === 'remontee');
+    const pct = (list: typeof tracked, label: string) =>
+      list.length ? el('span', { class: 'ops-pct' }, `${label} ${openPercent(this.model.state, list)} %`) : '';
     this.counts.replaceChildren(
       ...STATUS_ORDER.map((s) => el('span', { class: 'ops-count', title: STATUSES[s].label }, statusImg(s, 18), ` ${c[s]}`)),
+      pct(pistes, 'Pistes'),
+      pct(lifts, 'Remontées'),
     );
     this.renderList();
     this.renderScreens();
@@ -182,20 +206,17 @@ export class OpsPanel {
       );
       return;
     }
-    for (const f of ['piste', 'loisir'] as Family[]) {
-      const items = targets.filter((t) => t.family === f);
-      if (!items.length) continue;
-      this.list.append(el('h3', {}, FAMILY_LABELS[f]));
-      for (const t of items) this.list.append(this.row(t));
+    for (const sec of listSections(targets, this.order)) {
+      this.list.append(sectionTitle(sec, this.model.state));
+      for (const t of sec.targets) this.list.append(this.row(t));
     }
   }
 
   private row(t: OpsTarget): HTMLElement {
     const st = this.model.state.targets[t.key];
     const status = statusOf(this.model.state, t.key);
-    const dot = el('span', { class: 'ops-dot' });
-    dot.style.background = t.color;
-    const line = button('', `${t.name} — ${STATUSES[status].label}`, () => {
+    const dot = targetMark(t);
+    const line = button('', `${t.name} — ${statusLabel(status, t.family)}`, () => {
       this.openKey = this.openKey === t.key ? undefined : t.key;
       this.renderList();
     }, 'ops-row-line');
@@ -214,8 +235,9 @@ export class OpsPanel {
   private rowDetails(t: OpsTarget, status: OpsStatus): HTMLElement {
     const choices = el('div', { class: 'ops-choices' });
     for (const s of STATUS_ORDER) {
-      const b = button('', STATUSES[s].label, () => this.model.setStatus([t.key], s), s === status ? 'ops-choice on' : 'ops-choice');
-      b.append(statusImg(s, 26), el('span', {}, STATUSES[s].label));
+      const label = statusLabel(s, t.family);
+      const b = button('', label, () => this.model.setStatus([t.key], s), s === status ? 'ops-choice on' : 'ops-choice');
+      b.append(statusImg(s, 26), el('span', {}, label));
       choices.append(b);
     }
     const note = el('textarea', { rows: '2', placeholder: 'Remarque (ex. « fermée en bas », « damage en cours »)' });
@@ -229,7 +251,11 @@ export class OpsPanel {
     return el(
       'div',
       { class: 'ops-details' },
-      el('p', { class: 'hint' }, `${t.kindLabel} · ${t.featureIds.length} tronçon${t.featureIds.length > 1 ? 's' : ''}`),
+      el(
+        'p',
+        { class: 'hint' },
+        `${liftDetails(t)}${t.sector ? ` · ${t.sector}` : ''} · ${t.featureIds.length} tronçon${t.featureIds.length > 1 ? 's' : ''}`,
+      ),
       choices,
       note,
       el('div', { class: 'buttons' }, button('Voir sur la carte', 'Centrer la carte sur cette piste', look, '', 'map-pin')),
@@ -346,11 +372,11 @@ export class OpsPanel {
       el(
         'p',
         { class: 'hint' },
-        'Chaque cadrage enregistré (onglet Éditeur → rubrique « Vue ») peut s’afficher en plein écran avec sa propre adresse, interactif, et mis à jour tout seul.',
+        'Chaque cadrage enregistré (onglet Éditeur → rubrique « Vue ») peut s’afficher en plein écran avec sa propre adresse, interactif, et mis à jour tout seul. Le bouton « Aménager » permet de choisir ce qui s’affiche (liste des pistes visibles, pourcentage d’ouverture par secteur, légende…), de le déplacer et de le redimensionner.',
       ),
       opt('Bulles de statut', 'bubbles'),
       opt('Nom des pistes', 'labels'),
-      opt('Bandeau avec la liste des pistes', 'list'),
+      opt('Liste des pistes (pour un écran pas encore aménagé)', 'list'),
       el('label', { class: 'ops-who' }, 'Retour au cadrage ', back),
       this.screenList,
       el(
@@ -378,14 +404,27 @@ export class OpsPanel {
     ];
     this.screenList.replaceChildren();
     for (const v of views) {
-      const url = () =>
-        screenUrl(location.href, {
+      const url = (edit = false) => {
+        const name = v.name === 'Vue actuelle de la carte' ? this.deps.stationName() : v.name;
+        // La mise en page aménagée sur cet appareil part avec l'adresse.
+        const layout = loadLayout(this.deps.stationId(), name);
+        return screenUrl(location.href, {
           ...this.screenOpts,
-          name: v.name === 'Vue actuelle de la carte' ? this.deps.stationName() : v.name,
+          name,
           station: this.deps.stationId(),
           camera: v.camera(),
           ...(this.model.sheet ? { sheet: this.model.sheet.url } : {}),
+          ...(layout ? { layout: encodeLayout(layout) } : {}),
+          ...(edit ? { edit: true } : {}),
         });
+      };
+      const arrange = button(
+        '',
+        'Aménager cet écran : choisir, déplacer et redimensionner les éléments (titre, liste, pourcentages, légende…)',
+        () => window.open(url(true), '_blank'),
+        'mini',
+        'layout',
+      );
       const copy = button(
         '',
         'Copier l’adresse de cet écran',
@@ -407,6 +446,7 @@ export class OpsPanel {
           'div',
           { class: 'cadrage' },
           button(v.name, 'Ouvrir cet écran dans une nouvelle fenêtre', () => window.open(url(), '_blank'), 'cadrage-go', 'monitor'),
+          arrange,
           copy,
         ),
       );
@@ -428,13 +468,48 @@ export class OpsPanel {
         this.renderScreens();
         return;
       }
-      if (!isSheetUrl(u)) {
-        this.syncStatus.textContent = 'Cette adresse n’est pas celle d’un script Google (elle doit commencer par https://script.google.com/).';
+      const problem = sheetUrlProblem(u);
+      if (problem || !isSheetUrl(u)) {
+        this.syncStatus.textContent = problem ?? 'Cette adresse n’est pas celle d’un script Google.';
         return;
       }
       this.model.setSheet({ url: u, key: key.value });
       this.renderScreens();
+      void runTest();
     });
+    const diag = el('ul', { class: 'sheet-diag' });
+    const runTest = async () => {
+      const u = url.value.trim();
+      if (!u) {
+        diag.replaceChildren(el('li', { class: 'bad' }, 'Collez d’abord l’adresse du script.'));
+        return;
+      }
+      test.disabled = true;
+      diag.replaceChildren(el('li', {}, 'Test en cours…'));
+      try {
+        const steps = await diagnoseSheet({ url: u, key: key.value }, this.deps.stationId());
+        diag.replaceChildren(
+          ...steps.map((s) => el('li', { class: s.ok ? 'good' : 'bad' }, icon(s.ok ? 'check' : 'x', 14), ' ', s.text)),
+        );
+        if (steps.every((s) => s.ok)) void this.renderBackups();
+      } finally {
+        test.disabled = false;
+      }
+    };
+    const test = button('Tester la liaison', 'Vérifier pas à pas l’adresse, l’accès, la version du script et le mot de passe', () => void runTest(), '', 'stethoscope');
+    const copy = button('Copier le script', 'Copier le script à coller dans Apps Script (nouvelle version)', async () => {
+      try {
+        await navigator.clipboard.writeText(SHEET_SCRIPT);
+        copy.replaceChildren(icon('check'), ' Script copié');
+      } catch {
+        const blob = new Blob([SHEET_SCRIPT], { type: 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'registre-google-sheet.gs';
+        a.click();
+      }
+      setTimeout(() => copy.replaceChildren(icon('file-text'), ' Copier le script'), 2000);
+    }, '', 'file-text');
     const send = button('Envoyer maintenant', 'Envoyer tout de suite le registre et l’état des pistes', () => void this.model.syncNow());
     const publish = button(
       'Publier le plan pour les écrans',
@@ -466,8 +541,102 @@ export class OpsPanel {
       ),
       el('label', { class: 'ops-field' }, 'Adresse du script', url),
       el('label', { class: 'ops-field' }, 'Mot de passe', key),
-      el('div', { class: 'buttons' }, link, send, publish),
+      el('div', { class: 'buttons' }, link, test),
+      el('div', { class: 'buttons' }, send, publish),
       this.syncStatus,
+      diag,
+      el(
+        'details',
+        { class: 'sheet-help' },
+        el('summary', {}, 'Ça ne marche pas ? Installer ou mettre à jour le script'),
+        el(
+          'ol',
+          {},
+          el('li', {}, 'Ouvrez le tableur Google Sheet → menu Extensions → Apps Script.'),
+          el('li', {}, 'Effacez tout, puis collez le script (bouton ci-dessous). Remettez votre mot de passe à la ligne MOT_DE_PASSE. Enregistrez.'),
+          el('li', {}, '« Déployer » → « Gérer les déploiements » → crayon → Version : « Nouvelle version ». Exécuter en tant que : Moi. Qui peut accéder : Tout le monde. « Déployer ».'),
+          el('li', {}, 'Première fois : « Nouveau déploiement » → « Application Web », puis autorisez le script (« Paramètres avancés » → « Accéder… »).'),
+          el('li', {}, 'Copiez l’adresse qui finit par /exec, collez-la ici, « Relier », puis « Tester la liaison ».'),
+        ),
+        el('div', { class: 'buttons' }, copy),
+      ),
     );
+  }
+
+  // ---------- Sauvegardes dans le tableur ----------
+
+  private backupList = el('div', { class: 'sheet-backups' });
+  private backupStatus = el('p', { class: 'status' });
+
+  private backupSection(): HTMLElement {
+    const auto = el('input', { type: 'checkbox' });
+    auto.checked = autoBackupOn();
+    auto.addEventListener('change', () => localStorage.setItem(AUTO_BACKUP_KEY, auto.checked ? '1' : '0'));
+    const now = button(
+      'Sauvegarder maintenant',
+      'Envoyer une copie complète du projet (tracés, réglages, cadrages) dans le tableur',
+      async () => {
+        now.disabled = true;
+        this.backupStatus.textContent = 'Sauvegarde en cours…';
+        try {
+          this.backupStatus.textContent = await this.deps.backupNow();
+          void this.renderBackups();
+        } finally {
+          now.disabled = false;
+        }
+      },
+      'primary',
+      'cloud-upload',
+    );
+    const list = button('Voir les sauvegardes', 'Lister les sauvegardes enregistrées dans le tableur', () => void this.renderBackups(), '', 'history');
+    return el(
+      'section',
+      {},
+      el('h2', {}, 'Sauvegardes du projet dans le tableur'),
+      el(
+        'p',
+        { class: 'hint' },
+        'Une copie complète du projet est gardée dans le tableur (onglet « Sauvegardes ») : utile si le navigateur est effacé ou pour retrouver le plan sur un autre ordinateur. Les 20 dernières sont gardées.',
+      ),
+      el('label', { class: 'ops-check' }, auto, ' Sauvegarde automatique (toutes les 10 minutes s’il y a eu des modifications)'),
+      el('div', { class: 'buttons' }, now, list),
+      this.backupStatus,
+      this.backupList,
+    );
+  }
+
+  private async renderBackups(): Promise<void> {
+    const cfg = this.model.sheet;
+    if (!cfg) {
+      this.backupStatus.textContent = 'Reliez d’abord le tableur.';
+      return;
+    }
+    this.backupStatus.textContent = 'Lecture des sauvegardes…';
+    try {
+      const list = await sheetBackups(cfg, this.deps.stationId());
+      this.backupStatus.textContent = list.length ? '' : 'Aucune sauvegarde dans le tableur pour l’instant.';
+      this.backupList.replaceChildren(
+        ...list.map((b) =>
+          el(
+            'div',
+            { class: 'cadrage' },
+            el('span', { class: 'sheet-backup-name' }, b.date, el('small', {}, ` · ${b.count} objets · ${b.size} ko${b.who ? ` · ${b.who}` : ''}`)),
+            button(
+              'Reprendre',
+              'Remplacer le projet actuel par cette sauvegarde',
+              async () => {
+                if (!confirm(`Remplacer le projet actuel par la sauvegarde du ${b.date} ? (Le projet actuel est d’abord sauvegardé dans le tableur.)`)) return;
+                this.backupStatus.textContent = 'Reprise de la sauvegarde…';
+                this.backupStatus.textContent = await this.deps.restoreBackup(b.id);
+              },
+              'mini',
+              'cloud-download',
+            ),
+          ),
+        ),
+      );
+    } catch (err) {
+      this.backupStatus.textContent = `Lecture impossible : ${err instanceof Error ? err.message : String(err)} (« Tester la liaison » pour savoir pourquoi).`;
+    }
   }
 }

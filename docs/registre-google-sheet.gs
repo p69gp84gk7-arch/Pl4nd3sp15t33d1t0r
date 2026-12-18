@@ -1,37 +1,52 @@
 /**
- * Plan des Pistes Editor — registre d'ouverture des pistes dans Google Sheet.
+ * Plan des Pistes Editor — registre d'ouverture des pistes et sauvegardes dans Google Sheet.
+ * Version du script : 2 (l'application vérifie ce numéro avec « Tester la liaison »).
  *
  * INSTALLATION (une seule fois, environ 5 minutes) :
  *  1. Créez un tableur Google Sheet vide (par ex. « Registre des pistes »).
- *  2. Menu Extensions → Apps Script. Effacez le contenu et collez tout ce fichier.
+ *  2. Menu Extensions → Apps Script. Effacez TOUT le contenu et collez tout ce fichier
+ *     (bouton « Copier le script » de l'application, rubrique « Tableur »).
  *  3. Changez le mot de passe ci-dessous (MOT_DE_PASSE), puis enregistrez (icône disquette).
- *  4. Bouton « Déployer » → « Nouveau déploiement » → type « Application Web » :
+ *  4. Bouton bleu « Déployer » → « Nouveau déploiement » → roue dentée → « Application Web » :
  *       - Exécuter en tant que : Moi
- *       - Qui peut accéder : Tout le monde
- *     Autorisez l'accès quand Google le demande (c'est votre propre script).
- *  5. Copiez l'adresse « Application Web » (elle finit par /exec) et collez-la dans
- *     l'application, onglet « Ouverture des pistes » → « Tableur Google Sheet »,
- *     avec le même mot de passe. Cliquez sur « Relier ».
+ *       - Qui peut accéder : Tout le monde   (PAS « Tout le monde avec un compte Google »)
+ *     Cliquez sur « Déployer », puis autorisez l'accès quand Google le demande
+ *     (« Paramètres avancés » → « Accéder à … (non sécurisé) » : c'est votre propre script).
+ *  5. Copiez l'adresse « Application Web » (elle finit par /exec, PAS par /dev) et collez-la
+ *     dans l'application, onglet « Ouverture des pistes » → « Tableur », avec le même mot de passe.
+ *     Cliquez sur « Relier », puis sur « Tester la liaison ».
+ *
+ * MISE À JOUR DU SCRIPT (ou après avoir changé le mot de passe) :
+ *  Collez le nouveau script, enregistrez, puis « Déployer » → « Gérer les déploiements » →
+ *  crayon (Modifier) → Version : « Nouvelle version » → « Déployer ». L'adresse /exec ne change pas.
+ *  Sans cette étape, Google continue d'utiliser l'ancienne version !
  *
  * Ce que le script crée dans le tableur :
  *  - « Registre » : une ligne par événement (ouverture, fermeture, remarque, modification de tracé).
- *  - « État <station> » : l'état actuel de chaque piste, en couleur.
- *  - « Données » : l'état et le plan publiés pour les écrans de diffusion (ne pas modifier).
+ *  - « État <station> » : l'état actuel de chaque piste et remontée, en couleur.
+ *  - « Sauvegardes » : la liste des sauvegardes du projet (date, opérateur, taille).
+ *  - « Données » et « Sauvegardes (données) » : contenu compressé (ne pas modifier).
  *
- * L'écriture demande le mot de passe. La lecture (état des pistes et plan, pour les
- * écrans) est publique pour qui connaît l'adresse : n'y mettez rien de confidentiel.
+ * L'écriture et les sauvegardes demandent le mot de passe. La lecture de l'état des pistes et
+ * du plan publié (pour les écrans) est publique pour qui connaît l'adresse.
  */
 var MOT_DE_PASSE = 'changez-moi';
 
+var VERSION = 2;
 var CHUNK = 45000; // une cellule contient au plus 50 000 caractères
+var BACKUPS_KEPT = 20; // sauvegardes gardées par station (les plus anciennes sont effacées)
 var STATUS_COLORS = {
   Ouverte: '#c8e6c9',
+  Ouvert: '#c8e6c9',
   'Partiellement ouverte': '#fff3c4',
+  'Partiellement ouvert': '#fff3c4',
   'En cours d’ouverture': '#e1bee7',
   Fermée: '#ffcdd2',
+  Fermé: '#ffcdd2',
 };
 
 function reply_(obj) {
+  obj.version = VERSION;
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -46,21 +61,25 @@ function sheet_(name, header) {
   return sh;
 }
 
-/** Enregistre un long texte, découpé en morceaux, sous une clé. */
+/** Découpe un long texte en morceaux de cellule. Le « x » devant évite qu'un morceau soit pris pour une formule. */
+function chunks_(key, text) {
+  var out = [];
+  for (var i = 0, n = 0; i < text.length || n === 0; i += CHUNK, n++) out.push([key, n, 'x' + text.slice(i, i + CHUNK)]);
+  return out;
+}
+
+/** Enregistre un long texte sous une clé (remplace l'ancien). */
 function writeBlob_(key, text) {
   var sh = sheet_('Données', ['Clé', 'Partie', 'Contenu']);
   var last = sh.getLastRow();
   var kept = last > 1 ? sh.getRange(2, 1, last - 1, 3).getValues().filter(function (r) { return r[0] !== key; }) : [];
-  for (var i = 0, n = 0; i < text.length || n === 0; i += CHUNK, n++) {
-    // Le « x » devant évite qu'un morceau commençant par « = » ou « + » soit pris pour une formule.
-    kept.push([key, n, 'x' + text.slice(i, i + CHUNK)]);
-  }
+  kept = kept.concat(chunks_(key, text));
   if (last > 1) sh.getRange(2, 1, last - 1, 3).clearContent();
   if (kept.length) sh.getRange(2, 1, kept.length, 3).setValues(kept);
 }
 
-function readBlob_(key) {
-  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Données');
+function readBlobFrom_(name, key) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
   if (!sh || sh.getLastRow() < 2) return '';
   return sh
     .getRange(2, 1, sh.getLastRow() - 1, 3)
@@ -71,9 +90,67 @@ function readBlob_(key) {
     .join('');
 }
 
+function readBlob_(key) {
+  return readBlobFrom_('Données', key);
+}
+
 function cleanStation_(s) {
   return String(s || '').replace(/[^a-z0-9_-]/gi, '').slice(0, 40);
 }
+
+// ---------- Sauvegardes du projet ----------
+
+var BACKUP_HEADER = ['Date', 'Station', 'Opérateur', 'Taille (ko)', 'Objets', 'Identifiant'];
+
+function backup_(station, data) {
+  if (typeof data.data !== 'string' || !data.data) return { ok: false, error: 'Sauvegarde vide.' };
+  var id = new Date().toISOString() + '-' + Math.random().toString(36).slice(2, 7);
+  var store = sheet_('Sauvegardes (données)', ['Identifiant', 'Partie', 'Contenu']);
+  var rows = chunks_(id, data.data);
+  store.getRange(store.getLastRow() + 1, 1, rows.length, 3).setValues(rows);
+  var index = sheet_('Sauvegardes', BACKUP_HEADER);
+  var date = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+  index
+    .getRange(index.getLastRow() + 1, 1, 1, 6)
+    .setNumberFormat('@')
+    .setValues([[date, station, String(data.who || ''), String(Math.round(data.data.length / 1024)), String(data.count || ''), id]]);
+  prune_(station);
+  return { ok: true, id: id };
+}
+
+/** Garde les BACKUPS_KEPT dernières sauvegardes de la station. */
+function prune_(station) {
+  var index = sheet_('Sauvegardes', BACKUP_HEADER);
+  var last = index.getLastRow();
+  if (last < 2) return;
+  var rows = index.getRange(2, 1, last - 1, 6).getValues();
+  var mine = rows.filter(function (r) { return r[1] === station; });
+  if (mine.length <= BACKUPS_KEPT) return;
+  var drop = {};
+  mine.slice(0, mine.length - BACKUPS_KEPT).forEach(function (r) { drop[r[5]] = true; });
+  var keep = rows.filter(function (r) { return !drop[r[5]]; });
+  index.getRange(2, 1, last - 1, 6).clearContent();
+  if (keep.length) index.getRange(2, 1, keep.length, 6).setNumberFormat('@').setValues(keep);
+  var store = sheet_('Sauvegardes (données)', ['Identifiant', 'Partie', 'Contenu']);
+  var sl = store.getLastRow();
+  if (sl < 2) return;
+  var data = store.getRange(2, 1, sl - 1, 3).getValues().filter(function (r) { return !drop[r[0]]; });
+  store.getRange(2, 1, sl - 1, 3).clearContent();
+  if (data.length) store.getRange(2, 1, data.length, 3).setValues(data);
+}
+
+function backups_(station) {
+  var index = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Sauvegardes');
+  if (!index || index.getLastRow() < 2) return [];
+  return index
+    .getRange(2, 1, index.getLastRow() - 1, 6)
+    .getValues()
+    .filter(function (r) { return r[1] === station; })
+    .reverse()
+    .map(function (r) { return { date: String(r[0]), who: String(r[2]), size: Number(r[3]) || 0, count: Number(r[4]) || 0, id: String(r[5]) }; });
+}
+
+// ---------- Entrées du script ----------
 
 function doPost(e) {
   var data;
@@ -83,8 +160,16 @@ function doPost(e) {
     return reply_({ ok: false, error: 'Message illisible.' });
   }
   if (data.key !== MOT_DE_PASSE) return reply_({ ok: false, error: 'Mot de passe incorrect.' });
+  if (data.action === 'ping') return reply_({ ok: true, info: 'Mot de passe accepté.' });
   var station = cleanStation_(data.station);
   if (!station) return reply_({ ok: false, error: 'Station manquante.' });
+
+  // Lectures protégées par le mot de passe (pas besoin de verrou).
+  if (data.action === 'backups') return reply_({ ok: true, backups: backups_(station) });
+  if (data.action === 'restore') {
+    var text = readBlobFrom_('Sauvegardes (données)', String(data.id || ''));
+    return text ? reply_({ ok: true, data: text }) : reply_({ ok: false, error: 'Sauvegarde introuvable.' });
+  }
 
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -92,7 +177,7 @@ function doPost(e) {
     if (data.action === 'log') {
       var added = 0;
       var rows = data.rows || [];
-      if (rows.length) {
+      if (rows.length && data.columns) {
         var reg = sheet_('Registre', data.columns);
         var width = data.columns.length;
         // La dernière colonne est l'identifiant : une ligne renvoyée deux fois n'est notée qu'une fois.
@@ -110,13 +195,13 @@ function doPost(e) {
       if (data.table) {
         var st = sheet_('État ' + station, null);
         st.clearContents();
-        var table = [['Piste', 'Type', 'Statut', 'Depuis', 'Remarque']].concat(
-          data.table.map(function (t) { return [t.name, t.type, t.status, t.since, t.note]; }),
+        var table = [['Nom', 'Type', 'Secteur', 'Statut', 'Depuis', 'Remarque']].concat(
+          data.table.map(function (t) { return [t.name, t.type, t.sector || '', t.status, t.since, t.note]; }),
         );
-        st.getRange(1, 1, table.length, 5).setNumberFormat('@').setValues(table);
-        st.getRange(1, 1, 1, 5).setFontWeight('bold');
-        st.getRange(1, 3, table.length, 1).setBackgrounds(
-          table.map(function (r, i) { return [i === 0 ? null : STATUS_COLORS[r[2]] || null]; }),
+        st.getRange(1, 1, table.length, 6).setNumberFormat('@').setValues(table);
+        st.getRange(1, 1, 1, 6).setFontWeight('bold');
+        st.getRange(1, 4, table.length, 1).setBackgrounds(
+          table.map(function (r, i) { return [i === 0 ? null : STATUS_COLORS[r[3]] || null]; }),
         );
       }
       return reply_({ ok: true, added: added });
@@ -126,6 +211,7 @@ function doPost(e) {
       writeBlob_('plan:' + station, data.plan);
       return reply_({ ok: true });
     }
+    if (data.action === 'backup') return reply_(backup_(station, data));
     return reply_({ ok: false, error: 'Action inconnue.' });
   } finally {
     lock.releaseLock();

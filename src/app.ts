@@ -19,10 +19,10 @@ import { forgetProject, loadSavedProject, makeProject, parseProject, saveProject
 import { OpsModel } from './ops/opsModel';
 import { BubbleLayer } from './ops/bubbles';
 import { StatusCard } from './ops/statusCard';
-import { OpsPanel } from './ops/opsPanel';
+import { autoBackupOn, OpsPanel } from './ops/opsPanel';
 import { BubbleSection } from './ops/bubbleSection';
-import { packPlan, sheetPost } from './ops/sheet';
-import { snapToLines, STATUSES, targetKey } from './ops/status';
+import { packPlan, sheetBackup, sheetPost, sheetRestore } from './ops/sheet';
+import { EXTRA_MAX, extraSpot, type OpsTarget, sectorsOf, snapToLines, statusLabel, targetKey } from './ops/status';
 import { statusImg } from './ops/bubbles';
 import { button, el } from './ui/dom';
 import { icon } from './ui/glyphs';
@@ -42,9 +42,48 @@ async function saveNow(): Promise<void> {
   window.clearTimeout(saveTimer);
   saveTimer = undefined;
   const ok = await saveProject(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current));
+  backupDirty = true;
   panel.setProjectStatus(
     ok ? `Enregistré automatiquement à ${new Date().toLocaleTimeString('fr-FR')}` : 'Enregistrement automatique impossible',
   );
+}
+
+// ---------- Sauvegarde dans le tableur Google Sheet (si relié) ----------
+let backupDirty = false;
+const BACKUP_EVERY = 10 * 60_000;
+
+async function backupToSheet(): Promise<string> {
+  const cfg = opsModel.sheet;
+  if (!cfg) return 'Reliez d’abord un tableur (adresse du script et mot de passe).';
+  const project = makeProject(station.id, store.serialize(), viewSection.current, styleSection.current);
+  try {
+    await sheetBackup(cfg, station.id, project, { who: opsModel.who, count: project.features.length });
+    backupDirty = false;
+    const msg = `Projet sauvegardé dans le tableur à ${new Date().toLocaleTimeString('fr-FR')}.`;
+    panel.setProjectStatus(msg);
+    return msg;
+  } catch (err) {
+    return `Sauvegarde dans le tableur impossible : ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+window.setInterval(() => {
+  if (backupDirty && !loading && opsModel.sheet && autoBackupOn() && navigator.onLine) void backupToSheet();
+}, BACKUP_EVERY);
+
+/** Ouvre un projet complet (fichier ou sauvegarde du tableur). */
+async function loadProject(project: ReturnType<typeof makeProject>): Promise<void> {
+  const s = findStation(project.stationId);
+  if (s && s.id !== station.id) {
+    station = s;
+    localStorage.setItem(STORAGE_KEY, s.id);
+    planMap.flyTo(s);
+    (document.getElementById('station-select') as HTMLSelectElement).value = s.id;
+  }
+  editor.select(undefined);
+  store.reset(project.features, project.deletedOsm);
+  viewSection.apply(project.settings);
+  styleSection.apply(project.style);
+  await saveNow();
 }
 
 function scheduleSave(): void {
@@ -141,19 +180,7 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
   },
   async onOpenFile(file) {
     try {
-      const project = parseProject(await file.text());
-      const s = findStation(project.stationId);
-      if (s && s.id !== station.id) {
-        station = s;
-        localStorage.setItem(STORAGE_KEY, s.id);
-        planMap.flyTo(s);
-        (document.getElementById('station-select') as HTMLSelectElement).value = s.id;
-      }
-      editor.select(undefined);
-      store.reset(project.features, project.deletedOsm);
-      viewSection.apply(project.settings);
-      styleSection.apply(project.style);
-      await saveNow();
+      await loadProject(parseProject(await file.text()));
       panel.setProjectStatus(`Projet « ${file.name} » ouvert`);
     } catch (err) {
       panel.setProjectStatus(err instanceof Error ? err.message : String(err));
@@ -196,6 +223,15 @@ viewSection.legendEntries = () => {
       .map((i) => ({ label: i.label, color: i.color, icon: i.icon, dashed: i.dashed })),
   );
 };
+// « Plan des secteurs » (impression) : l'emprise de chaque secteur dessiné.
+viewSection.domainOf = () => station.bbox;
+viewSection.sectorBoxes = () =>
+  sectorsOf(store.toCollection().features).map((sec) => {
+    const pts = (sec.geometry.type === 'Polygon' ? [sec.geometry.coordinates] : sec.geometry.type === 'MultiPolygon' ? sec.geometry.coordinates : []).flat(2);
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    return { name: sec.name, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as [number, number, number, number] };
+  });
 panel.tabs.add({ id: 'style', label: 'Style', title: 'Thème graphique, couleurs, taille des textes et des pictos', icon: 'palette' }, styleSection.root);
 panel.tabs.add({ id: 'vue', label: 'Vue', title: 'Vue 3D, ambiance, cadrages, composer et imprimer le plan', icon: 'camera' }, viewSection.root);
 planMap.trees.onStatus = (msg) => panel.setViewStatus(msg);
@@ -301,17 +337,30 @@ const card: StatusCard = new StatusCard(mapEl, opsModel, {
 const bubbles = new BubbleLayer(planMap, {
   editable: false,
   onTap: (key, point) => (document.body.classList.contains('mode-ops') ? card.open(key, point) : bubbleSection.focus(key)),
-  onMove: (key, at) => opsModel.setBubble(key, { at }),
+  onMove: (key, at, idx) => opsModel.moveBubble(key, idx, at),
   // La bulle glisse le long du tracé de la piste (pour une zone : là où on la lâche).
-  snap(key, at) {
-    const t = opsModel.target(key);
-    const geoms = (t?.featureIds ?? []).flatMap((id) => {
-      const f = store.get(id);
-      return f ? [f.geometry] : [];
-    });
-    return snapToLines(geoms, at);
-  },
+  snap: (key, at) => snapToLines(geomsOf(opsModel.target(key)), at),
 });
+function geomsOf(t: OpsTarget | undefined) {
+  return (t?.featureIds ?? []).flatMap((id) => {
+    const f = store.get(id);
+    return f ? [f.geometry] : [];
+  });
+}
+/** Ajoute une pastille de plus sur la piste (en haut, en bas, puis entre les deux). */
+function addExtraBubble(t: OpsTarget): void {
+  const n = opsModel.state.targets[t.key]?.extra?.length ?? 0;
+  if (!opsModel.addExtra(t.key, extraSpot(geomsOf(t), n, opsModel.state.targets[t.key]?.at ?? t.anchor)))
+    alert(`${EXTRA_MAX + 1} pastilles au plus sur une même piste.`);
+}
+/** Supprime tous les tronçons d'une piste du plan (une seule étape « annuler »). */
+function deleteTarget(t: OpsTarget): void {
+  const n = t.featureIds.length;
+  const what = t.family === 'remontee' ? 'la remontée' : 'la piste';
+  if (!confirm(`Supprimer ${what} « ${t.name} » du plan${n > 1 ? ` (ses ${n} tronçons)` : ''} ? (« Annuler » la remet.)`)) return;
+  if (editor.selectedId && t.featureIds.includes(editor.selectedId)) editor.select(undefined);
+  store.batch(t.featureIds.map((id) => ({ id, after: null })));
+}
 const bubbleSection: BubbleSection = new BubbleSection(opsModel, {
   planMap,
   bubbles,
@@ -336,6 +385,8 @@ const bubbleSection: BubbleSection = new BubbleSection(opsModel, {
     document.body.classList.remove('panel-hidden');
     panel.tabs.show('bulles');
   },
+  addExtra: addExtraBubble,
+  deleteTarget,
 });
 panel.tabs.add({ id: 'bulles', label: 'Bulles', title: 'Bulles d’ouverture des pistes : pistes suivies, place des bulles', icon: 'circle-check' }, bubbleSection.root);
 /** Les bulles sont toutes sur la carte dans la rubrique « Bulles » (et dans l'onglet Ouverture). */
@@ -389,12 +440,25 @@ inspector.extra = (id) => {
       el('p', { class: 'inspector-help' }, `Hors du domaine ${OPS_STATIONS[0]?.name ?? ''} : l’ouverture de cette piste n’est pas gérée ici.`),
     );
   }
+  const lift = t.family === 'remontee';
+  const what = lift ? 'cette remontée' : 'cette piste';
+  // Supprimer la piste entière (tous ses tronçons), pas seulement le tronçon touché.
+  const delAll =
+    t.featureIds.length > 1
+      ? button(
+          `Supprimer toute ${lift ? 'la remontée' : 'la piste'} (${t.featureIds.length} tronçons)`,
+          `Supprimer du plan tous les tronçons « ${t.name} »`,
+          () => deleteTarget(t),
+          'danger',
+          'trash',
+        )
+      : '';
   if (!opsModel.isTracked(key)) {
     return el(
       'div',
       { class: 'inspector-ops' },
       button(
-        'Suivre l’ouverture de cette piste',
+        `Suivre l’ouverture de ${what}`,
         'Ajouter la piste à l’onglet « Ouverture des pistes » : sa bulle apparaît sur la carte',
         () => {
           opsModel.setIncluded(key, true);
@@ -404,19 +468,35 @@ inspector.extra = (id) => {
         'circle-check',
       ),
       t.featureIds.length > 1 ? el('p', { class: 'inspector-help' }, `Les ${t.featureIds.length} tronçons « ${t.name} » sont suivis ensemble.`) : '',
+      delAll ? el('div', { class: 'inspector-actions' }, delAll) : '',
     );
   }
   const status = opsModel.state.targets[key]?.status ?? 'closed';
+  const count = opsModel.bubbleCount(key);
   return el(
     'div',
     { class: 'inspector-ops' },
-    el('p', { class: 'inspector-ops-status' }, statusImg(status, 20), el('span', {}, `Suivie : ${STATUSES[status].label.toLowerCase()}`)),
-    el('p', { class: 'inspector-help' }, 'Sa bulle est sur la carte : faites-la glisser le long de la piste pour la placer.'),
+    el(
+      'p',
+      { class: 'inspector-ops-status' },
+      statusImg(status, 20),
+      el('span', {}, `Suivi${lift ? '' : 'e'} : ${statusLabel(status, t.family).toLowerCase()}`),
+    ),
+    el(
+      'p',
+      { class: 'inspector-help' },
+      count > 1
+        ? `${count} pastilles sur la carte : faites-les glisser le long du tracé pour les placer.`
+        : 'Sa pastille est sur la carte : faites-la glisser le long du tracé pour la placer.',
+    ),
     el(
       'div',
       { class: 'inspector-actions' },
-      button('Remettre au milieu', 'Remettre la bulle au milieu de la piste', () => opsModel.setBubble(key, { at: null }), '', 'rotate-ccw'),
-      button('Ne plus suivre', 'Retirer la piste de l’onglet « Ouverture des pistes »', () => opsModel.setIncluded(key, false), '', 'x'),
+      button('Pastille en plus', 'Ajouter une pastille sur ce même tracé (longue piste)', () => addExtraBubble(t), '', 'plus'),
+      count > 1 ? button('Pastille en moins', 'Enlever la dernière pastille ajoutée', () => opsModel.removeExtra(key), '', 'x') : '',
+      button('Remettre au milieu', 'Remettre la pastille principale au milieu du tracé', () => opsModel.setBubble(key, { at: null }), '', 'rotate-ccw'),
+      button('Ne plus suivre', `Retirer ${what} de l’onglet « Ouverture des pistes »`, () => opsModel.setIncluded(key, false), '', 'eye-off'),
+      delAll,
     ),
   );
 };
@@ -438,6 +518,20 @@ const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
       return `Plan publié (${Math.round(plan.length / 1024)} ko) : les écrans des autres appareils l’affichent sous 15 minutes (ou en rechargeant la page).`;
     } catch (err) {
       return `Publication impossible : ${err instanceof Error ? err.message : String(err)}`;
+    }
+  },
+  backupNow: backupToSheet,
+  async restoreBackup(id) {
+    const cfg = opsModel.sheet;
+    if (!cfg) return 'Reliez d’abord un tableur.';
+    try {
+      const project = parseProject(JSON.stringify(await sheetRestore(cfg, station.id, id)));
+      // Le projet actuel est d'abord mis de côté dans le tableur (on peut revenir en arrière).
+      await backupToSheet();
+      await loadProject(project);
+      return `Sauvegarde reprise (${project.features.length} objets).`;
+    } catch (err) {
+      return `Reprise impossible : ${err instanceof Error ? err.message : String(err)}`;
     }
   },
 });

@@ -99,6 +99,19 @@ import {
   ArrowRightToLine,
   MoveVertical,
   Eraser,
+  Info,
+  LayoutDashboard,
+  Move,
+  Type,
+  Pentagon,
+  CloudUpload,
+  CloudDownload,
+  Stethoscope,
+  History,
+  Frame,
+  Expand,
+  Users,
+  GripVertical,
 } from 'lucide';
 
 type IconNode = [tag: string, attrs: Record<string, string | number | undefined>][];
@@ -112,6 +125,38 @@ const SLED: IconNode = [
   ['path', { d: 'M5 13 4 10' }],
 ];
 
+/** Télésiège : câble, suspente et siège. */
+const CHAIR_LIFT: IconNode = [
+  ['path', { d: 'M2 4 22 9' }],
+  ['path', { d: 'M12 6.5V12' }],
+  ['path', { d: 'M8 12h8' }],
+  ['path', { d: 'M8 12v6h8' }],
+  ['path', { d: 'M16 18l2 3' }],
+];
+
+/** Téléski : câble, perche et disque. */
+const DRAG_LIFT: IconNode = [
+  ['path', { d: 'M2 4 22 9' }],
+  ['path', { d: 'M12 6.5 9 17' }],
+  ['circle', { cx: 8.5, cy: 19, r: 2 }],
+];
+
+/** Télécabine : câble et cabine fermée avec fenêtres. */
+const GONDOLA: IconNode = [
+  ['path', { d: 'M2 4 22 8' }],
+  ['path', { d: 'M12 6v4' }],
+  ['rect', { x: 6, y: 10, width: 12, height: 11, rx: 2 }],
+  ['path', { d: 'M6 15h12' }],
+  ['path', { d: 'M12 10v5' }],
+];
+
+/** Tapis roulant : bande et flèche. */
+const CARPET: IconNode = [
+  ['rect', { x: 2, y: 14, width: 20, height: 6, rx: 3 }],
+  ['path', { d: 'M6 9h11' }],
+  ['path', { d: 'M14 6l3 3-3 3' }],
+];
+
 const ICONS = {
   'arrow-down-to-line': ArrowDownToLine,
   'arrow-up-to-line': ArrowUpToLine,
@@ -122,6 +167,23 @@ const ICONS = {
   'book-open': BookOpen,
   bus: Bus,
   'cable-car': CableCar,
+  'chair-lift': CHAIR_LIFT,
+  'drag-lift': DRAG_LIFT,
+  gondola: GONDOLA,
+  carpet: CARPET,
+  info: Info,
+  layout: LayoutDashboard,
+  move: Move,
+  type: Type,
+  pentagon: Pentagon,
+  'cloud-upload': CloudUpload,
+  'cloud-download': CloudDownload,
+  stethoscope: Stethoscope,
+  history: History,
+  frame: Frame,
+  expand: Expand,
+  users: Users,
+  grip: GripVertical,
   camera: Camera,
   check: Check,
   'chevron-down': ChevronDown,

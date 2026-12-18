@@ -12,6 +12,8 @@ export interface ToolbarCallbacks {
   onRedo(): void;
 }
 
+const NAMES_KEY = 'plan-des-pistes:noms-outils';
+
 export class Toolbar {
   readonly root: HTMLElement;
   private buttons = new Map<string, HTMLButtonElement>();
@@ -38,7 +40,19 @@ export class Toolbar {
     sep.className = 'toolbar-sep';
     this.undoBtn = this.button('undo', 'Annuler', cb.onUndo);
     this.redoBtn = this.button('redo', 'Rétablir', cb.onRedo);
-    bar.append(sep, this.undoBtn, this.redoBtn);
+    // Afficher le nom des outils à côté des pictogrammes (réglage mémorisé).
+    const names = this.button('type', 'Afficher le nom des outils', () => setNames(!document.body.classList.contains('tool-names')));
+    names.classList.add('toolbar-names');
+    const setNames = (on: boolean) => {
+      document.body.classList.toggle('tool-names', on);
+      names.classList.toggle('active', on);
+      names.title = on ? 'Cacher le nom des outils' : 'Afficher le nom des outils';
+      localStorage.setItem(NAMES_KEY, on ? '1' : '0');
+    };
+    setNames(localStorage.getItem(NAMES_KEY) === '1');
+    const sep2 = document.createElement('span');
+    sep2.className = 'toolbar-sep';
+    bar.append(sep, this.undoBtn, this.redoBtn, sep2, names);
 
     this.hint = document.createElement('div');
     this.hint.className = 'toolbar-hint';

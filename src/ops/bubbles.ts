@@ -115,7 +115,8 @@ export interface BubbleOptions {
   /** Les bulles peuvent être déplacées (onglet « Ouverture des pistes »). */
   editable: boolean;
   onTap(key: string, point: { x: number; y: number }): void;
-  onMove?(key: string, at: [number, number]): void;
+  /** Bulle déplacée : `idx` 0 = la bulle principale, 1, 2… = les pastilles supplémentaires. */
+  onMove?(key: string, at: [number, number], idx: number): void;
   /** Ramène la position pendant le glissement (par exemple sur le tracé de la piste). */
   snap?(key: string, at: [number, number]): [number, number];
   /** Impose l'affichage (ou non) des noms, quel que soit le réglage enregistré (écrans). */
@@ -128,7 +129,7 @@ export class BubbleLayer {
   private focusKey: string | undefined;
   private targets: OpsTarget[] = [];
   private state: OpsState | undefined;
-  private drag: { key: string; x: number; y: number; moved: boolean; at?: [number, number] } | undefined;
+  private drag: { key: string; idx: number; x: number; y: number; moved: boolean; at?: [number, number] } | undefined;
   private ready = false;
 
   constructor(
@@ -253,29 +254,33 @@ export class BubbleLayer {
     this.setFeatures();
   }
 
-  private setFeatures(override?: { key: string; at: [number, number] }): void {
+  private setFeatures(override?: { key: string; idx: number; at: [number, number] }): void {
     const s = this.state;
     if (!s || !this.ready) return;
     const features = this.targets
       .filter((t) => (this.visible ? bubbleVisible(s, t) : t.key === this.focusKey && isTracked(s, t)))
-      .map((t) => ({
-        type: 'Feature' as const,
-        properties: { key: t.key, name: t.name, status: statusOf(s, t.key) },
-        geometry: {
-          type: 'Point' as const,
-          coordinates: override?.key === t.key ? override.at : (s.targets[t.key]?.at ?? t.anchor),
-        },
-      }));
+      .flatMap((t) => {
+        const st = s.targets[t.key];
+        const spots = [st?.at ?? t.anchor, ...(st?.extra ?? [])];
+        return spots.map((p, idx) => ({
+          type: 'Feature' as const,
+          properties: { key: t.key, idx, name: t.name, status: statusOf(s, t.key) },
+          geometry: {
+            type: 'Point' as const,
+            coordinates: override?.key === t.key && override.idx === idx ? override.at : p,
+          },
+        }));
+      });
     (this.planMap.map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
   }
 
   private start(e: MapMouseEvent | MapTouchEvent): void {
-    const f = (e as { features?: { properties: { key?: string } }[] }).features?.[0];
+    const f = (e as { features?: { properties: { key?: string; idx?: number } }[] }).features?.[0];
     const key = f?.properties.key;
     if (!key || !this.shown) return;
     // Sans cela, la carte bougerait en même temps que la bulle.
     e.preventDefault();
-    this.drag = { key, x: e.point.x, y: e.point.y, moved: false };
+    this.drag = { key, idx: Number(f.properties.idx ?? 0), x: e.point.x, y: e.point.y, moved: false };
   }
 
   private move(e: MapMouseEvent | MapTouchEvent): void {
@@ -286,7 +291,7 @@ export class BubbleLayer {
     const at: [number, number] = [e.lngLat.lng, e.lngLat.lat];
     d.at = this.opts.snap ? this.opts.snap(d.key, at) : at;
     this.planMap.map.getCanvas().style.cursor = 'grabbing';
-    this.setFeatures({ key: d.key, at: d.at });
+    this.setFeatures({ key: d.key, idx: d.idx, at: d.at });
   }
 
   private end(): void {
@@ -294,7 +299,7 @@ export class BubbleLayer {
     if (!d) return;
     this.drag = undefined;
     this.planMap.map.getCanvas().style.cursor = '';
-    if (d.moved && d.at) this.opts.onMove?.(d.key, d.at);
+    if (d.moved && d.at) this.opts.onMove?.(d.key, d.at, d.idx);
     else this.opts.onTap(d.key, { x: d.x, y: d.y });
   }
 }
