@@ -13,7 +13,9 @@
   },
   "dependencies": {
     "maplibre-gl": "^5.24.2",
-    "osmtogeojson": "^2.2.12"
+    "osmtogeojson": "^2.2.12",
+    "terra-draw": "^1.41.0",
+    "terra-draw-maplibre-gl-adapter": "^1.5.0"
   },
   "devDependencies": {
     "@types/geojson": "^7946.0.16",

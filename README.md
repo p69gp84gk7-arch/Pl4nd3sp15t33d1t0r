@@ -23,6 +23,38 @@ Autres commandes :
 | `npm run build`     | fabrique la version finale dans le dossier `dist/` |
 | `npm run preview`   | affiche cette version finale                    |
 
+## L'éditeur (étape 2)
+
+La barre d'outils en haut de la carte permet de dessiner :
+
+| Outil | Ce qu'il fait |
+| --- | --- |
+| ↖ Sélection | touche un objet pour ouvrir sa fiche |
+| ⛷ Piste | trace une piste point par point |
+| 🚡 Remontée | gare du bas, puis gare du haut |
+| 🥾 Chemin | trace un chemin ou un sentier |
+| 🍴 Service | place un restaurant, des toilettes, un parking… |
+| ❄ Canon, pylône | place un équipement |
+| 🥅 Filet, barrière | trace un filet de protection ou une barrière à neige |
+| 🌲 Zone | dessine une zone (forêt, rochers, lac, bâtiment…) |
+| ↶ ↷ | annuler / rétablir (aussi Ctrl+Z / Ctrl+Y) |
+
+- **Terminer un tracé** : toucher à nouveau le dernier point (ou la touche Entrée).
+  Pour une zone, toucher le premier point. Échap annule.
+- **La fiche d'un objet** permet de changer :
+  - sa catégorie, par exemple transformer un chemin en piste ;
+  - son type : couleur de piste, type de remontée, type de service…
+  - son nom, son numéro et son altitude.
+- **Modifier la forme** : faire glisser les points ; les petits points au milieu des
+  segments en ajoutent un ; un clic droit sur un point le supprime.
+- **Supprimer** : bouton de la fiche, ou touche Suppr.
+- **Projet** : chaque station a son projet, **enregistré automatiquement** dans le
+  navigateur. « Enregistrer » le télécharge dans un fichier, « Ouvrir » le recharge
+  (pour changer d'ordinateur ou garder une copie). « Repartir de zéro » efface les
+  modifications.
+- **Retélécharger** met à jour les données OpenStreetMap **sans perdre le travail** :
+  les objets dessinés ou modifiés sont gardés, les objets supprimés ne reviennent pas.
+
 ## Ce que fait la version actuelle (étape 1)
 
 - **Choix de la station** : la carte se place dessus et télécharge ses données.
@@ -59,7 +91,7 @@ Autres commandes :
 Chaque étape fait l'objet d'une *pull request* séparée.
 
 1. ✅ Données, calques et fonds de carte
-2. Éditeur : tracer et modifier les pistes, remontées, chemins et services, puis enregistrer
+2. ✅ Éditeur : tracer et modifier les pistes, remontées, chemins et services, puis enregistrer
    ou ouvrir un projet
 3. Vue 3D avec le relief de l'IGN (altitudes au mètre près, issues en grande partie du
    LiDAR), arbres en 3D à leur vraie hauteur, choix de l'angle de cadrage, ambiance hiver
@@ -99,6 +131,14 @@ src/
     icons.ts         pictogrammes des services
     lidar.ts         relief et arbres LiDAR HD de l'IGN
     planMap.ts       affichage, masquage et filtrage
+  editor/            l'éditeur
+    store.ts         liste des objets, annuler / rétablir, mise à jour OSM
+    schema.ts        ce qu'on peut dessiner (catégories, types, champs)
+    editor.ts        outils de dessin et modification des formes
+    toolbar.ts       barre d'outils
+    inspector.ts     fiche d'un objet
+    project.ts       projets (enregistrement automatique, fichiers)
+  db.ts              mémoire locale du navigateur
   ui/panel.ts        panneau de gauche
 tests/               tests automatiques
 ```

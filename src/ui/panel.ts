@@ -12,6 +12,9 @@ export interface PanelCallbacks {
   onReload(): void;
   onLoadView(): void;
   onExport(): void;
+  onSaveFile(): void;
+  onOpenFile(file: File): void;
+  onResetProject(): void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -41,6 +44,7 @@ function swatch(item: { color?: string; icon?: string; dashed?: boolean }): HTML
 
 export class Panel {
   private status: HTMLElement;
+  private projectStatus: HTMLElement;
   private counts = new Map<string, HTMLElement>();
 
   constructor(
@@ -71,6 +75,29 @@ export class Panel {
       select,
       el('div', { class: 'buttons' }, reload, loadView, exportBtn),
       this.status,
+    );
+
+    // --- Projet ---
+    const saveBtn = el('button', { type: 'button', title: 'Enregistrer le projet dans un fichier' }, '💾 Enregistrer');
+    saveBtn.addEventListener('click', cb.onSaveFile);
+    const fileInput = el('input', { type: 'file', accept: '.json,application/json', hidden: '' });
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      if (file) cb.onOpenFile(file);
+      fileInput.value = '';
+    });
+    const openBtn = el('button', { type: 'button', title: 'Ouvrir un projet enregistré' }, '📂 Ouvrir');
+    openBtn.addEventListener('click', () => fileInput.click());
+    const resetBtn = el('button', { type: 'button', title: 'Effacer les modifications et repartir des données OpenStreetMap' }, '⟲ Repartir de zéro');
+    resetBtn.addEventListener('click', cb.onResetProject);
+    this.projectStatus = el('p', { class: 'status' }, '');
+    const projectSection = el(
+      'section',
+      {},
+      el('h2', {}, 'Projet'),
+      el('div', { class: 'buttons' }, saveBtn, openBtn, resetBtn),
+      fileInput,
+      this.projectStatus,
     );
 
     // --- Fond de carte ---
@@ -104,12 +131,19 @@ export class Panel {
         'header',
         {},
         el('h1', {}, 'Plan des Pistes ', el('span', {}, 'Editor')),
-        el('p', { class: 'subtitle' }, 'Données, calques et fonds de carte'),
+        el('p', { class: 'subtitle' }, 'Données, calques et éditeur'),
       ),
       stationSection,
+      projectSection,
       basemapSection,
       calqueSection,
     );
+
+    // Si un calque est affiché par l'éditeur, on coche sa case.
+    planMap.onVisibilityChange((id, on) => {
+      const box = root.querySelector<HTMLInputElement>(`input[data-calque="${id}"]:not([data-kind])`);
+      if (box) box.checked = on;
+    });
   }
 
   private calqueRow(c: Calque): HTMLElement {
@@ -147,6 +181,10 @@ export class Panel {
     const count = el('span', { class: 'count' });
     this.counts.set(`${c.id}/${item.kind}`, count);
     return el('label', { class: 'item' }, check, swatch(item), el('span', { class: 'name' }, item.label), count);
+  }
+
+  setProjectStatus(msg: string): void {
+    this.projectStatus.textContent = msg;
   }
 
   setStatus(msg: string, kind: 'info' | 'error' = 'info'): void {
