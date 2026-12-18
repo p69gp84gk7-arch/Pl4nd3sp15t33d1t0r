@@ -15,6 +15,7 @@ import {
   type GeoJSONStoreFeatures,
 } from 'terra-draw';
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
+import maplibregl, { type MapMouseEvent, type MapTouchEvent } from 'maplibre-gl';
 import type { CalqueId } from '../map/calques';
 import type { PlanMap } from '../map/planMap';
 import type { PlanLayerId } from '../osm/convert';
@@ -155,6 +156,10 @@ export class Editor {
   private lastFinish = 0;
   /** Dernier type choisi pour chaque calque/forme (proposé au tracé suivant). */
   private lastKind = new Map<string, string>();
+  /** false quand l'onglet « Ouverture des pistes » est affiché : la carte n'est plus éditable. */
+  active = true;
+  /** Point sélectionné (canon, service…) en train d'être déplacé au doigt ou à la souris. */
+  private drag: { id: string; x: number; y: number; moved: boolean; marker?: maplibregl.Marker; at?: [number, number] } | undefined;
 
   constructor(
     private planMap: PlanMap,
@@ -188,6 +193,7 @@ export class Editor {
     });
 
     planMap.map.on('click', (e) => {
+      if (!this.active) return;
       if (this.shapeEditId) {
         this.onShapeEditTap(e.point, [e.lngLat.lng, e.lngLat.lat]);
         return;
@@ -203,9 +209,22 @@ export class Editor {
       if (this.activeVertex !== undefined) this.emitVertex();
     });
     planMap.map.on('mousemove', (e) => {
-      if (this.tool.id !== 'select' || this.shapeEditId) return;
-      planMap.map.getCanvas().style.cursor = planMap.featuresAt(e.point).length ? 'pointer' : '';
+      if (this.drag) return this.dragMove(e);
+      if (!this.active || this.tool.id !== 'select' || this.shapeEditId) return;
+      const canvas = planMap.map.getCanvas();
+      canvas.style.cursor = this.nearSelectedPoint(e.point) ? 'move' : planMap.featuresAt(e.point).length ? 'pointer' : '';
     });
+    // Déplacer un point sélectionné (canon, pylône, service…) en le faisant glisser.
+    planMap.map.on('mousedown', (e) => this.dragStart(e));
+    planMap.map.on('touchstart', (e) => {
+      if (e.points.length === 1) this.dragStart(e);
+    });
+    planMap.map.on('touchmove', (e) => {
+      if (this.drag) this.dragMove(e);
+    });
+    planMap.map.on('mouseup', () => this.dragEnd());
+    planMap.map.on('touchend', () => this.dragEnd());
+    planMap.map.on('touchcancel', () => this.dragEnd(true));
 
     store.onChange(() => {
       if (this.selectedId && !store.get(this.selectedId)) this.select(undefined);
@@ -213,9 +232,61 @@ export class Editor {
     });
   }
 
-  /** Redessine la carte (sans l'objet dont la forme est en cours de modification). */
+  /** Redessine la carte (sans l'objet dont la forme est en cours de modification ou qu'on déplace). */
   render(): void {
-    this.planMap.setData(this.store.toCollection(this.shapeEditId ? new Set([this.shapeEditId]) : undefined));
+    const hidden = [this.shapeEditId, this.drag?.moved ? this.drag.id : undefined].filter((v): v is string => !!v);
+    this.planMap.setData(this.store.toCollection(hidden.length ? new Set(hidden) : undefined));
+  }
+
+  // ---------- Déplacer un point en le faisant glisser ----------
+
+  /** Le point sélectionné, s'il est sous le doigt (à 22 pixels près). */
+  private nearSelectedPoint(p: { x: number; y: number }): string | undefined {
+    const id = this.selectedId;
+    const g = id ? this.store.get(id)?.geometry : undefined;
+    if (!id || g?.type !== 'Point') return undefined;
+    const s = this.planMap.map.project(g.coordinates as [number, number]);
+    return Math.hypot(s.x - p.x, s.y - p.y) <= 22 ? id : undefined;
+  }
+
+  private dragStart(e: MapMouseEvent | MapTouchEvent): void {
+    if (!this.active || this.tool.id !== 'select' || this.shapeEditId) return;
+    const id = this.nearSelectedPoint(e.point);
+    if (!id) return;
+    // Empêche la carte de se déplacer pendant qu'on fait glisser le point.
+    e.preventDefault();
+    this.drag = { id, x: e.point.x, y: e.point.y, moved: false };
+  }
+
+  private dragMove(e: MapMouseEvent | MapTouchEvent): void {
+    const d = this.drag;
+    if (!d) return;
+    if (!d.moved) {
+      if (Math.hypot(e.point.x - d.x, e.point.y - d.y) < 4) return;
+      d.moved = true;
+      const ghost = document.createElement('div');
+      ghost.className = 'drag-ghost';
+      d.marker = new maplibregl.Marker({ element: ghost }).setLngLat(e.lngLat).addTo(this.planMap.map);
+      this.render();
+      this.planMap.map.getCanvas().style.cursor = 'grabbing';
+    }
+    d.at = [e.lngLat.lng, e.lngLat.lat];
+    d.marker?.setLngLat(e.lngLat);
+  }
+
+  private dragEnd(cancel = false): void {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = undefined;
+    d.marker?.remove();
+    if (!d.moved) return;
+    // Le « clic » qui suit le relâchement ne doit pas fermer la fiche.
+    this.lastFinish = performance.now();
+    this.planMap.map.getCanvas().style.cursor = '';
+    const before = this.store.get(d.id)?.geometry;
+    const same = !d.at || JSON.stringify(before) === JSON.stringify({ type: 'Point', coordinates: d.at });
+    if (cancel || same) this.render();
+    else this.store.update(d.id, { geometry: { type: 'Point', coordinates: d.at! } });
   }
 
   setTool(id: string): void {

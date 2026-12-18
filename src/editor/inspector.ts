@@ -144,6 +144,12 @@ export class Inspector {
       origin.textContent = 'Dessiné dans l’éditeur';
     }
 
+    if (shape === 'point') {
+      const tip = document.createElement('p');
+      tip.className = 'inspector-help';
+      tip.textContent = 'Pour le déplacer : faites-le glisser directement sur la carte.';
+      this.root.append(tip);
+    }
     const canEdit = this.editor.canEditShape(id);
     const editBtn: [string, string, () => void] = ['✎ Modifier la forme', '', () => this.editor.startShapeEdit()];
     const actions = this.actions([

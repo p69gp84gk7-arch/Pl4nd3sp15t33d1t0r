@@ -1,0 +1,265 @@
+/**
+ * Les bulles de statut posées sur la carte :
+ * ✓ vert = ouverte, ✕ rouge = fermée, horloge violette = en cours d'ouverture,
+ * rond moitié vert / moitié rouge = partiellement ouverte.
+ *
+ * On peut les faire glisser (onglet « Ouverture des pistes ») ; un simple toucher
+ * ouvre le choix du statut (ou, sur un écran de diffusion, la fiche de la piste).
+ */
+import type { GeoJSONSource, MapMouseEvent, MapTouchEvent } from 'maplibre-gl';
+import type { ExpressionSpecification } from 'maplibre-gl';
+import type { PlanMap } from '../map/planMap';
+import { FONT_BOLD } from '../map/calques';
+import { bubbleVisible, type OpsState, type OpsStatus, type OpsTarget, STATUS_ORDER, statusOf } from './status';
+
+const SOURCE = 'ops-bubbles';
+export const BUBBLE_LAYER = 'ops-bubbles';
+const ICON_PX = 64;
+
+/** Dessine l'icône d'un statut (carré de `px` pixels). */
+export function drawStatusIcon(status: OpsStatus, px = ICON_PX): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = px;
+  const ctx = c.getContext('2d')!;
+  const r = px / 2 - px * 0.06;
+  const cx = px / 2;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = px * 0.06;
+  ctx.shadowOffsetY = px * 0.02;
+  ctx.beginPath();
+  ctx.arc(cx, cx, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.restore();
+  const inner = r - px * 0.06;
+  const disc = (color: string, from = 0, to = Math.PI * 2) => {
+    ctx.beginPath();
+    ctx.moveTo(cx, cx);
+    ctx.arc(cx, cx, inner, from, to);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  };
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = px * 0.09;
+  const k = inner * 0.5;
+  switch (status) {
+    case 'open':
+      disc('#2e9e44');
+      ctx.beginPath();
+      ctx.moveTo(cx - k * 0.95, cx + k * 0.05);
+      ctx.lineTo(cx - k * 0.25, cx + k * 0.75);
+      ctx.lineTo(cx + k * 1.0, cx - k * 0.7);
+      ctx.stroke();
+      break;
+    case 'closed':
+      disc('#d62828');
+      ctx.beginPath();
+      ctx.moveTo(cx - k * 0.75, cx - k * 0.75);
+      ctx.lineTo(cx + k * 0.75, cx + k * 0.75);
+      ctx.moveTo(cx + k * 0.75, cx - k * 0.75);
+      ctx.lineTo(cx - k * 0.75, cx + k * 0.75);
+      ctx.stroke();
+      break;
+    case 'opening':
+      disc('#7b2cbf');
+      ctx.lineWidth = px * 0.06;
+      ctx.beginPath();
+      ctx.arc(cx, cx, k * 1.15, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = px * 0.07;
+      ctx.beginPath();
+      ctx.moveTo(cx, cx - k * 0.8);
+      ctx.lineTo(cx, cx);
+      ctx.lineTo(cx + k * 0.6, cx + k * 0.3);
+      ctx.stroke();
+      break;
+    case 'partial':
+      // Moitié gauche verte, moitié droite rouge, séparées par un trait blanc.
+      disc('#2e9e44', Math.PI / 2, (Math.PI * 3) / 2);
+      disc('#d62828', -Math.PI / 2, Math.PI / 2);
+      ctx.lineWidth = px * 0.05;
+      ctx.beginPath();
+      ctx.moveTo(cx, cx - inner);
+      ctx.lineTo(cx, cx + inner);
+      ctx.stroke();
+      break;
+  }
+  return c;
+}
+
+const iconUrls = new Map<OpsStatus, string>();
+/** L'icône d'un statut en image (pour la liste à côté de la carte). */
+export function statusIconUrl(status: OpsStatus): string {
+  let url = iconUrls.get(status);
+  if (!url) {
+    url = drawStatusIcon(status, 48).toDataURL();
+    iconUrls.set(status, url);
+  }
+  return url;
+}
+
+export function statusImg(status: OpsStatus, size = 22): HTMLImageElement {
+  const img = document.createElement('img');
+  img.src = statusIconUrl(status);
+  img.width = img.height = size;
+  img.alt = '';
+  img.className = 'ops-icon';
+  return img;
+}
+
+export interface BubbleOptions {
+  /** Les bulles peuvent être déplacées (onglet « Ouverture des pistes »). */
+  editable: boolean;
+  onTap(key: string, point: { x: number; y: number }): void;
+  onMove?(key: string, at: [number, number]): void;
+  /** Impose l'affichage (ou non) des noms, quel que soit le réglage enregistré (écrans). */
+  labels?: boolean;
+}
+
+export class BubbleLayer {
+  private visible = false;
+  private targets: OpsTarget[] = [];
+  private state: OpsState | undefined;
+  private drag: { key: string; x: number; y: number; moved: boolean; at?: [number, number] } | undefined;
+  private ready = false;
+
+  constructor(
+    private planMap: PlanMap,
+    private opts: BubbleOptions,
+  ) {
+    void planMap.whenReady().then(() => this.install());
+  }
+
+  private install(): void {
+    const map = this.planMap.map;
+    for (const s of STATUS_ORDER) {
+      if (!map.hasImage(`ops-${s}`)) map.addImage(`ops-${s}`, drawStatusIcon(s).getContext('2d')!.getImageData(0, 0, ICON_PX, ICON_PX), { pixelRatio: 2 });
+    }
+    map.addSource(SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({
+      id: BUBBLE_LAYER,
+      type: 'symbol',
+      source: SOURCE,
+      layout: {
+        'icon-image': ['concat', 'ops-', ['get', 'status']] as ExpressionSpecification,
+        'icon-size': 1,
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'text-field': '',
+        'text-font': FONT_BOLD,
+        'text-size': 12,
+        'text-anchor': 'top',
+        'text-optional': true,
+        'text-max-width': 9,
+        visibility: 'none',
+      },
+      paint: { 'text-color': '#1d2733', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 },
+    });
+    this.ready = true;
+    this.apply();
+
+    map.on('mousedown', BUBBLE_LAYER, (e) => this.start(e));
+    map.on('touchstart', BUBBLE_LAYER, (e) => {
+      if (e.points.length === 1) this.start(e);
+    });
+    map.on('mousemove', (e) => this.move(e));
+    map.on('touchmove', (e) => this.move(e));
+    map.on('mouseup', () => this.end());
+    map.on('touchend', () => this.end());
+    map.on('mouseenter', BUBBLE_LAYER, () => {
+      map.getCanvas().style.cursor = this.opts.editable ? 'grab' : 'pointer';
+    });
+    map.on('mouseleave', BUBBLE_LAYER, () => {
+      if (!this.drag) map.getCanvas().style.cursor = '';
+    });
+  }
+
+  setVisible(on: boolean): void {
+    this.visible = on;
+    this.apply();
+  }
+
+  update(targets: OpsTarget[], state: OpsState): void {
+    this.targets = targets;
+    this.state = state;
+    this.apply();
+  }
+
+  /** Position actuelle de la bulle d'une piste. */
+  positionOf(key: string): [number, number] | undefined {
+    const t = this.targets.find((x) => x.key === key);
+    return t ? (this.state?.targets[key]?.at ?? t.anchor) : undefined;
+  }
+
+  private apply(): void {
+    if (!this.ready) return;
+    const map = this.planMap.map;
+    const s = this.state;
+    const show = this.visible && !!s && s.show;
+    map.setLayoutProperty(BUBBLE_LAYER, 'visibility', show ? 'visible' : 'none');
+    if (!s) return;
+    const size = s.size;
+    map.setLayoutProperty(BUBBLE_LAYER, 'icon-size', [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      11,
+      0.55 * size,
+      14,
+      0.8 * size,
+      17,
+      1.1 * size,
+    ] as ExpressionSpecification);
+    map.setLayoutProperty(BUBBLE_LAYER, 'text-field', (this.opts.labels ?? s.labels) ? ['get', 'name'] : '');
+    map.setLayoutProperty(BUBBLE_LAYER, 'text-offset', [0, 1.1 * size]);
+    this.setFeatures();
+  }
+
+  private setFeatures(override?: { key: string; at: [number, number] }): void {
+    const s = this.state;
+    if (!s || !this.ready) return;
+    const features = this.targets
+      .filter((t) => bubbleVisible(s, t))
+      .map((t) => ({
+        type: 'Feature' as const,
+        properties: { key: t.key, name: t.name, status: statusOf(s, t.key) },
+        geometry: {
+          type: 'Point' as const,
+          coordinates: override?.key === t.key ? override.at : (s.targets[t.key]?.at ?? t.anchor),
+        },
+      }));
+    (this.planMap.map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
+  }
+
+  private start(e: MapMouseEvent | MapTouchEvent): void {
+    const f = (e as { features?: { properties: { key?: string } }[] }).features?.[0];
+    const key = f?.properties.key;
+    if (!key || !this.visible) return;
+    // Sans cela, la carte bougerait en même temps que la bulle.
+    e.preventDefault();
+    this.drag = { key, x: e.point.x, y: e.point.y, moved: false };
+  }
+
+  private move(e: MapMouseEvent | MapTouchEvent): void {
+    const d = this.drag;
+    if (!d || !this.opts.editable) return;
+    if (!d.moved && Math.hypot(e.point.x - d.x, e.point.y - d.y) < 5) return;
+    d.moved = true;
+    d.at = [e.lngLat.lng, e.lngLat.lat];
+    this.planMap.map.getCanvas().style.cursor = 'grabbing';
+    this.setFeatures({ key: d.key, at: d.at });
+  }
+
+  private end(): void {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = undefined;
+    this.planMap.map.getCanvas().style.cursor = '';
+    if (d.moved && d.at) this.opts.onMove?.(d.key, d.at);
+    else this.opts.onTap(d.key, { x: d.x, y: d.y });
+  }
+}

@@ -1,0 +1,271 @@
+/**
+ * L'état d'ouverture des pistes d'une station et son registre.
+ *
+ * - Enregistré dans le navigateur (IndexedDB) : tout marche sans Internet.
+ * - Partagé aussitôt avec les autres onglets / écrans du même appareil (BroadcastChannel).
+ * - Envoyé, si on l'a configuré, dans un tableur Google Sheet (registre + état).
+ */
+import { dbGet, dbPrefix, dbPut, dbPutMany } from '../db';
+import { loadSheetConfig, logPayload, saveSheetConfig, type SheetConfig, sheetPost } from './sheet';
+import {
+  type EditChange,
+  editEntries,
+  emptyOps,
+  kindInfo,
+  type LogAction,
+  type LogEntry,
+  newLogId,
+  normalizeOps,
+  type OpsFeatureLike,
+  type OpsState,
+  type OpsStatus,
+  type OpsTarget,
+  opsTargets,
+  STATUSES,
+  statusOf,
+} from './status';
+
+const WHO_KEY = 'plan-des-pistes:operateur';
+const CHANNEL = 'plan-des-pistes:ops';
+
+const logKey = (e: LogEntry) => `${e.station}/${e.id}`;
+const time = (t: number) => (t ? new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+
+export class OpsModel {
+  station = '';
+  state: OpsState = emptyOps();
+  targets: OpsTarget[] = [];
+  sheet: SheetConfig | undefined = loadSheetConfig();
+  /** Où en est l'envoi vers le tableur (texte affiché). */
+  syncStatus = '';
+  private listeners = new Set<() => void>();
+  private logListeners = new Set<() => void>();
+  private syncListeners = new Set<() => void>();
+  private channel: BroadcastChannel | undefined;
+  private saveTimer: number | undefined;
+  private syncTimer: number | undefined;
+  private syncing = false;
+  private resync = false;
+
+  constructor(readonly readOnly = false) {
+    if (typeof BroadcastChannel !== 'undefined') {
+      this.channel = new BroadcastChannel(CHANNEL);
+      this.channel.onmessage = (m: MessageEvent<{ station: string; state: unknown; log?: boolean }>) => {
+        if (m.data?.station !== this.station) return;
+        this.receive(m.data.state);
+        if (m.data.log) for (const fn of this.logListeners) fn();
+      };
+    }
+    if (!readOnly) {
+      // Nouvel essai régulier si le tableur était injoignable.
+      window.setInterval(() => void this.syncNow(), 60_000);
+      window.addEventListener('online', () => void this.syncNow());
+    }
+  }
+
+  onChange(fn: () => void): void {
+    this.listeners.add(fn);
+  }
+  onLog(fn: () => void): void {
+    this.logListeners.add(fn);
+  }
+  onSync(fn: () => void): void {
+    this.syncListeners.add(fn);
+  }
+  private emit(): void {
+    for (const fn of this.listeners) fn();
+  }
+
+  get who(): string {
+    return localStorage.getItem(WHO_KEY) ?? '';
+  }
+  set who(v: string) {
+    localStorage.setItem(WHO_KEY, v.trim());
+  }
+
+  async open(station: string): Promise<void> {
+    this.station = station;
+    this.state = normalizeOps(await dbGet('ops', station));
+    this.emit();
+    for (const fn of this.logListeners) fn();
+  }
+
+  /** Recalcule la liste des pistes d'après le plan (après chaque modification dans l'éditeur). */
+  setFeatures(features: OpsFeatureLike[]): void {
+    this.targets = opsTargets(features);
+    this.emit();
+  }
+
+  target(key: string): OpsTarget | undefined {
+    return this.targets.find((t) => t.key === key);
+  }
+
+  /** Un état reçu d'ailleurs (autre onglet, tableur) : on garde le plus récent. */
+  receive(raw: unknown): void {
+    const s = normalizeOps(raw);
+    if (s.updated < this.state.updated) return;
+    this.state = s;
+    this.emit();
+  }
+
+  // ---------- Modifications ----------
+
+  setStatus(keys: string[], status: OpsStatus, note?: string): void {
+    if (this.readOnly) return;
+    const now = Date.now();
+    const entries: LogEntry[] = [];
+    for (const key of keys) {
+      const before = statusOf(this.state, key);
+      const cur = this.state.targets[key];
+      if (before === status && cur) continue;
+      this.state.targets[key] = { ...cur, status, since: now };
+      entries.push(this.entry(key, 'status', now, { from: before, to: status, ...(note ? { note } : {}) }));
+    }
+    if (entries.length === 0) return;
+    this.touch(now);
+    void this.addLog(entries);
+  }
+
+  setNote(key: string, note: string): void {
+    if (this.readOnly) return;
+    const text = note.trim().slice(0, 500);
+    const cur = this.state.targets[key] ?? { status: statusOf(this.state, key), since: 0 };
+    if ((cur.note ?? '') === text) return;
+    const now = Date.now();
+    this.state.targets[key] = { ...cur, ...(text ? { note: text } : { note: undefined }) };
+    if (!text) delete this.state.targets[key].note;
+    this.touch(now);
+    void this.addLog([this.entry(key, 'note', now, { from: cur.note ?? '', to: text })]);
+  }
+
+  /** Bulle affichée ou non, déplacée (`at`), ou remise à sa place (`at: null`). */
+  setBubble(key: string, patch: { bubble?: boolean; at?: [number, number] | null }): void {
+    if (this.readOnly) return;
+    const cur = this.state.targets[key] ?? { status: statusOf(this.state, key), since: 0 };
+    const next = { ...cur };
+    if (patch.bubble !== undefined) next.bubble = patch.bubble;
+    if (patch.at === null) delete next.at;
+    else if (patch.at) next.at = patch.at;
+    this.state.targets[key] = next;
+    this.touch(Date.now());
+  }
+
+  setDisplay(patch: Partial<Pick<OpsState, 'size' | 'labels' | 'show'>>): void {
+    if (this.readOnly) return;
+    Object.assign(this.state, patch);
+    this.touch(Date.now());
+  }
+
+  /** Inscrit au registre les modifications de pistes faites dans l'éditeur. */
+  logEdits(changes: EditChange[]): void {
+    if (this.readOnly || !this.station) return;
+    const entries = editEntries(changes, { station: this.station, t: Date.now(), who: this.who || undefined });
+    if (entries.length) void this.addLog(entries);
+  }
+
+  private entry(key: string, action: LogAction, t: number, extra: Partial<LogEntry>): LogEntry {
+    const target = this.target(key);
+    return {
+      id: newLogId(t),
+      t,
+      station: this.station,
+      key,
+      name: target?.name ?? key,
+      type: target ? kindInfo(target.layer, target.kind).label : '',
+      action,
+      ...(this.who ? { who: this.who } : {}),
+      ...extra,
+    };
+  }
+
+  private touch(now: number): void {
+    this.state.updated = Math.max(now, this.state.updated + 1);
+    this.emit();
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => void this.persist(), 300);
+  }
+
+  private async persist(log = false): Promise<void> {
+    await dbPut('ops', this.station, this.state);
+    this.channel?.postMessage({ station: this.station, state: this.state, log });
+    this.scheduleSync();
+  }
+
+  private async addLog(entries: LogEntry[]): Promise<void> {
+    await dbPutMany(
+      'ops-log',
+      entries.map((e) => [logKey(e), e]),
+    );
+    for (const fn of this.logListeners) fn();
+    window.clearTimeout(this.saveTimer);
+    await this.persist(true);
+  }
+
+  /** Lignes du registre de la station (les plus anciennes d'abord). */
+  entries(): Promise<LogEntry[]> {
+    return dbPrefix<LogEntry>('ops-log', `${this.station}/`);
+  }
+
+  // ---------- Tableur Google Sheet ----------
+
+  setSheet(cfg: SheetConfig | undefined): void {
+    this.sheet = cfg;
+    saveSheetConfig(cfg);
+    this.setSyncStatus(cfg ? 'Tableur relié.' : '');
+    if (cfg) void this.syncNow();
+  }
+
+  private setSyncStatus(msg: string): void {
+    this.syncStatus = msg;
+    for (const fn of this.syncListeners) fn();
+  }
+
+  private scheduleSync(): void {
+    if (!this.sheet || this.readOnly) return;
+    if (this.syncing) {
+      this.resync = true;
+      return;
+    }
+    window.clearTimeout(this.syncTimer);
+    this.syncTimer = window.setTimeout(() => void this.syncNow(), 1500);
+  }
+
+  /** Envoie au tableur les lignes du registre pas encore envoyées, et l'état actuel. */
+  async syncNow(): Promise<boolean> {
+    const cfg = this.sheet;
+    if (!cfg || this.readOnly || this.syncing || !this.station) return false;
+    this.syncing = true;
+    try {
+      const pending = (await this.entries()).filter((e) => !e.synced);
+      const table = this.targets.map((t) => {
+        const st = this.state.targets[t.key];
+        return {
+          name: t.name,
+          type: t.kindLabel,
+          status: STATUSES[statusOf(this.state, t.key)].label,
+          since: time(st?.since ?? 0),
+          note: st?.note ?? '',
+        };
+      });
+      await sheetPost(cfg, logPayload(this.station, pending, this.state, table));
+      await dbPutMany(
+        'ops-log',
+        pending.map((e) => [logKey(e), { ...e, synced: true }]),
+      );
+      this.setSyncStatus(`Tableur à jour (${new Date().toLocaleTimeString('fr-FR')}).`);
+      return true;
+    } catch (err) {
+      const n = (await this.entries()).filter((e) => !e.synced).length;
+      this.setSyncStatus(
+        `Envoi au tableur impossible pour l’instant (${err instanceof Error ? err.message : String(err)}). ${n} ligne${n > 1 ? 's' : ''} en attente, nouvel essai dans une minute.`,
+      );
+      return false;
+    } finally {
+      this.syncing = false;
+      if (this.resync) {
+        this.resync = false;
+        this.scheduleSync();
+      }
+    }
+  }
+}

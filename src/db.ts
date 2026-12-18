@@ -3,9 +3,10 @@
  * et projets en cours. Si elle est indisponible, l'app continue sans elle.
  */
 const DB_NAME = 'plan-des-pistes';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 /** « images » : les photos des vues de la composition (trop lourdes pour le projet lui-même). */
-export type StoreName = 'osm-cache' | 'projects' | 'images';
+/** « ops » : l'état d'ouverture des pistes ; « ops-log » : le registre (une ligne par clé). */
+export type StoreName = 'osm-cache' | 'projects' | 'images' | 'ops' | 'ops-log';
 
 let dbPromise: Promise<IDBDatabase> | undefined;
 
@@ -13,7 +14,7 @@ function openDb(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
-      for (const name of ['osm-cache', 'projects', 'images']) {
+      for (const name of ['osm-cache', 'projects', 'images', 'ops', 'ops-log']) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);
       }
     };
@@ -62,5 +63,37 @@ export async function dbDelete(store: StoreName, key: string): Promise<void> {
     });
   } catch {
     // rien à faire
+  }
+}
+
+/** Toutes les valeurs dont la clé commence par `prefix`, dans l'ordre des clés. */
+export async function dbPrefix<T>(store: StoreName, prefix: string): Promise<T[]> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+      const req = db.transaction(store).objectStore(store).getAll(range);
+      req.onsuccess = () => resolve(req.result as T[]);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Enregistre plusieurs valeurs d'un coup. */
+export async function dbPutMany(store: StoreName, items: [string, unknown][]): Promise<boolean> {
+  if (items.length === 0) return true;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(store, 'readwrite');
+      for (const [k, v] of items) tx.objectStore(store).put(v, k);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
