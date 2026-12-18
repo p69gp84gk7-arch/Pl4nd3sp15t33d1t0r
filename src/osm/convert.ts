@@ -28,7 +28,8 @@ export type PlanLayerId =
   | 'lifts'
   | 'equipment'
   | 'peaks'
-  | 'pois';
+  | 'pois'
+  | 'fun';
 
 export interface PlanProperties {
   layer: PlanLayerId;
@@ -39,8 +40,12 @@ export interface PlanProperties {
   name?: string;
   ref?: string;
   ele?: string;
-  /** Hauteur en mètres (bâtiments, pylônes) quand OpenStreetMap la donne. */
+  /** Hauteur en mètres (bâtiments, pylônes, canons ; pour une remontée : ses pylônes). */
   height?: number;
+  /** Couleur propre à l'objet (#rrggbb), par exemple reprise d'un fichier KML. */
+  color?: string;
+  /** Remarque libre (texte de la pastille d'un espace ludique, description KML…). */
+  note?: string;
   osmId?: string;
 }
 
@@ -130,6 +135,9 @@ export function classify(tags: Tags, geometry: Geometry, osmId?: string): PlanFe
     if (pisteType === 'downhill') {
       add('pistes', pisteDifficultyFromOsm(tags['piste:difficulty']), geometry, extra);
       if (hasSnowmaking(tags) && isLine(geometry)) add('equipment', 'snowmaking_piste', geometry, extra);
+    } else if (pisteType === 'snow_park' || pisteType === 'playground') {
+      // Espaces ludiques : zone avec une pastille.
+      add('fun', pisteType === 'snow_park' ? 'snowpark' : 'kids', geometry, extra);
     } else {
       const activity: OtherActivity = pisteType in OTHER_ACTIVITIES ? (pisteType as OtherActivity) : 'other';
       add('activities', activity, geometry, extra);

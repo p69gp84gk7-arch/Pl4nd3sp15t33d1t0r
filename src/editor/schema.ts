@@ -4,6 +4,7 @@
  */
 import {
   EQUIPMENT,
+  FUN_ZONES,
   LIFT_TYPES,
   OTHER_ACTIVITIES,
   PISTE_DIFFICULTIES,
@@ -20,12 +21,15 @@ export interface KindOption {
   shapes?: Shape[];
 }
 
+/** Champs de la fiche d'un objet. */
+export type FieldKey = 'name' | 'ref' | 'ele' | 'height' | 'note';
+
 export interface LayerSchema {
   label: string;
   shapes: Shape[];
   kinds: KindOption[];
   /** Champs supplémentaires proposés dans la fiche. */
-  fields: ('name' | 'ref' | 'ele')[];
+  fields: FieldKey[];
 }
 
 const fromTable = (t: Record<string, { label: string }>, shapes?: Shape[]): KindOption[] =>
@@ -48,7 +52,7 @@ export const SCHEMA: Record<PlanLayerId, LayerSchema> = {
     label: 'Remontée mécanique',
     shapes: ['line', 'point'],
     kinds: [...fromTable(LIFT_TYPES, ['line']), { kind: 'station', label: 'Gare (départ / arrivée)', shapes: ['point'] }],
-    fields: ['name', 'ref', 'ele'],
+    fields: ['name', 'ref', 'ele', 'height', 'note'],
   },
   equipment: {
     label: 'Équipement du domaine',
@@ -58,13 +62,13 @@ export const SCHEMA: Record<PlanLayerId, LayerSchema> = {
       label: v.label,
       shapes: [v.line ? 'line' : 'point'] as Shape[],
     })),
-    fields: ['name', 'ref'],
+    fields: ['name', 'ref', 'height', 'note'],
   },
   pois: {
     label: 'Service / point remarquable',
     shapes: ['point'],
     kinds: fromTable(POI_CATEGORIES),
-    fields: ['name', 'ele'],
+    fields: ['name', 'ele', 'note'],
   },
   peaks: {
     label: 'Sommet ou col',
@@ -108,6 +112,7 @@ export const SCHEMA: Record<PlanLayerId, LayerSchema> = {
       { kind: 'mixed', label: 'Forêt mixte' },
       { kind: 'needleleaved', label: 'Résineux (sapins, pins…)' },
       { kind: 'broadleaved', label: 'Feuillus (hêtres, chênes…)' },
+      { kind: 'clearing', label: 'Forêt effacée (coupe, clairière)' },
     ],
     fields: ['name'],
   },
@@ -136,7 +141,13 @@ export const SCHEMA: Record<PlanLayerId, LayerSchema> = {
     label: 'Bâtiment',
     shapes: ['area'],
     kinds: [{ kind: 'yes', label: 'Bâtiment' }],
-    fields: ['name'],
+    fields: ['name', 'height', 'note'],
+  },
+  fun: {
+    label: 'Espace ludique (snowpark, luge…)',
+    shapes: ['area', 'point'],
+    kinds: fromTable(FUN_ZONES),
+    fields: ['name', 'note'],
   },
   skiArea: {
     label: 'Limite du domaine skiable',

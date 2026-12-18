@@ -51,6 +51,26 @@ export const OTHER_ACTIVITIES = {
 } as const;
 export type OtherActivity = keyof typeof OTHER_ACTIVITIES;
 
+/**
+ * Espaces ludiques : zones (ou points) signalées par une pastille ronde
+ * avec un pictogramme, comme sur les plans des pistes des stations.
+ */
+export const FUN_ZONES = {
+  snowpark: { label: 'Snowpark', icon: '🏂', color: '#ff6f00' },
+  luge: { label: 'Piste de luge', icon: '🛷', color: '#00897b' },
+  boardercross: { label: 'Boardercross / skicross', icon: '🏁', color: '#e53935' },
+  ludique: { label: 'Piste ludique', icon: '🎢', color: '#8e24aa' },
+  kids: { label: 'Espace enfants', icon: '🧸', color: '#ec407a' },
+  beginner: { label: 'Espace débutants', icon: '🐣', color: '#7cb342' },
+  zen: { label: 'Zone lente / zen', icon: '🐢', color: '#43a047' },
+  slalom: { label: 'Stade de slalom / chrono', icon: '⏱', color: '#3949ab' },
+  freeride: { label: 'Espace freeride', icon: '⛰', color: '#6d4c41' },
+  airbag: { label: 'Big airbag', icon: '🛟', color: '#fb8c00' },
+  panorama: { label: 'Point photo / panorama', icon: '📷', color: '#00838f' },
+  other: { label: 'Autre espace ludique', icon: '★', color: '#5c6bc0' },
+} as const;
+export type FunZone = keyof typeof FUN_ZONES;
+
 /** Types de remontées mécaniques. `dashed` = remontée « au sol » (téléski…). */
 export const LIFT_TYPES = {
   cable_car: { label: 'Téléphérique', dashed: false },
@@ -84,7 +104,14 @@ export const EQUIPMENT = {
   net: { label: 'Filet de protection', color: '#e53935', line: true },
   snow_fence: { label: 'Barrière à neige', color: '#fb8c00', line: true },
   pylon: { label: 'Pylône de remontée', color: '#37474f', line: false },
+  snow_plant: { label: 'Salle des machines (neige)', color: '#01579b', icon: '⚙', line: false },
+  transformer: { label: 'Poste de transformation', color: '#f57f17', icon: '⚡', line: false },
+  snow_pipe: { label: 'Réseau neige (canalisation)', color: '#0277bd', line: true },
+  power_line: { label: 'Câble électrique', color: '#f9a825', line: true },
+  com_line: { label: 'Câble de dialogue (commande)', color: '#7e57c2', line: true },
 } as const;
+/** Équipements techniques dessinés en ligne continue (réseaux enterrés). */
+export const NETWORK_KINDS = ['snow_pipe', 'power_line', 'com_line'] as const;
 export type EquipmentKind = keyof typeof EQUIPMENT;
 
 /** Trouve l'équipement de domaine représenté par un objet OpenStreetMap, ou null. */

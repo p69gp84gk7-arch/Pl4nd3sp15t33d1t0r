@@ -20,6 +20,16 @@ import type { PlanMap } from '../map/planMap';
 import type { PlanLayerId } from '../osm/convert';
 import { kindsFor, type Shape, shapeOf } from './schema';
 import { newUserId, type EditableFeature, type PlanStore } from './store';
+import {
+  canDelete,
+  deleteVertex,
+  type EditableGeometry,
+  extendLine,
+  insertAfter,
+  nearestVertex,
+  splitLine,
+  vertices,
+} from './vertexTools';
 
 export interface Tool {
   id: string;
@@ -31,6 +41,8 @@ export interface Tool {
   defaultKind?: string;
   /** Termine automatiquement le tracé après N points (2 pour une remontée). */
   finishAfter?: number;
+  /** Type toujours utilisé par cet outil (ex. « forêt effacée »). */
+  fixedKind?: string;
   hint: string;
 }
 
@@ -62,6 +74,33 @@ export const TOOLS: Tool[] = [
   },
   { id: 'net', label: 'Filet, barrière', icon: '🥅', layer: 'equipment', shape: 'line', defaultKind: 'net', hint: LINE_HINT },
   {
+    id: 'fun',
+    label: 'Espace ludique',
+    icon: '🏂',
+    layer: 'fun',
+    shape: 'area',
+    defaultKind: 'snowpark',
+    hint: 'Dessinez la zone (snowpark, luge, espace enfants…) : touchez les coins, puis le premier point pour fermer. Sa pastille se place au milieu.',
+  },
+  {
+    id: 'badge',
+    label: 'Pastille',
+    icon: '🔵',
+    layer: 'fun',
+    shape: 'point',
+    defaultKind: 'luge',
+    hint: 'Touchez la carte pour poser une pastille d’information (luge, snowpark…).',
+  },
+  {
+    id: 'clearing',
+    label: 'Effacer forêt',
+    icon: '🪓',
+    layer: 'forest',
+    shape: 'area',
+    fixedKind: 'clearing',
+    hint: 'Entourez la forêt à effacer : touchez les coins, puis le premier point pour fermer. Les arbres disparaissent dans la zone.',
+  },
+  {
     id: 'area',
     label: 'Zone (forêt…)',
     icon: '🌲',
@@ -82,6 +121,24 @@ export interface EditorEvents {
   onShapeEdit(editing: boolean): void;
   /** Message à afficher (erreur ou info). */
   onMessage(msg: string): void;
+  /** Point touché pendant la modification d'une forme (undefined = aucun). */
+  onVertex?(info: VertexInfo | undefined): void;
+}
+
+/** Le point d'un tracé touché pendant la modification de sa forme, et ce qu'on peut en faire. */
+export interface VertexInfo {
+  index: number;
+  count: number;
+  /** Position à l'écran (pixels), pour placer la palette d'outils. */
+  x: number;
+  y: number;
+  isLine: boolean;
+  canDelete: boolean;
+  canSplit: boolean;
+  /** Bout de ligne : on peut la prolonger depuis ce point. */
+  end?: 'start' | 'end';
+  /** En train de prolonger la ligne : chaque toucher ajoute un point. */
+  extending: boolean;
 }
 
 export class Editor {
@@ -91,6 +148,10 @@ export class Editor {
   /** Objet dont on modifie la forme (masqué de la carte pendant ce temps). */
   shapeEditId: string | undefined;
   private drawId: string | undefined;
+  /** Point actif de la forme en cours de modification. */
+  private activeVertex: number | undefined;
+  /** Prolongement d'une ligne en cours, depuis ce bout. */
+  private extendFrom: 'start' | 'end' | undefined;
   private lastFinish = 0;
   /** Dernier type choisi pour chaque calque/forme (proposé au tracé suivant). */
   private lastKind = new Map<string, string>();
@@ -127,11 +188,19 @@ export class Editor {
     });
 
     planMap.map.on('click', (e) => {
-      if (this.tool.id !== 'select' || this.shapeEditId) return;
+      if (this.shapeEditId) {
+        this.onShapeEditTap(e.point, [e.lngLat.lng, e.lngLat.lat]);
+        return;
+      }
+      if (this.tool.id !== 'select') return;
       // Le clic qui termine un tracé ne doit pas aussi fermer la fiche du nouvel objet.
       if (performance.now() - this.lastFinish < 500) return;
       const hit = planMap.featuresAt(e.point).find((f) => typeof f.properties?.id === 'string');
       this.select(hit ? String(hit.properties.id) : undefined);
+    });
+    // La palette suit le point quand la carte bouge.
+    planMap.map.on('move', () => {
+      if (this.activeVertex !== undefined) this.emitVertex();
     });
     planMap.map.on('mousemove', (e) => {
       if (this.tool.id !== 'select' || this.shapeEditId) return;
@@ -184,7 +253,7 @@ export class Editor {
     this.draw.removeFeatures([drawId]);
     if (!f || !tool.layer || !tool.shape) return;
     const key = `${tool.layer}/${tool.shape}`;
-    const kind = this.lastKind.get(key) ?? tool.defaultKind ?? kindsFor(tool.layer, tool.shape)[0]?.kind ?? 'other';
+    const kind = tool.fixedKind ?? this.lastKind.get(key) ?? tool.defaultKind ?? kindsFor(tool.layer, tool.shape)[0]?.kind ?? 'other';
     const id = newUserId();
     const feature: EditableFeature = {
       type: 'Feature',
@@ -199,6 +268,7 @@ export class Editor {
 
   /** Mémorise le type choisi pour le proposer au prochain tracé. */
   rememberKind(layer: PlanLayerId, shape: Shape, kind: string): void {
+    if (kind === 'clearing') return; // l'outil « Zone » ne doit pas se mettre à effacer la forêt
     this.lastKind.set(`${layer}/${shape}`, kind);
   }
 
@@ -266,7 +336,143 @@ export class Editor {
     }
     this.drawId = undefined;
     this.shapeEditId = undefined;
+    this.activeVertex = undefined;
+    this.extendFrom = undefined;
+    this.events.onVertex?.(undefined);
     this.render();
     this.events.onShapeEdit(false);
+  }
+
+  // ---------- Palette d'outils sur un point (tablette) ----------
+
+  private editGeometry(): EditableGeometry | undefined {
+    const g = this.drawId ? this.draw.getSnapshotFeature(this.drawId)?.geometry : undefined;
+    return g && (g.type === 'LineString' || g.type === 'Polygon') ? (g as EditableGeometry) : undefined;
+  }
+
+  private setEditGeometry(g: EditableGeometry): void {
+    if (!this.drawId) return;
+    try {
+      this.draw.updateFeatureGeometry(this.drawId, g);
+    } catch {
+      this.events.onMessage('Modification impossible à cet endroit.');
+    }
+  }
+
+  /** Toucher pendant la modification d'une forme : choisir un point, ou prolonger la ligne. */
+  private onShapeEditTap(point: { x: number; y: number }, lngLat: [number, number]): void {
+    const g = this.editGeometry();
+    if (!g) return;
+    if (this.extendFrom && g.type === 'LineString') {
+      // Toucher le bout de la ligne termine le prolongement.
+      const pts = vertices(g);
+      const endIdx = this.extendFrom === 'start' ? 0 : pts.length - 1;
+      const endPx = this.planMap.map.project(pts[endIdx] as [number, number]);
+      if (Math.hypot(endPx.x - point.x, endPx.y - point.y) < 18) {
+        this.stopExtending();
+        return;
+      }
+      this.setEditGeometry(extendLine(g, this.extendFrom, lngLat));
+      this.activeVertex = this.extendFrom === 'start' ? 0 : pts.length;
+      this.emitVertex();
+      return;
+    }
+    const screen = vertices(g).map((c) => this.planMap.map.project(c as [number, number]));
+    // Le doigt est moins précis que la souris : on accepte un point à 24 pixels.
+    this.activeVertex = nearestVertex(screen, point.x, point.y, 24);
+    this.emitVertex();
+  }
+
+  private emitVertex(): void {
+    const g = this.editGeometry();
+    const i = this.activeVertex;
+    if (!g || i === undefined || i >= vertices(g).length) {
+      this.activeVertex = undefined;
+      this.events.onVertex?.(undefined);
+      return;
+    }
+    const pts = vertices(g);
+    const p = this.planMap.map.project(pts[i] as [number, number]);
+    const isLine = g.type === 'LineString';
+    const end = isLine ? (i === 0 ? 'start' : i === pts.length - 1 ? 'end' : undefined) : undefined;
+    this.events.onVertex?.({
+      index: i,
+      count: pts.length,
+      x: p.x,
+      y: p.y,
+      isLine,
+      canDelete: canDelete(g),
+      canSplit: isLine && i > 0 && i < pts.length - 1,
+      ...(end ? { end } : {}),
+      extending: !!this.extendFrom,
+    });
+  }
+
+  /** Supprime le point actif. */
+  deleteVertex(): void {
+    const g = this.editGeometry();
+    if (!g || this.activeVertex === undefined || !canDelete(g)) return;
+    this.setEditGeometry(deleteVertex(g, this.activeVertex));
+    this.activeVertex = undefined;
+    this.emitVertex();
+  }
+
+  /** Ajoute un point à côté du point actif (au milieu du segment suivant). */
+  insertVertex(): void {
+    const g = this.editGeometry();
+    if (!g || this.activeVertex === undefined) return;
+    const { geometry, index } = insertAfter(g, this.activeVertex);
+    this.setEditGeometry(geometry);
+    this.activeVertex = index;
+    this.emitVertex();
+  }
+
+  /** Chaque toucher sur la carte ajoutera un point au bout de la ligne. */
+  startExtending(): void {
+    const g = this.editGeometry();
+    if (!g || g.type !== 'LineString' || this.activeVertex === undefined) return;
+    const last = vertices(g).length - 1;
+    if (this.activeVertex !== 0 && this.activeVertex !== last) return;
+    this.extendFrom = this.activeVertex === 0 ? 'start' : 'end';
+    this.events.onMessage('Touchez la carte pour ajouter des points au bout du tracé. Touchez le bout ou « Fin » pour arrêter.');
+    this.emitVertex();
+  }
+
+  stopExtending(): void {
+    this.extendFrom = undefined;
+    this.events.onMessage('Faites glisser les points pour déformer, ou touchez un point pour ouvrir ses outils.');
+    this.emitVertex();
+  }
+
+  /** Ferme la palette sans rien changer. */
+  closeVertex(): void {
+    this.extendFrom = undefined;
+    this.activeVertex = undefined;
+    this.emitVertex();
+  }
+
+  /** Coupe la ligne en deux au point actif : deux objets séparés, avec les mêmes caractéristiques. */
+  splitAtVertex(): void {
+    const g = this.editGeometry();
+    const id = this.shapeEditId;
+    const f = id ? this.store.get(id) : undefined;
+    if (!g || g.type !== 'LineString' || this.activeVertex === undefined || !id || !f) return;
+    const parts = splitLine(g, this.activeVertex);
+    if (!parts) return;
+    this.endShapeEdit();
+    const newId = newUserId();
+    this.store.batch([
+      { id, after: { ...f, geometry: parts[0] } },
+      {
+        id: newId,
+        after: {
+          type: 'Feature',
+          geometry: parts[1],
+          properties: { ...f.properties, id: newId, source: 'user', edited: undefined, osmId: undefined },
+        },
+      },
+    ]);
+    this.events.onMessage('Tracé coupé en deux : chaque morceau a maintenant sa propre fiche.');
+    this.select(id);
   }
 }

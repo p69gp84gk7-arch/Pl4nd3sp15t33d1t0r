@@ -641,3 +641,191 @@ button.mini {
   border: none;
   border-radius: 6px;
 }
+
+/* Palette d'outils sur un point (modification d'un tracé, pensée pour la tablette) */
+.vertex-ring {
+  position: absolute;
+  left: -16px;
+  top: -16px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 3px solid #ffd400;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  z-index: 4;
+}
+.vertex-palette {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  background: #ffffff;
+  border-radius: 10px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.3);
+  z-index: 5;
+  white-space: nowrap;
+}
+.vertex-palette button {
+  min-height: 40px;
+  min-width: 40px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 0.95rem;
+  border: 1px solid #c9d3df;
+  border-radius: 8px;
+  background: #f4f7fb;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.vertex-palette button.primary {
+  background: #1f6fd1;
+  border-color: #1f6fd1;
+  color: #fff;
+}
+.vertex-palette button.danger {
+  color: #b71c1c;
+}
+.vertex-palette button:disabled {
+  opacity: 0.4;
+}
+
+/* ---------- Mise à plat et impression ---------- */
+.flat-wait {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(18, 53, 91, 0.55);
+  color: #fff;
+  font-size: 1.1rem;
+}
+.flat-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  background: #e9eef4;
+}
+.flat-stage {
+  position: relative;
+  flex: 1;
+  margin: 12px;
+  overflow: hidden;
+}
+.flat-stage canvas {
+  position: absolute;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+}
+.flat-stage .flat-handles {
+  box-shadow: none;
+  touch-action: none;
+  cursor: grab;
+}
+.flat-side {
+  width: 290px;
+  padding: 14px 16px;
+  background: #fff;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.flat-side h2 {
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #556;
+}
+.flat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+.flat-side input[type='text'],
+.flat-side select {
+  padding: 7px;
+  font: inherit;
+}
+.flat-side button {
+  padding: 9px 12px;
+  font: inherit;
+  border: 1px solid #c9d3df;
+  border-radius: 8px;
+  background: #f4f7fb;
+  cursor: pointer;
+}
+.flat-side button.primary {
+  background: #1f6fd1;
+  border-color: #1f6fd1;
+  color: #fff;
+}
+.flat-buttons {
+  display: flex;
+  gap: 8px;
+}
+.flat-buttons button {
+  flex: 1;
+}
+@media (max-width: 800px) {
+  .flat-dialog {
+    flex-direction: column;
+  }
+  .flat-side {
+    width: auto;
+    max-height: 45%;
+  }
+}
+
+/* Impression : seule la feuille préparée est imprimée */
+#print-sheet {
+  display: none;
+}
+@media print {
+  body.printing > *:not(#print-sheet) {
+    display: none !important;
+  }
+  body.printing #print-sheet {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 100vh;
+  }
+  #print-sheet h1 {
+    margin: 0 0 4mm;
+    font-size: 20pt;
+    color: #12355b;
+  }
+  #print-sheet img {
+    flex: 1;
+    min-height: 0;
+    max-width: 100%;
+    object-fit: contain;
+  }
+  #print-sheet .print-credit {
+    margin: 2mm 0 0;
+    font-size: 7pt;
+    color: #555;
+  }
+}
+
+#panel button.primary.wide {
+  width: 100%;
+  padding: 10px 12px;
+  background: #1f6fd1;
+  border: none;
+  border-radius: 8px;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+#panel button.primary.wide:disabled {
+  opacity: 0.6;
+}

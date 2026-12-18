@@ -151,8 +151,8 @@ describe('import KMZ / KML / GPX', () => {
       type: 'GeometryCollection',
       geometries: [
         { type: 'Point', coordinates: [0.5, 42.8, 1500] },
-        { type: 'MultiLineString', coordinates: [[[0, 0, 1], [1, 1, 2]], [[2, 2], [3, 3]]] },
-        { type: 'LineString', coordinates: [[0, 0]] },
+        { type: 'MultiLineString', coordinates: [[[0.5, 42.8, 1], [1, 1, 2]], [[2, 2], [3, 3]]] },
+        { type: 'LineString', coordinates: [[0.5, 42.8]] },
       ],
     });
     expect(parts.map((p) => p.shape)).toEqual(['point', 'line', 'line']);
@@ -172,9 +172,9 @@ describe('import KMZ / KML / GPX', () => {
     const line = (name: string, stroke?: string): Feature => ({
       type: 'Feature',
       properties: { name, ...(stroke ? { stroke } : {}) },
-      geometry: { type: 'LineString', coordinates: [[0, 0], [1, 1]] },
+      geometry: { type: 'LineString', coordinates: [[0.5, 42.8], [1, 1]] },
     });
-    const point = (name: string): Feature => ({ type: 'Feature', properties: { name }, geometry: { type: 'Point', coordinates: [0, 0] } });
+    const point = (name: string): Feature => ({ type: 'Feature', properties: { name }, geometry: { type: 'Point', coordinates: [0.5, 42.8] } });
     const items = itemsFromFeatures([
       line('Les Isards', '#d62828'),
       line('Télésiège du Céciré'),
@@ -195,8 +195,8 @@ describe('import KMZ / KML / GPX', () => {
 
   it('crée des objets dessinés, annulables en une fois', () => {
     const items = itemsFromFeatures([
-      { type: 'Feature', properties: { name: 'A' }, geometry: { type: 'LineString', coordinates: [[0, 0], [1, 1]] } },
-      { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [0, 0] } },
+      { type: 'Feature', properties: { name: 'A' }, geometry: { type: 'LineString', coordinates: [[0.5, 42.8], [1, 1]] } },
+      { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [0.5, 42.8] } },
     ]);
     const features = toPlanFeatures(items, { line: 'paths:track', point: 'skip', area: 'guess' });
     expect(features).toHaveLength(1);

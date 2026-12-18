@@ -9,6 +9,7 @@ import { PlanStore, withOsmIds } from './editor/store';
 import { Editor } from './editor/editor';
 import { Toolbar } from './editor/toolbar';
 import { Inspector } from './editor/inspector';
+import { VertexPalette } from './editor/vertexPalette';
 import { ViewSection } from './ui/viewSection';
 import { StyleSection } from './ui/styleSection';
 import { askImport } from './ui/importDialog';
@@ -165,6 +166,7 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
 // Sections « Style du plan » et « Vue et ambiance », placées après « Projet ».
 const viewSection = new ViewSection(planMap, () => scheduleSave());
 const styleSection = new StyleSection(planMap, () => scheduleSave());
+viewSection.beforeCapture = () => editor.select(undefined);
 document.querySelector('#panel section:nth-of-type(2)')?.after(styleSection.root, viewSection.root);
 planMap.trees.onStatus = (msg) => panel.setViewStatus(msg);
 
@@ -182,8 +184,10 @@ const editor = new Editor(planMap, store, {
     toolbar.root.classList.toggle('disabled', editing);
   },
   onMessage: (msg) => toolbar.setHint(msg),
+  onVertex: (info) => vertexPalette.render(info),
 });
 const inspector = new Inspector(mapEl, store, editor);
+const vertexPalette = new VertexPalette(mapEl, editor);
 toolbar.setTool(editor.tool);
 toolbar.setHistory(false, false);
 

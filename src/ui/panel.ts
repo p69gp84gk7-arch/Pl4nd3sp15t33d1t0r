@@ -92,7 +92,9 @@ export class Panel {
     });
     const openBtn = el('button', { type: 'button', title: 'Ouvrir un projet enregistré' }, '📂 Ouvrir');
     openBtn.addEventListener('click', () => fileInput.click());
-    const importInput = el('input', { type: 'file', accept: '.kmz,.kml,.gpx,.geojson,.json', hidden: '' });
+    // Pas de filtre « accept » : sur iPad, les fichiers .kml / .kmz seraient grisés
+    // (le système ne connaît pas ces formats). Le format est reconnu d'après le contenu.
+    const importInput = el('input', { type: 'file', hidden: '', 'data-import': '' });
     importInput.addEventListener('change', () => {
       const file = importInput.files?.[0];
       if (file) cb.onImportFile(file);

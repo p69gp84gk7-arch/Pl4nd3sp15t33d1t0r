@@ -31,7 +31,8 @@ import { DEFAULT_THEME_ID, findTheme } from './themes';
 import { registerLidarProtocol } from './lidar';
 import { DEM_TILES, registerDemProtocol } from './ignElevation';
 import { Trees3DLayer } from './trees3d';
-import { Lifts3DLayer, type LiftInput, type PylonInput } from './lifts3d';
+import { Lifts3DLayer, type CannonInput, type LiftInput, type PylonInput } from './lifts3d';
+import { applyClearings, clearingGeometries } from './clearings';
 import { AMBIANCES, type AmbianceId } from './ambiance';
 import { registerIcons } from './icons';
 import type { PlanCollection } from '../osm/convert';
@@ -132,6 +133,25 @@ function buildStyle(): StyleSpecification {
   };
 }
 
+/**
+ * Multiplie une taille de style (nombre, ou expression « interpolate » / « step »
+ * selon le zoom) par un facteur, en gardant la même forme d'expression.
+ */
+export function scaleSize(value: unknown, k: number): unknown {
+  if (typeof value === 'number') return Math.round(value * k * 1000) / 1000;
+  if (!Array.isArray(value)) return value;
+  const [op] = value;
+  if (op === 'interpolate') {
+    // ['interpolate', type, input, z1, v1, z2, v2…]
+    return value.map((v, i) => (i >= 4 && i % 2 === 0 ? scaleSize(v, k) : v));
+  }
+  if (op === 'step') {
+    // ['step', input, v0, z1, v1…]
+    return value.map((v, i) => (i === 2 || (i > 2 && i % 2 === 0) ? scaleSize(v, k) : v));
+  }
+  return ['*', value, k];
+}
+
 export class PlanMap {
   readonly map: MlMap;
   private visible = new Map<CalqueId, boolean>();
@@ -190,8 +210,13 @@ export class PlanMap {
   }
 
   setData(data: PlanCollection): void {
-    (this.map.getSource(SOURCE_ID) as GeoJSONSource | undefined)?.setData(data);
-    this.trees.setBuildings(data.features.filter((f) => f.properties.layer === 'buildings').map((f) => f.geometry));
+    // La forêt effacée est retirée des zones de forêt à l'affichage.
+    (this.map.getSource(SOURCE_ID) as GeoJSONSource | undefined)?.setData(applyClearings(data));
+    // Pas d'arbres 3D sur les bâtiments ni dans la forêt effacée.
+    this.trees.setBuildings([
+      ...data.features.filter((f) => f.properties.layer === 'buildings').map((f) => f.geometry),
+      ...clearingGeometries(data),
+    ]);
     this.data = data;
     this.refreshLifts3d();
   }
@@ -200,18 +225,29 @@ export class PlanMap {
   private refreshLifts3d(): void {
     const lifts: LiftInput[] = [];
     const pylons: PylonInput[] = [];
+    const cannons: CannonInput[] = [];
+    const showEquipment = this.isVisible('equipment');
     for (const f of this.data.features) {
       const p = f.properties;
-      if (p.layer === 'lifts' && this.isKindVisible('lifts', p.kind)) {
+      const h = p.height ? { height: p.height } : {};
+      if (p.layer === 'lifts' && this.isVisible('lifts') && this.isKindVisible('lifts', p.kind)) {
         const id = String((p as { id?: string }).id ?? lifts.length);
-        if (f.geometry.type === 'LineString') lifts.push({ id, kind: p.kind, coords: f.geometry.coordinates });
+        if (f.geometry.type === 'LineString') lifts.push({ id, kind: p.kind, coords: f.geometry.coordinates, ...h });
         if (f.geometry.type === 'MultiLineString')
-          f.geometry.coordinates.forEach((coords: Position[], i) => lifts.push({ id: `${id}:${i}`, kind: p.kind, coords }));
+          f.geometry.coordinates.forEach((coords: Position[], i) => lifts.push({ id: `${id}:${i}`, kind: p.kind, coords, ...h }));
       }
       if (p.layer === 'equipment' && p.kind === 'pylon' && f.geometry.type === 'Point')
-        pylons.push({ coord: f.geometry.coordinates, ...(p.height ? { height: p.height } : {}) });
+        pylons.push({ coord: f.geometry.coordinates, ...h });
+      if (
+        showEquipment &&
+        p.layer === 'equipment' &&
+        (p.kind === 'snow_cannon' || p.kind === 'snow_lance') &&
+        this.isKindVisible('equipment', p.kind) &&
+        f.geometry.type === 'Point'
+      )
+        cannons.push({ coord: f.geometry.coordinates, kind: p.kind, ...h });
     }
-    this.lifts3d.setData(lifts, pylons);
+    this.lifts3d.setData(lifts, pylons, cannons);
   }
 
   flyTo(station: Station): void {
@@ -250,6 +286,7 @@ export class PlanMap {
     if (this.visible.get(id) === on) return;
     this.visible.set(id, on);
     this.refreshVisibility();
+    if (id === 'equipment' || id === 'lifts') this.refreshLifts3d();
     for (const fn of this.visibilityListeners) fn(id, on);
   }
 
@@ -302,7 +339,7 @@ export class PlanMap {
     if (on) set.delete(kind);
     else set.add(kind);
     this.hiddenKinds.set(id, set);
-    if (id === 'lifts') this.refreshLifts3d();
+    if (id === 'lifts' || id === 'equipment') this.refreshLifts3d();
     const calque = CALQUES.find((c) => c.id === id);
     if (!calque) return;
     for (const l of calque.layers) {
@@ -314,6 +351,79 @@ export class PlanMap {
           : (['all', ...(base ? [base] : []), ['!', ['in', ['get', 'kind'], ['literal', hidden]]]] as FilterSpecification);
       this.map.setFilter(l.id, filter ?? null);
     }
+  }
+
+  // ---------- Image de la carte (mise à plat, impression) ----------
+
+  /**
+   * Photographie la vue actuelle en haute définition : la carte est redessinée
+   * `scale` fois plus fine, on attend que tout soit chargé, puis on copie l'image.
+   */
+  async captureImage(scale: number, onProgress?: (msg: string) => void): Promise<HTMLCanvasElement> {
+    const map = this.map;
+    const old = map.getPixelRatio();
+    const canvas = map.getCanvas();
+    // Taille maximale d'une image que la carte (et la tablette) acceptent.
+    const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as WebGLRenderingContext | null;
+    const maxSize = Math.min(gl?.getParameter(gl.MAX_TEXTURE_SIZE) ?? 4096, 8192);
+    const cssW = canvas.clientWidth || canvas.width / old;
+    const cssH = canvas.clientHeight || canvas.height / old;
+    const ratio = Math.max(1, Math.min(scale, maxSize / Math.max(cssW, cssH)));
+    try {
+      if (Math.abs(ratio - old) > 0.01) this.setPixelRatioNow(ratio);
+      onProgress?.('Chargement de la vue en haute définition…');
+      await this.whenIdle(30000);
+      // Une image de plus pour être sûr que les objets 3D sont dessinés.
+      map.triggerRepaint();
+      await new Promise<void>((resolve) => map.once('render', () => resolve()));
+      const copy = document.createElement('canvas');
+      copy.width = canvas.width;
+      copy.height = canvas.height;
+      copy.getContext('2d')?.drawImage(canvas, 0, 0);
+      return copy;
+    } finally {
+      if (Math.abs(map.getPixelRatio() - old) > 0.01) this.setPixelRatioNow(old);
+    }
+  }
+
+  /**
+   * Change la finesse de l'image. MapLibre oublie alors de redessiner l'image de
+   * profondeur du relief qui sert à cacher les noms derrière les montagnes : tous
+   * les noms et pictos disparaissaient de l'image haute définition. On le force.
+   */
+  private setPixelRatioNow(ratio: number): void {
+    this.map.setPixelRatio(ratio);
+    const painter = (this.map as unknown as { painter?: { terrainFacilitator?: { depthDirty: boolean } } }).painter;
+    if (painter?.terrainFacilitator) painter.terrainFacilitator.depthDirty = true;
+    this.map.triggerRepaint();
+  }
+
+  /** Attend que la carte ait fini de charger (ou abandonne après `timeout` ms). */
+  whenIdle(timeout: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const timer = window.setTimeout(() => {
+        this.map.off('idle', done);
+        resolve();
+      }, timeout);
+      this.map.once('idle', done);
+      this.map.triggerRepaint();
+    });
+  }
+
+  /** Position de la caméra (pour retrouver plus tard où tombe un point GPS sur le plan mis à plat). */
+  get camera(): { center: [number, number]; zoom: number; bearing: number; pitch: number; view3d: boolean } {
+    const c = this.map.getCenter();
+    return {
+      center: [c.lng, c.lat],
+      zoom: this.map.getZoom(),
+      bearing: this.map.getBearing(),
+      pitch: this.map.getPitch(),
+      view3d: this.view3d,
+    };
   }
 
   // ---------- Vue 3D ----------
@@ -384,12 +494,32 @@ export class PlanMap {
     if (colorChanged) (this.map.getSource('lidar-relief') as RasterTileSource | undefined)?.setTiles(lidarTiles('relief', s.color));
   }
 
+  get infoScale(): { text: number; icons: number } {
+    return { ...this.scales };
+  }
+
+  /**
+   * Taille des informations : `text` agrandit ou réduit tous les noms,
+   * `icons` tous les pictogrammes et pastilles (1 = taille normale).
+   */
+  setInfoScale(text: number, icons: number): void {
+    this.scales = { text, icons };
+    for (const l of CALQUES.flatMap((c) => c.layers)) {
+      if (l.type !== 'symbol' || !this.map.getLayer(l.id)) continue;
+      const layout = (l.layout ?? {}) as Record<string, unknown>;
+      if (layout['text-size'] !== undefined) this.map.setLayoutProperty(l.id, 'text-size', scaleSize(layout['text-size'], text));
+      if (layout['icon-size'] !== undefined) this.map.setLayoutProperty(l.id, 'icon-size', scaleSize(layout['icon-size'], icons));
+    }
+  }
+  private scales = { text: 1, icons: 1 };
+
   /** Recalcule l'apparence d'après le thème et l'ambiance (hiver / été). */
   private applyLook(): void {
     const a = AMBIANCES[this.ambiance];
     const t = findTheme(this.themeId);
     const set = (layer: string, prop: string, value: unknown) => this.map.setPaintProperty(layer, prop, value);
     set('background', 'background-color', t.ground?.[this.ambiance] ?? a.ground);
+    set('lidar-trees-clearing', 'fill-color', t.ground?.[this.ambiance] ?? a.ground);
     // Forêt
     if (t.forest === 'pattern') {
       set('forest-fill', 'fill-pattern', `pattern-forest-${this.ambiance}`);
@@ -416,11 +546,12 @@ export class PlanMap {
     }
     this.map.setSky(a.sky);
     this.trees.setSeason(this.ambiance);
+    this.lifts3d.setSeason(this.ambiance);
   }
 
   private refreshVisibility(): void {
     this.trees.setEnabled(this.isVisible('trees3d') && this.view3d);
-    this.lifts3d.setEnabled(this.isVisible('lifts') && this.view3d);
+    this.lifts3d.setEnabled((this.isVisible('lifts') || this.isVisible('equipment')) && this.view3d);
     const labelsOn = this.isVisible('labels');
     for (const c of CALQUES) {
       for (const l of c.layers) {
