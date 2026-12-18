@@ -23,6 +23,39 @@ Autres commandes :
 | `npm run build`     | fabrique la version finale dans le dossier `dist/` |
 | `npm run preview`   | affiche cette version finale                    |
 
+### Version en ligne (sans rien installer)
+
+L'application est publiée automatiquement sur GitHub Pages à chaque mise à jour de la
+branche `main` : <https://p69gp84gk7-arch.github.io/Pl4nd3sp15t33d1t0r/>.
+
+Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source : GitHub Actions**.
+(Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
+source brut, qu'il ne sait pas lire.)
+
+## Vue 3D et ambiance (étape 3)
+
+La section **Vue et ambiance** du panneau de gauche permet de :
+
+- **Vue 3D avec le relief** : la carte s'incline et les montagnes prennent leur vraie
+  forme. Les altitudes viennent du LiDAR HD de l'IGN (précision de l'ordre du mètre), et
+  du RGE ALTI là où le LiDAR manque.
+- **Orientation** : tourner la carte (0° = nord en haut, 180° = sud en haut). Le bouton
+  **Nord** remet le nord en haut.
+- **Inclinaison** : de 0° (vu du ciel) à 85° (presque à l'horizontale).
+- **Hauteur du relief** : exagérer les montagnes (×1 = réel, ×1,3 par défaut, jusqu'à ×3),
+  comme sur les plans des pistes peints à la main.
+- **Hiver / Été** : sol enneigé ou prairie, couleurs de la forêt, de l'eau, des rochers,
+  du ciel et des arbres.
+- **Cadrages enregistrés** : garder un point de vue (position, angle, inclinaison) pour y
+  revenir d'un clic, et plus tard pour l'imprimer.
+
+Le calque **Arbres 3D** (groupe Terrain) dessine chaque arbre à sa vraie hauteur, repéré
+dans le modèle de hauteur de la végétation du LiDAR HD. Il n'apparaît qu'en vue 3D et
+de près (zoom 14,5 ou plus). Le chargement des arbres prend quelques secondes ; le
+panneau indique l'avancement.
+
+Tous ces réglages sont enregistrés avec le projet.
+
 ## L'éditeur (étape 2)
 
 La barre d'outils en haut de la carte permet de dessiner :
@@ -93,7 +126,7 @@ Chaque étape fait l'objet d'une *pull request* séparée.
 1. ✅ Données, calques et fonds de carte
 2. ✅ Éditeur : tracer et modifier les pistes, remontées, chemins et services, puis enregistrer
    ou ouvrir un projet
-3. Vue 3D avec le relief de l'IGN (altitudes au mètre près, issues en grande partie du
+3. ✅ Vue 3D avec le relief de l'IGN (altitudes au mètre près, issues en grande partie du
    LiDAR), arbres en 3D à leur vraie hauteur, choix de l'angle de cadrage, ambiance hiver
    ou été
 4. Thèmes graphiques : simplifié, dessiné, réaliste, photo, mixte…
@@ -112,7 +145,8 @@ endroit (étape 7).
 - Données des pistes et services : © contributeurs [OpenStreetMap](https://www.openstreetmap.org/copyright),
   licence ODbL. **La mention « © OpenStreetMap » doit figurer sur tout plan publié ou imprimé.**
 - Plan et photos aériennes : © IGN – Géoplateforme (données ouvertes).
-- Relief et arbres : LiDAR HD © IGN (données ouvertes, licence Etalab 2.0).
+- Relief et arbres : LiDAR HD © IGN (données ouvertes, licence Etalab 2.0) ; relief de
+  secours RGE ALTI © IGN.
 - Relief mondial de secours : tuiles d'altitude « Terrarium » (Mapzen / AWS Open Data).
 
 ## Organisation du code
@@ -129,8 +163,11 @@ src/
     basemaps.ts      fonds de carte
     calques.ts       dessin de chaque calque (couleurs, épaisseurs, noms)
     icons.ts         pictogrammes des services
-    lidar.ts         relief et arbres LiDAR HD de l'IGN
-    planMap.ts       affichage, masquage et filtrage
+    lidar.ts         ombrage du relief et des arbres (LiDAR HD de l'IGN)
+    ignElevation.ts  altitudes IGN pour le relief 3D
+    trees3d.ts       arbres en 3D
+    ambiance.ts      couleurs hiver / été
+    planMap.ts       affichage, masquage, filtrage, vue 3D
   editor/            l'éditeur
     store.ts         liste des objets, annuler / rétablir, mise à jour OSM
     schema.ts        ce qu'on peut dessiner (catégories, types, champs)
@@ -140,5 +177,6 @@ src/
     project.ts       projets (enregistrement automatique, fichiers)
   db.ts              mémoire locale du navigateur
   ui/panel.ts        panneau de gauche
+  ui/viewSection.ts  réglages de vue (3D, angle, ambiance, cadrages)
 tests/               tests automatiques
 ```

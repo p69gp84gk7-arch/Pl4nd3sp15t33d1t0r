@@ -4,6 +4,7 @@
  */
 import { dbDelete, dbGet, dbPut } from '../db';
 import type { EditableFeature } from './store';
+import type { ViewSettings } from '../ui/viewSection';
 
 export const PROJECT_FORMAT = 'plan-des-pistes-editor';
 export const PROJECT_VERSION = 1;
@@ -15,10 +16,16 @@ export interface Project {
   savedAt: number;
   features: EditableFeature[];
   deletedOsm: string[];
+  /** Vue 3D, ambiance, cadrages… (absent dans les projets de l'étape 2). */
+  settings?: ViewSettings;
 }
 
-export function makeProject(stationId: string, data: { features: EditableFeature[]; deletedOsm: string[] }): Project {
-  return { format: PROJECT_FORMAT, version: PROJECT_VERSION, stationId, savedAt: Date.now(), ...data };
+export function makeProject(
+  stationId: string,
+  data: { features: EditableFeature[]; deletedOsm: string[] },
+  settings?: ViewSettings,
+): Project {
+  return { format: PROJECT_FORMAT, version: PROJECT_VERSION, stationId, savedAt: Date.now(), ...data, settings };
 }
 
 /** Vérifie qu'un fichier ouvert est bien un projet, et le renvoie. */
