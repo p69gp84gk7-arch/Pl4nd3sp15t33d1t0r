@@ -5,11 +5,14 @@
  * - Partagé aussitôt avec les autres onglets / écrans du même appareil (BroadcastChannel).
  * - Envoyé, si on l'a configuré, dans un tableur Google Sheet (registre + état).
  */
+import { findStation } from '../stations';
 import { dbGet, dbPrefix, dbPut, dbPutMany } from '../db';
 import { loadSheetConfig, logPayload, saveSheetConfig, type SheetConfig, sheetPost } from './sheet';
 import {
+  type Domain,
   type EditChange,
   editEntries,
+  isTracked,
   emptyOps,
   kindInfo,
   type LogAction,
@@ -23,6 +26,8 @@ import {
   opsTargets,
   STATUSES,
   statusOf,
+  targetKey,
+  trackedTargets,
 } from './status';
 
 const WHO_KEY = 'plan-des-pistes:operateur';
@@ -34,10 +39,14 @@ const time = (t: number) => (t ? new Date(t).toLocaleString('fr-FR', { dateStyle
 export class OpsModel {
   station = '';
   state: OpsState = emptyOps();
+  /** Toutes les pistes et espaces du domaine qu'on peut suivre. */
   targets: OpsTarget[] = [];
+  /** Zone du domaine : ce qui est en dehors (autre station) n'est pas géré. */
+  domain: Domain | undefined;
   sheet: SheetConfig | undefined = loadSheetConfig();
   /** Où en est l'envoi vers le tableur (texte affiché). */
   syncStatus = '';
+  private features: OpsFeatureLike[] = [];
   private listeners = new Set<() => void>();
   private logListeners = new Set<() => void>();
   private syncListeners = new Set<() => void>();
@@ -85,15 +94,40 @@ export class OpsModel {
 
   async open(station: string): Promise<void> {
     this.station = station;
+    this.domain = findStation(station)?.domain;
     this.state = normalizeOps(await dbGet('ops', station));
+    this.targets = opsTargets(this.features, this.domain);
     this.emit();
     for (const fn of this.logListeners) fn();
   }
 
   /** Recalcule la liste des pistes d'après le plan (après chaque modification dans l'éditeur). */
   setFeatures(features: OpsFeatureLike[]): void {
-    this.targets = opsTargets(features);
+    this.features = features;
+    this.targets = opsTargets(features, this.domain);
     this.emit();
+  }
+
+  /** Les pistes suivies : celles de la liste de l'onglet Ouverture et des écrans. */
+  get tracked(): OpsTarget[] {
+    return trackedTargets(this.state, this.targets);
+  }
+
+  isTracked(key: string): boolean {
+    const t = this.target(key);
+    return !!t && isTracked(this.state, t);
+  }
+
+  /** Ajoute une piste au suivi de l'ouverture (sa bulle apparaît) ou l'en retire. */
+  setIncluded(key: string, on: boolean): void {
+    if (this.readOnly || this.isTracked(key) === on) return;
+    const cur = this.state.targets[key] ?? { status: statusOf(this.state, key), since: 0 };
+    const next = { ...cur, included: on };
+    if (on) delete next.bubble;
+    this.state.targets[key] = next;
+    const now = Date.now();
+    this.touch(now);
+    void this.addLog([this.entry(key, on ? 'include' : 'exclude', now, {})]);
   }
 
   target(key: string): OpsTarget | undefined {
@@ -172,7 +206,19 @@ export class OpsModel {
   /** Inscrit au registre les modifications de pistes faites dans l'éditeur. */
   logEdits(changes: EditChange[]): void {
     if (this.readOnly || !this.station) return;
-    const entries = editEntries(changes, { station: this.station, t: Date.now(), who: this.who || undefined });
+    const entries = editEntries(changes, {
+      station: this.station,
+      t: Date.now(),
+      who: this.who || undefined,
+      followed: (key) => this.isTracked(key),
+    });
+    // Un tronçon sans nom suivi reçoit un nom : son suivi, son statut et sa bulle le suivent.
+    for (const { before, after } of changes) {
+      if (!before || !after) continue;
+      const kb = targetKey(before.properties);
+      const ka = targetKey(after.properties);
+      if (kb && ka && kb !== ka && kb.startsWith('id:') && this.state.targets[kb] && !this.state.targets[ka]) this.renameKey(kb, ka);
+    }
     if (entries.length) void this.addLog(entries);
   }
 
@@ -250,7 +296,7 @@ export class OpsModel {
     this.syncing = true;
     try {
       const pending = (await this.entries()).filter((e) => !e.synced);
-      const table = this.targets.map((t) => {
+      const table = this.tracked.map((t) => {
         const st = this.state.targets[t.key];
         return {
           name: t.name,

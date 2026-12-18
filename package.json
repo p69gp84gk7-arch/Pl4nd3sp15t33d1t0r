@@ -14,6 +14,7 @@
   "dependencies": {
     "@tmcw/togeojson": "^7.1.4",
     "fflate": "^0.8.4",
+    "lucide": "^1.94.0",
     "maplibre-gl": "^5.24.2",
     "osmtogeojson": "^2.2.12",
     "polygon-clipping": "^0.15.7",

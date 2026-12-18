@@ -4,13 +4,16 @@ import {
   countStatuses,
   editEntries,
   emptyOps,
+  isTracked,
   logToCsv,
   midpoint,
   normalizeOps,
   opsTargets,
   type OpsFeatureLike,
+  snapToLines,
   statusOf,
   targetKey,
+  trackedTargets,
 } from '../src/ops/status';
 import { parseScreen, screenUrl } from '../src/ops/screenUrl';
 import { isSheetUrl, packPlan, sheetGet, sheetPost, unpackPlan } from '../src/ops/sheet';
@@ -36,9 +39,9 @@ describe('pistes suivies', () => {
     { geometry: { type: 'Point', coordinates: [7, 0] }, properties: { id: 'h', layer: 'fun', kind: 'panorama', name: 'Vue' } },
   ];
 
-  it('regroupe les tronçons homonymes et ne garde que pistes, luge et espaces ludiques', () => {
+  it('regroupe les tronçons homonymes et ne garde que pistes, activités et espaces ludiques', () => {
     const t = opsTargets(features);
-    expect(t.map((x) => x.name)).toEqual(['Écureuil', 'Les Crêtes', 'Luge du Lac', 'Park', 'Piste bleue sans nom']);
+    expect(t.map((x) => x.name)).toEqual(['Écureuil', 'Les Crêtes', 'Fond', 'Luge du Lac', 'Park', 'Piste bleue sans nom']);
     const cretes = t.find((x) => x.name === 'Les Crêtes')!;
     expect(cretes.featureIds).toEqual(['a1', 'a2']);
     // La bulle se pose au milieu du plus long tronçon (a2).
@@ -52,8 +55,41 @@ describe('pistes suivies', () => {
     expect(midpoint([[0, 0], [0, 1], [0, 3]])).toEqual([0, 1.5]);
   });
 
+  it('suivies d’office : pistes, luge et espaces qui ont un nom ; les autres s’ajoutent', () => {
+    const all = opsTargets(features);
+    const s = emptyOps();
+    expect(trackedTargets(s, all).map((x) => x.name)).toEqual(['Écureuil', 'Les Crêtes', 'Luge du Lac', 'Park']);
+    const fond = all.find((x) => x.name === 'Fond')!;
+    const unnamed = all.find((x) => !x.named)!;
+    expect(bubbleVisible(s, unnamed)).toBe(false);
+    s.targets[fond.key] = { status: 'closed', since: 0, included: true };
+    s.targets[unnamed.key] = { status: 'closed', since: 0, included: true };
+    s.targets[all[0].key] = { status: 'closed', since: 0, included: false };
+    expect(isTracked(s, fond)).toBe(true);
+    expect(bubbleVisible(s, unnamed)).toBe(true);
+    expect(trackedTargets(s, all).map((x) => x.name)).toEqual(['Les Crêtes', 'Fond', 'Luge du Lac', 'Park', 'Piste bleue sans nom']);
+    // Le choix est gardé à la relecture.
+    expect(normalizeOps(JSON.parse(JSON.stringify(s))).targets[all[0].key].included).toBe(false);
+  });
+
+  it('domaine : les pistes d’une autre station sont écartées', () => {
+    const t = opsTargets(features, [0.5, -1, 2.5, 1]);
+    expect(t.map((x) => x.name)).toEqual(['Écureuil', 'Piste bleue sans nom']);
+  });
+
+  it('la bulle glisse le long du tracé', () => {
+    const geoms = [features[0].geometry, features[1].geometry];
+    const p = snapToLines(geoms, [0.001, 0.002]);
+    expect(p[0]).toBeCloseTo(0, 9);
+    expect(p[1]).toBeCloseTo(0.002, 9);
+    // Au-delà du bout : le dernier point.
+    expect(snapToLines(geoms, [0, 0.01])).toEqual([0, 0.004]);
+    // Une zone : pas de ligne, la bulle reste où on la lâche.
+    expect(snapToLines([features[7].geometry], [6.5, 0.5])).toEqual([6.5, 0.5]);
+  });
+
   it('statuts : fermée par défaut, comptes, bulles des tronçons sans nom masquées', () => {
-    const t = opsTargets(features);
+    const t = trackedTargets(emptyOps(), opsTargets(features)).concat(opsTargets(features).filter((x) => !x.named));
     const s = emptyOps();
     s.targets[t[0].key] = { status: 'open', since: 1 };
     s.targets[t[1].key] = { status: 'partial', since: 1 };
@@ -196,5 +232,18 @@ describe('registre : une seule ligne par piste', () => {
     const rn = (f: OpsFeatureLike) => ({ ...f, properties: { ...f.properties, name: 'Nouveau' } });
     const e = editEntries([{ before: a, after: rn(a) }, { before: b, after: rn(b) }], { station: 'sb', t: 1 });
     expect(e.map((x) => [x.action, x.from, x.to])).toEqual([['rename', 'Ancien', 'Nouveau']]);
+  });
+
+  it('seules les pistes suivies sont notées (un nouveau tracé l’est toujours)', () => {
+    const a = line('a', 'pistes', 'bleue', [[0, 0], [0, 1]], 'Suivie');
+    const b = line('b', 'activities', 'nordic', [[0, 1], [0, 2]], 'Pas suivie');
+    const c = line('c', 'pistes', 'rouge', [[0, 1], [0, 2]], 'Nouvelle');
+    const moved = (f: OpsFeatureLike) => ({ ...f, geometry: { type: 'LineString' as const, coordinates: [[0, 0], [1, 1]] } });
+    const followed = (key: string) => key === targetKey(a.properties);
+    const e = editEntries([{ before: a, after: moved(a) }, { before: b, after: moved(b) }, { before: null, after: c }], { station: 'sb', t: 1, followed });
+    expect(e.map((x) => [x.name, x.action])).toEqual([
+      ['Suivie', 'trace'],
+      ['Nouvelle', 'create'],
+    ]);
   });
 });

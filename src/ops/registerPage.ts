@@ -25,7 +25,7 @@ const ACTION_FILTERS: { id: string; label: string; actions: LogAction[] }[] = [
   { id: '', label: 'Tout', actions: [] },
   { id: 'status', label: 'Ouvertures et fermetures', actions: ['status'] },
   { id: 'note', label: 'Remarques', actions: ['note'] },
-  { id: 'edit', label: 'Modifications du plan', actions: ['trace', 'rename', 'kind', 'create', 'delete'] },
+  { id: 'edit', label: 'Modifications du plan', actions: ['trace', 'rename', 'kind', 'create', 'delete', 'include', 'exclude'] },
 ];
 
 export interface RegisterFilter {
@@ -65,7 +65,8 @@ export async function startRegister(stationId: string): Promise<void> {
   const station = findStation(stationId);
   document.body.className = 'register-page';
   document.getElementById('side')?.remove();
-  document.getElementById('map')?.remove();
+  document.getElementById('topbar')?.remove();
+  document.getElementById('workspace')?.remove();
   const name = station?.name ?? stationId;
   document.title = `Registre des pistes — ${name}`;
 
@@ -104,7 +105,7 @@ export async function startRegister(stationId: string): Promise<void> {
         if (e.action === 'status' && status && status in STATUSES) td.prepend(statusImg(status as OpsStatus, 16), ' ');
         tr.append(td);
       });
-      tr.append(el('td', { title: e.synced ? 'Envoyé au tableur Google Sheet' : 'Gardé dans ce navigateur' }, e.synced ? '✓' : '—'));
+      tr.append(el('td', { title: e.synced ? 'Envoyé au tableur Google Sheet' : 'Gardé dans ce navigateur' }, e.synced ? 'oui' : '—'));
       tbody.append(tr);
     }
     if (!shown.length) tbody.append(el('tr', {}, el('td', { colspan: '10', class: 'register-empty' }, 'Rien de noté pour ce choix.')));
@@ -144,11 +145,15 @@ export async function startRegister(stationId: string): Promise<void> {
           from.value = to.value = '';
           render();
         }),
-        button('⤓ CSV (ce qui est affiché)', 'Télécharger les lignes affichées, lisibles par Excel', () =>
-          download(`registre-${stationId}-${from.value || 'debut'}-${to.value || 'fin'}.csv`, logToCsv(shown)),
+        button(
+          'CSV (ce qui est affiché)',
+          'Télécharger les lignes affichées, lisibles par Excel',
+          () => download(`registre-${stationId}-${from.value || 'debut'}-${to.value || 'fin'}.csv`, logToCsv(shown)),
+          '',
+          'download',
         ),
-        button('⤓ CSV complet', 'Télécharger tout le registre', () => download(`registre-${stationId}-complet.csv`, logToCsv(all))),
-        button('🖨 Imprimer', 'Imprimer le tableau affiché', () => window.print()),
+        button('CSV complet', 'Télécharger tout le registre', () => download(`registre-${stationId}-complet.csv`, logToCsv(all)), '', 'download'),
+        button('Imprimer', 'Imprimer le tableau affiché', () => window.print(), '', 'printer'),
       ),
     ),
     summary,

@@ -1,12 +1,17 @@
 /**
- * Le panneau latéral : choix de la station, du fond de carte et des calques.
+ * Le panneau de gauche de l'éditeur, en sous-onglets : « Projet » (données et
+ * fichiers), « Calques » (fond de carte, filtres et couleurs) ; les autres
+ * rubriques (Style, Vue, Bulles) y sont ajoutées par l'application.
  */
 import { BASEMAPS } from '../map/basemaps';
 import { CALQUES, type Calque, type LegendItem } from '../map/calques';
 import type { PlanMap } from '../map/planMap';
 import { SIZE_MAX, SIZE_MIN } from '../map/legend';
 import type { PlanCollection } from '../osm/convert';
-import { STATIONS } from '../stations';
+import { ACTIVE_STATIONS } from '../stations';
+import { button } from './dom';
+import { glyphNode } from './glyphs';
+import { SubTabs } from './subTabs';
 
 export interface PanelCallbacks {
   onStation(id: string): void;
@@ -35,7 +40,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 function swatch(item: { color?: string; icon?: string; dashed?: boolean }): HTMLElement {
   if (item.icon) {
-    const s = el('span', { class: 'swatch icon' }, item.icon);
+    const s = el('span', { class: 'swatch icon' }, glyphNode(item.icon, 12));
     s.style.background = item.color ?? '#888';
     return s;
   }
@@ -50,6 +55,7 @@ export class Panel {
   private viewStatus: HTMLElement;
   private counts = new Map<string, HTMLElement>();
   private legendSync: (() => void)[] = [];
+  readonly tabs = new SubTabs('Rubriques de l’éditeur', 'plan-des-pistes:rubrique');
 
   constructor(
     root: HTMLElement,
@@ -58,17 +64,16 @@ export class Panel {
     cb: PanelCallbacks,
   ) {
     // --- Station ---
+    // Une seule station pour l'instant : le choix n'apparaît que s'il y en a plusieurs.
     const select = el('select', { id: 'station-select' });
-    for (const s of STATIONS) select.append(el('option', { value: s.id }, s.name));
+    for (const s of ACTIVE_STATIONS) select.append(el('option', { value: s.id }, s.name));
     select.value = stationId;
+    select.hidden = ACTIVE_STATIONS.length < 2;
     select.addEventListener('change', () => cb.onStation(select.value));
 
-    const reload = el('button', { type: 'button', title: 'Ignorer la mémoire et retélécharger' }, '↻ Retélécharger');
-    reload.addEventListener('click', cb.onReload);
-    const loadView = el('button', { type: 'button', title: 'Charger les données de la zone affichée à l’écran' }, '⌖ Zone affichée');
-    loadView.addEventListener('click', cb.onLoadView);
-    const exportBtn = el('button', { type: 'button', title: 'Enregistrer les données au format GeoJSON' }, '⤓ Exporter');
-    exportBtn.addEventListener('click', cb.onExport);
+    const reload = button('Retélécharger', 'Ignorer la mémoire et retélécharger les données OpenStreetMap', cb.onReload, '', 'refresh');
+    const loadView = button('Zone affichée', 'Charger les données de la zone affichée à l’écran', cb.onLoadView, '', 'scan');
+    const exportBtn = button('Exporter', 'Enregistrer les données au format GeoJSON', cb.onExport, '', 'download');
 
     this.status = el('p', { class: 'status', role: 'status' }, '');
     this.viewStatus = el('p', { class: 'status' }, '');
@@ -76,7 +81,7 @@ export class Panel {
     const stationSection = el(
       'section',
       {},
-      el('h2', {}, 'Station'),
+      el('h2', {}, 'Données OpenStreetMap'),
       select,
       el('div', { class: 'buttons' }, reload, loadView, exportBtn),
       this.status,
@@ -84,16 +89,14 @@ export class Panel {
     );
 
     // --- Projet ---
-    const saveBtn = el('button', { type: 'button', title: 'Enregistrer le projet dans un fichier' }, '💾 Enregistrer');
-    saveBtn.addEventListener('click', cb.onSaveFile);
+    const saveBtn = button('Enregistrer', 'Enregistrer le projet dans un fichier', cb.onSaveFile, '', 'save');
     const fileInput = el('input', { type: 'file', accept: '.json,application/json', hidden: '' });
     fileInput.addEventListener('change', () => {
       const file = fileInput.files?.[0];
       if (file) cb.onOpenFile(file);
       fileInput.value = '';
     });
-    const openBtn = el('button', { type: 'button', title: 'Ouvrir un projet enregistré' }, '📂 Ouvrir');
-    openBtn.addEventListener('click', () => fileInput.click());
+    const openBtn = button('Ouvrir', 'Ouvrir un projet enregistré', () => fileInput.click(), '', 'folder-open');
     // Pas de filtre « accept » : sur iPad, les fichiers .kml / .kmz seraient grisés
     // (le système ne connaît pas ces formats). Le format est reconnu d'après le contenu.
     const importInput = el('input', { type: 'file', hidden: '', 'data-import': '' });
@@ -102,20 +105,20 @@ export class Panel {
       if (file) cb.onImportFile(file);
       importInput.value = '';
     });
-    const importBtn = el(
-      'button',
-      { type: 'button', title: 'Ajouter au plan les objets d’un fichier KMZ, KML (Google Earth), GPX ou GeoJSON' },
-      '📥 Importer KMZ…',
+    const importBtn = button(
+      'Importer KMZ…',
+      'Ajouter au plan les objets d’un fichier KMZ, KML (Google Earth), GPX ou GeoJSON',
+      () => importInput.click(),
+      '',
+      'upload',
     );
-    importBtn.addEventListener('click', () => importInput.click());
-    const resetBtn = el('button', { type: 'button', title: 'Effacer les modifications et repartir des données OpenStreetMap' }, '⟲ Repartir de zéro');
-    resetBtn.addEventListener('click', cb.onResetProject);
+    const resetBtn = button('Repartir de zéro', 'Effacer les modifications et repartir des données OpenStreetMap', cb.onResetProject, '', 'rotate-ccw');
     this.projectStatus = el('p', { class: 'status' }, '');
     const projectSection = el(
       'section',
       {},
       el('h2', {}, 'Projet'),
-      el('div', { class: 'buttons' }, saveBtn, openBtn, importBtn, resetBtn),
+      el('div', { class: 'buttons wrap' }, saveBtn, openBtn, importBtn, resetBtn),
       fileInput,
       importInput,
       this.projectStatus,
@@ -153,18 +156,9 @@ export class Panel {
       for (const c of CALQUES.filter((x) => x.group === g)) calqueSection.append(this.calqueRow(c));
     }
 
-    root.append(
-      el(
-        'header',
-        {},
-        el('h1', {}, 'Plan des Pistes ', el('span', {}, 'Editor')),
-        el('p', { class: 'subtitle' }, 'Données, calques et éditeur'),
-      ),
-      stationSection,
-      projectSection,
-      basemapSection,
-      calqueSection,
-    );
+    this.tabs.add({ id: 'projet', label: 'Projet', title: 'Données, enregistrement et import de fichiers', icon: 'folder-open' }, projectSection, stationSection);
+    this.tabs.add({ id: 'calques', label: 'Calques', title: 'Fond de carte, calques, filtres et couleurs', icon: 'layers' }, basemapSection, calqueSection);
+    root.append(this.tabs.root);
 
     // La légende a changé (réglage, ouverture d'un projet) : on met les boutons à jour.
     planMap.onLegendChange(() => this.legendSync.forEach((fn) => fn()));
@@ -223,14 +217,14 @@ export class Panel {
     }
 
     // Nom (ou numéro) affiché ou masqué : par exemple les numéros des canons.
-    const nameBtn = el('button', { type: 'button', class: 'item-btn', title: 'Afficher ou masquer le nom (ou le numéro)' }, '🏷');
+    const nameBtn = button('', 'Afficher ou masquer le nom (ou le numéro)', () => {}, 'item-btn', 'tag');
     nameBtn.addEventListener('click', () => {
       this.planMap.setKindLabelVisible(c.id, item.kind, !this.planMap.isKindLabelVisible(c.id, item.kind));
     });
     if (!hasText) nameBtn.hidden = true;
 
     // Taille de l'icône et du nom de cet élément.
-    const sizeBtn = el('button', { type: 'button', class: 'item-btn', title: 'Taille de l’icône et du nom' }, '↕');
+    const sizeBtn = button('', 'Taille de l’icône et du nom', () => {}, 'item-btn', 'move-vertical');
     const range = el('input', {
       type: 'range',
       min: String(SIZE_MIN),
@@ -239,7 +233,7 @@ export class Panel {
       'aria-label': `Taille : ${item.label}`,
     });
     const out = el('output');
-    const resetBtn = el('button', { type: 'button', class: 'item-btn', title: 'Taille normale' }, '↺');
+    const resetBtn = button('', 'Taille normale', () => {}, 'item-btn', 'rotate-ccw');
     const sizeRow = el('div', { class: 'item-size', hidden: '' }, el('span', {}, 'Taille'), range, out, resetBtn);
     sizeBtn.addEventListener('click', () => {
       sizeRow.hidden = !sizeRow.hidden;

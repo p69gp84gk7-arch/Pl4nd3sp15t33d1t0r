@@ -10,7 +10,7 @@ import type { GeoJSONSource, MapMouseEvent, MapTouchEvent } from 'maplibre-gl';
 import type { ExpressionSpecification } from 'maplibre-gl';
 import type { PlanMap } from '../map/planMap';
 import { FONT_BOLD } from '../map/calques';
-import { bubbleVisible, type OpsState, type OpsStatus, type OpsTarget, STATUS_ORDER, statusOf } from './status';
+import { bubbleVisible, isTracked, type OpsState, type OpsStatus, type OpsTarget, STATUS_ORDER, statusOf } from './status';
 
 const SOURCE = 'ops-bubbles';
 export const BUBBLE_LAYER = 'ops-bubbles';
@@ -116,12 +116,16 @@ export interface BubbleOptions {
   editable: boolean;
   onTap(key: string, point: { x: number; y: number }): void;
   onMove?(key: string, at: [number, number]): void;
+  /** Ramène la position pendant le glissement (par exemple sur le tracé de la piste). */
+  snap?(key: string, at: [number, number]): [number, number];
   /** Impose l'affichage (ou non) des noms, quel que soit le réglage enregistré (écrans). */
   labels?: boolean;
 }
 
 export class BubbleLayer {
   private visible = false;
+  /** Piste sélectionnée dans l'éditeur : sa bulle seule est montrée (et déplaçable). */
+  private focusKey: string | undefined;
   private targets: OpsTarget[] = [];
   private state: OpsState | undefined;
   private drag: { key: string; x: number; y: number; moved: boolean; at?: [number, number] } | undefined;
@@ -171,7 +175,7 @@ export class BubbleLayer {
     map.on('mouseup', () => this.end());
     map.on('touchend', () => this.end());
     map.on('mouseenter', BUBBLE_LAYER, () => {
-      if (!this.visible) return;
+      if (!this.shown) return;
       map.getCanvas().style.cursor = this.opts.editable ? 'grab' : 'pointer';
     });
     map.on('mouseleave', BUBBLE_LAYER, () => {
@@ -184,6 +188,20 @@ export class BubbleLayer {
     this.apply();
   }
 
+  /** Montre seulement la bulle de cette piste quand les autres sont cachées. */
+  setFocus(key: string | undefined): void {
+    if (key === this.focusKey) return;
+    this.focusKey = key;
+    this.apply();
+  }
+
+  /** Les bulles sont-elles à l'écran (toutes, ou celle de la piste sélectionnée) ? */
+  private get shown(): boolean {
+    if (!this.state) return false;
+    if (this.visible) return this.state.show;
+    return !!this.focusKey;
+  }
+
   /** Bulles déplaçables (rubrique « Bulles » de l'éditeur) ou non (onglet Ouverture, écrans). */
   setEditable(on: boolean): void {
     this.opts.editable = on;
@@ -191,7 +209,7 @@ export class BubbleLayer {
 
   /** Vrai si une bulle visible est sous ce point de l'écran. */
   hit(point: { x: number; y: number }): boolean {
-    if (!this.ready || !this.visible || !this.state?.show) return false;
+    if (!this.ready || !this.shown) return false;
     const box: [[number, number], [number, number]] = [
       [point.x - 4, point.y - 4],
       [point.x + 4, point.y + 4],
@@ -215,7 +233,7 @@ export class BubbleLayer {
     if (!this.ready) return;
     const map = this.planMap.map;
     const s = this.state;
-    const show = this.visible && !!s && s.show;
+    const show = this.shown;
     map.setLayoutProperty(BUBBLE_LAYER, 'visibility', show ? 'visible' : 'none');
     if (!s) return;
     const size = s.size;
@@ -239,7 +257,7 @@ export class BubbleLayer {
     const s = this.state;
     if (!s || !this.ready) return;
     const features = this.targets
-      .filter((t) => bubbleVisible(s, t))
+      .filter((t) => (this.visible ? bubbleVisible(s, t) : t.key === this.focusKey && isTracked(s, t)))
       .map((t) => ({
         type: 'Feature' as const,
         properties: { key: t.key, name: t.name, status: statusOf(s, t.key) },
@@ -254,7 +272,7 @@ export class BubbleLayer {
   private start(e: MapMouseEvent | MapTouchEvent): void {
     const f = (e as { features?: { properties: { key?: string } }[] }).features?.[0];
     const key = f?.properties.key;
-    if (!key || !this.visible) return;
+    if (!key || !this.shown) return;
     // Sans cela, la carte bougerait en même temps que la bulle.
     e.preventDefault();
     this.drag = { key, x: e.point.x, y: e.point.y, moved: false };
@@ -265,7 +283,8 @@ export class BubbleLayer {
     if (!d || !this.opts.editable) return;
     if (!d.moved && Math.hypot(e.point.x - d.x, e.point.y - d.y) < 5) return;
     d.moved = true;
-    d.at = [e.lngLat.lng, e.lngLat.lat];
+    const at: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+    d.at = this.opts.snap ? this.opts.snap(d.key, at) : at;
     this.planMap.map.getCanvas().style.cursor = 'grabbing';
     this.setFeatures({ key: d.key, at: d.at });
   }

@@ -1,16 +1,25 @@
 /**
- * Rubrique « Bulles d'ouverture des pistes » du panneau de l'éditeur.
+ * Rubrique « Bulles » du panneau de l'éditeur (bulles d'ouverture des pistes).
  *
- * C'est ici (et seulement ici) que l'on prépare les bulles : on les place en les faisant
- * glisser sur la carte, on règle leur taille, on en ajoute ou on en enlève, et on renomme
- * les pistes ou certains de leurs tronçons. L'onglet « Ouverture des pistes » ne sert
- * ensuite qu'à ouvrir et fermer.
+ * C'est ici que l'on prépare le suivi : on choisit les pistes suivies (on peut en
+ * ajouter ou en retirer), on place leurs bulles en les faisant glisser le long de la
+ * piste, on règle leur taille et on renomme les pistes ou certains de leurs tronçons.
+ * L'onglet « Ouverture des pistes » ne sert ensuite qu'à ouvrir et fermer.
  */
 import type { PlanMap } from '../map/planMap';
 import { button, el } from '../ui/dom';
 import type { BubbleLayer } from './bubbles';
 import type { OpsModel } from './opsModel';
-import { BUBBLE_MAX, BUBBLE_MIN, bubbleVisible, FAMILY_LABELS, type Family, type OpsTarget, targetKey } from './status';
+import {
+  BUBBLE_MAX,
+  BUBBLE_MIN,
+  bubbleVisible,
+  FAMILY_LABELS,
+  type Family,
+  isTracked,
+  type OpsTarget,
+  targetKey,
+} from './status';
 
 export interface BubbleSectionDeps {
   planMap: PlanMap;
@@ -21,8 +30,8 @@ export interface BubbleSectionDeps {
   rename(ids: string[], name: string): void;
   /** Sélectionne un tronçon dans l'éditeur (sa fiche s'ouvre) et centre la carte dessus. */
   select(id: string): void;
-  /** La rubrique s'ouvre ou se ferme : les bulles apparaissent ou disparaissent de la carte. */
-  onOpenChange(open: boolean): void;
+  /** Affiche la rubrique (après un toucher sur une bulle). */
+  reveal(): void;
 }
 
 const plain = (s: string) =>
@@ -33,7 +42,7 @@ const plain = (s: string) =>
 
 export class BubbleSection {
   readonly root: HTMLElement;
-  private details: HTMLDetailsElement;
+  private active = false;
   private list = el('div', { class: 'bub-list' });
   private search = el('input', { type: 'search', placeholder: 'Chercher une piste…', class: 'ops-search' });
   private size = el('input', { type: 'range', min: String(BUBBLE_MIN), max: String(BUBBLE_MAX), step: '0.1' });
@@ -52,16 +61,17 @@ export class BubbleSection {
     this.search.addEventListener('input', () => this.renderList());
 
     const all = (on: boolean) => {
-      for (const t of this.visibleTargets()) if (bubbleVisible(model.state, t) !== on) model.setBubble(t.key, { bubble: on });
+      for (const t of this.visibleTargets())
+        if (isTracked(model.state, t) && bubbleVisible(model.state, t) !== on) model.setBubble(t.key, { bubble: on });
     };
-    this.details = el(
-      'details',
-      { class: 'bub-details' },
-      el('summary', {}, el('h2', {}, '🚦 Bulles d’ouverture des pistes')),
+    this.root = el(
+      'section',
+      { class: 'bub-section' },
+      el('h2', {}, 'Bulles d’ouverture des pistes'),
       el(
         'p',
         { class: 'hint' },
-        'Tant que cette rubrique est ouverte, les bulles sont sur la carte : faites-les glisser pour les placer. Ouvrir et fermer les pistes se fait dans l’onglet « Ouverture des pistes ».',
+        'Tant que cette rubrique est affichée, les bulles des pistes suivies sont sur la carte : faites-les glisser le long de la piste pour les placer. Ouvrir et fermer les pistes se fait dans l’onglet « Ouverture des pistes ».',
       ),
       el('label', { class: 'slider' }, 'Taille ', this.size, this.sizeOut),
       el('label', { class: 'ops-check' }, this.labels, ' Nom des pistes à côté des bulles'),
@@ -70,35 +80,32 @@ export class BubbleSection {
       el(
         'div',
         { class: 'buttons' },
-        button('Toutes les bulles', 'Mettre une bulle sur chaque piste de la liste', () => all(true)),
-        button('Aucune bulle', 'Enlever les bulles de toutes les pistes de la liste', () => all(false)),
+        button('Toutes les bulles', 'Mettre une bulle sur chaque piste suivie de la liste', () => all(true)),
+        button('Aucune bulle', 'Enlever les bulles de toutes les pistes suivies de la liste', () => all(false)),
       ),
       el(
         'p',
         { class: 'hint' },
-        'Case cochée = la piste a une bulle. Changez un nom pour renommer la piste ; donner le nom d’une autre piste y rattache le tronçon.',
+        'Case cochée = la piste a une bulle. Changez un nom pour renommer la piste ; donner le nom d’une autre piste y rattache le tronçon. Les pistes non suivies sont en bas de la liste : « Suivre » les ajoute.',
       ),
       this.list,
     );
-    this.details.addEventListener('toggle', () => {
-      deps.onOpenChange(this.details.open);
-      if (this.details.open) this.render();
-    });
-    this.root = el('section', { class: 'bub-section' }, this.details);
     model.onChange(() => {
-      if (this.details.open) this.render();
+      if (this.active) this.render();
     });
   }
 
-  get isOpen(): boolean {
-    return this.details.open;
+  /** La rubrique est affichée (ses bulles sont alors sur la carte). */
+  setActive(on: boolean): void {
+    this.active = on;
+    if (on) this.render();
   }
 
   /** Montre une piste dans la liste (après un toucher sur sa bulle). */
   focus(key: string): void {
     this.search.value = '';
     this.openKey = key;
-    this.details.open = true;
+    this.deps.reveal();
     this.render();
     this.list.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
@@ -123,26 +130,39 @@ export class BubbleSection {
     const targets = this.visibleTargets();
     this.list.replaceChildren();
     if (!this.model.targets.length) {
-      this.list.append(el('p', { class: 'status' }, 'Aucune piste, luge ou espace ludique sur le plan.'));
+      this.list.append(el('p', { class: 'status' }, 'Aucune piste, luge ou espace ludique du domaine sur le plan.'));
       return;
     }
+    const s = this.model.state;
     for (const fam of ['piste', 'loisir'] as Family[]) {
-      const items = targets.filter((t) => t.named && t.family === fam);
+      const items = targets.filter((t) => isTracked(s, t) && t.family === fam);
       if (!items.length) continue;
       this.list.append(el('h3', {}, FAMILY_LABELS[fam]));
       for (const t of items) this.list.append(this.row(t));
     }
-    const unnamed = targets.filter((t) => !t.named);
-    if (unnamed.length) {
-      const d = el(
-        'details',
-        { class: 'ops-unnamed' },
-        el('summary', {}, `Tronçons sans nom (${unnamed.length}) — donnez-leur un nom pour les suivre`),
-      );
-      if (unnamed.some((t) => t.key === this.openKey)) d.open = true;
-      for (const t of unnamed) d.append(this.row(t));
+    const others = targets.filter((t) => !isTracked(s, t));
+    if (others.length) {
+      const d = el('details', { class: 'ops-unnamed' }, el('summary', {}, `Autres pistes et tronçons, non suivis (${others.length})`));
+      if (others.some((t) => t.key === this.openKey) || this.search.value.trim()) d.open = true;
+      for (const t of others) d.append(this.otherRow(t));
       this.list.append(d);
     }
+  }
+
+  /** Une piste non suivie : un bouton pour l'ajouter au suivi. */
+  private otherRow(t: OpsTarget): HTMLElement {
+    const dot = el('span', { class: 'ops-dot' });
+    dot.style.background = t.color;
+    const add = button('Suivre', 'Ajouter cette piste au suivi de l’ouverture (sa bulle apparaît)', () => {
+      this.openKey = t.key;
+      this.model.setIncluded(t.key, true);
+    }, 'mini add', 'plus');
+    const look = button('', 'Montrer sur la carte (sa fiche s’ouvre)', () => this.deps.select(t.featureIds[0]), 'mini', 'map-pin');
+    return el(
+      'div',
+      { class: 'bub-row', 'data-key': t.key },
+      el('div', { class: 'bub-line' }, dot, el('span', { class: 'bub-other' }, t.name, el('small', {}, ` · ${t.kindLabel}`)), look, add),
+    );
   }
 
   private row(t: OpsTarget): HTMLElement {
@@ -156,13 +176,27 @@ export class BubbleSection {
     name.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') name.blur();
     });
-    const look = button('📍', 'Voir la bulle sur la carte', () => {
-      const at = this.deps.bubbles.positionOf(t.key) ?? t.anchor;
-      const map = this.deps.planMap.map;
-      map.flyTo({ center: at, zoom: Math.max(map.getZoom(), 15), duration: 1000, freezeElevation: true });
-    }, 'mini');
-    const reset = button('↺', 'Remettre la bulle au milieu de la piste', () => this.model.setBubble(t.key, { at: null }), 'mini');
-    const row = el('div', { class: this.openKey === t.key ? 'bub-row focus' : 'bub-row', 'data-key': t.key }, el('div', { class: 'bub-line' }, check, dot, name, look, reset));
+    const look = button(
+      '',
+      'Voir la bulle sur la carte',
+      () => {
+        const at = this.deps.bubbles.positionOf(t.key) ?? t.anchor;
+        const map = this.deps.planMap.map;
+        map.flyTo({ center: at, zoom: Math.max(map.getZoom(), 15), duration: 1000, freezeElevation: true });
+      },
+      'mini',
+      'map-pin',
+    );
+    const reset = button('', 'Remettre la bulle au milieu de la piste', () => this.model.setBubble(t.key, { at: null }), 'mini', 'rotate-ccw');
+    const drop = button('', 'Ne plus suivre cette piste (elle quitte la liste de l’onglet Ouverture)', () => {
+      if (confirm(`Ne plus suivre « ${t.name} » ? Elle ne sera plus dans la liste de l’onglet Ouverture des pistes.`))
+        this.model.setIncluded(t.key, false);
+    }, 'mini', 'x');
+    const row = el(
+      'div',
+      { class: this.openKey === t.key ? 'bub-row focus' : 'bub-row', 'data-key': t.key },
+      el('div', { class: 'bub-line' }, check, dot, name, look, reset, drop),
+    );
 
     // Une piste en plusieurs tronçons : chacun peut être renommé à part.
     if (t.featureIds.length > 1) {
@@ -179,7 +213,7 @@ export class BubbleSection {
             { class: 'bub-line' },
             el('small', {}, `${i + 1}.`),
             input,
-            button('📍', 'Montrer ce tronçon (sa fiche s’ouvre)', () => this.deps.select(id), 'mini'),
+            button('', 'Montrer ce tronçon (sa fiche s’ouvre)', () => this.deps.select(id), 'mini', 'map-pin'),
           ),
         );
       });

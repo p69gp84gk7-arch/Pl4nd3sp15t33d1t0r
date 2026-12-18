@@ -1,3 +1,5 @@
+import { icon, type IconName } from './glyphs';
+
 /** Petit raccourci pour créer un élément HTML avec ses attributs et son contenu. */
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -13,8 +15,16 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return e;
 }
 
-export function button(text: string, title: string, onClick: () => void, cls = ''): HTMLButtonElement {
-  const b = el('button', { type: 'button', title, ...(cls ? { class: cls } : {}) }, text);
+/**
+ * Bouton avec un texte, une bulle d'aide et, en option, un pictogramme devant.
+ * Sans texte, le bouton ne montre que le pictogramme (l'aide sert d'étiquette).
+ */
+export function button(text: string, title: string, onClick: () => void, cls = '', glyph?: IconName): HTMLButtonElement {
+  const b = el('button', { type: 'button', title, ...(cls ? { class: cls } : {}) });
+  if (glyph) b.append(icon(glyph));
+  if (text) b.append(glyph ? el('span', {}, text) : text);
+  else b.setAttribute('aria-label', title);
+  if (glyph && !text) b.classList.add('icon-only');
   b.addEventListener('click', onClick);
   return b;
 }

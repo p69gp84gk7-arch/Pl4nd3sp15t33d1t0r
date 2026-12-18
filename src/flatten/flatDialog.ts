@@ -6,6 +6,7 @@
  * plan des pistes peint. On enregistre ensuite la page en image ou on l'imprime.
  */
 import { dbDelete, dbGet, dbPut } from '../db';
+import { drawGlyph, icon } from '../ui/glyphs';
 import type { PlanMap } from '../map/planMap';
 import { drawPage, type LegendEntry } from './compose';
 import { buildPdf, MM_TO_PT, pdfPixels, safeDpi, tiles, type PdfImage } from './pdf';
@@ -197,11 +198,11 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   const gridSel = el('select', { 'aria-label': 'Points de la grille' });
   for (const [c, r] of GRIDS) gridSel.append(new Option(`${c} × ${r} points`, `${c}x${r}`));
   const deform = el('input', { type: 'checkbox' });
-  const flatten = el('button', { type: 'button' }, '↺ Enlever la déformation');
-  const front = el('button', { type: 'button', title: 'Passer devant les autres vues' }, '⬆ Devant');
-  const back = el('button', { type: 'button', title: 'Passer derrière les autres vues' }, '⬇ Derrière');
-  const reshoot = el('button', { type: 'button', title: 'Reprendre la photo avec le même cadrage (après des modifications du plan)' }, '🔄 Nouvelle photo');
-  const remove = el('button', { type: 'button' }, '🗑 Retirer');
+  const flatten = el('button', { type: 'button' }, icon('rotate-ccw'), 'Enlever la déformation');
+  const front = el('button', { type: 'button', title: 'Passer devant les autres vues' }, icon('arrow-up-to-line'), 'Devant');
+  const back = el('button', { type: 'button', title: 'Passer derrière les autres vues' }, icon('arrow-down-to-line'), 'Derrière');
+  const reshoot = el('button', { type: 'button', title: 'Reprendre la photo avec le même cadrage (après des modifications du plan)' }, icon('camera'), 'Nouvelle photo');
+  const remove = el('button', { type: 'button' }, icon('trash'), 'Retirer');
   const framed = el('input', { type: 'checkbox' });
   const frameShape = el('select', { 'aria-label': 'Forme de l’encart' });
   for (const [id, label] of [
@@ -240,9 +241,9 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   ])
     dpi.append(new Option(label, v));
   const pdfInfo = el('p', { class: 'hint' });
-  const pdf = el('button', { type: 'button', class: 'primary' }, '📄 PDF haute définition');
-  const png = el('button', { type: 'button' }, '💾 Image (PNG)');
-  const print = el('button', { type: 'button' }, '🖨 Imprimer…');
+  const pdf = el('button', { type: 'button', class: 'primary' }, icon('file-text'), 'PDF haute définition');
+  const png = el('button', { type: 'button' }, icon('image-down'), 'Image (PNG)');
+  const print = el('button', { type: 'button' }, icon('printer'), 'Imprimer…');
   const close = el('button', { type: 'button' }, 'Fermer');
 
   const pieceBox = el(
@@ -277,8 +278,8 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     el(
       'div',
       { class: 'compose-orient', role: 'radiogroup', 'aria-label': 'Orientation' },
-      el('label', {}, portrait, ' ▯ Portrait'),
-      el('label', {}, landscape, ' ▭ Paysage'),
+      el('label', {}, portrait, icon('rect-v'), 'Portrait'),
+      el('label', {}, landscape, icon('rect-h'), 'Paysage'),
     ),
     row('Titre', title),
     row('Fond', background),
@@ -382,11 +383,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 15px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('↻', hx, hy + 1);
+    drawGlyph(ctx, 'i:rotate-cw', hx, hy, 15, '#fff', 2.6);
     if (!deform.checked) return;
     const grid = pieceGrid(p);
     ctx.strokeStyle = 'rgba(255, 212, 0, 0.85)';
@@ -419,17 +416,17 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   const renderList = () => {
     pieceList.replaceChildren(
       ...[...s.pieces].reverse().map((p) => {
-        const b = el('button', { type: 'button', class: p === selected ? 'active' : '' }, `${p.frame ? '🔍 ' : ''}${p.name}`);
+        const b = el('button', { type: 'button', class: p === selected ? 'active' : '' }, ...(p.frame ? [icon('search')] : []), p.name);
         b.addEventListener('click', () => select(p));
         return b;
       }),
     );
     addMenu.replaceChildren();
-    const shoot = el('button', { type: 'button' }, '📸 Régler la carte puis photographier…');
+    const shoot = el('button', { type: 'button' }, icon('camera'), 'Régler la carte puis photographier…');
     shoot.addEventListener('click', () => void addFromMap());
     addMenu.append(shoot);
     for (const c of opts.cadrages) {
-      const b = el('button', { type: 'button' }, `${c.view3d ? '⛰' : '🗺'} ${c.name}`);
+      const b = el('button', { type: 'button' }, icon(c.view3d ? 'mountain' : 'map'), c.name);
       b.title = 'Photographier ce cadrage enregistré';
       b.addEventListener('click', () => void addFromCamera(c.name, c, adding === 'inset'));
       addMenu.append(b);
@@ -666,7 +663,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     const inset = adding === 'inset';
     addMenu.hidden = true;
     dialog.hidden = true;
-    const shootBtn = el('button', { type: 'button', class: 'primary' }, '📸 Photographier');
+    const shootBtn = el('button', { type: 'button', class: 'primary' }, icon('camera'), 'Photographier');
     const cancel = el('button', { type: 'button' }, 'Annuler');
     const bar = el(
       'div',

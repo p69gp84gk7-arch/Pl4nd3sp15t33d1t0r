@@ -1,7 +1,9 @@
 /**
- * Barre d'outils posée sur la carte : outils de dessin, annuler / rétablir,
- * et une ligne d'aide qui explique quoi faire.
+ * Barre d'outils verticale, à droite de la carte : de petits boutons à
+ * pictogramme (le nom s'affiche au survol), annuler / rétablir, et une ligne
+ * d'aide en haut de la carte qui explique quoi faire avec l'outil choisi.
  */
+import { icon, type IconName } from '../ui/glyphs';
 import { TOOLS, type Tool } from './editor';
 
 export interface ToolbarCallbacks {
@@ -24,6 +26,7 @@ export class Toolbar {
     bar.className = 'toolbar-buttons';
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'Outils de dessin');
+    bar.setAttribute('aria-orientation', 'vertical');
 
     for (const t of TOOLS) {
       const b = this.button(t.icon, t.label, () => cb.onTool(t.id));
@@ -33,8 +36,8 @@ export class Toolbar {
     }
     const sep = document.createElement('span');
     sep.className = 'toolbar-sep';
-    this.undoBtn = this.button('↶', 'Annuler', cb.onUndo);
-    this.redoBtn = this.button('↷', 'Rétablir', cb.onRedo);
+    this.undoBtn = this.button('undo', 'Annuler', cb.onUndo);
+    this.redoBtn = this.button('redo', 'Rétablir', cb.onRedo);
     bar.append(sep, this.undoBtn, this.redoBtn);
 
     this.hint = document.createElement('div');
@@ -43,25 +46,22 @@ export class Toolbar {
     parent.append(this.root);
   }
 
-  private button(icon: string, label: string, onClick: () => void): HTMLButtonElement {
+  private button(glyph: IconName, label: string, onClick: () => void): HTMLButtonElement {
     const b = document.createElement('button');
     b.type = 'button';
     b.title = label;
     b.setAttribute('aria-label', label);
-    const i = document.createElement('span');
-    i.className = 'tool-icon';
-    i.textContent = icon;
     const l = document.createElement('span');
     l.className = 'tool-label';
     l.textContent = label;
-    b.append(i, l);
+    b.append(icon(glyph, 20), l);
     b.addEventListener('click', onClick);
     return b;
   }
 
   setTool(tool: Tool): void {
     for (const [id, b] of this.buttons) b.classList.toggle('active', id === tool.id);
-    this.setHint(tool.hint);
+    this.setHint(`${tool.label} — ${tool.hint}`);
   }
 
   setHint(text: string): void {

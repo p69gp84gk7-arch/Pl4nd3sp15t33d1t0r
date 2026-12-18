@@ -3,6 +3,7 @@
  * et mentions obligatoires. Sert à l'écran, à l'image PNG, à l'impression et
  * au PDF (où la page est dessinée morceau par morceau).
  */
+import { drawGlyph } from '../ui/glyphs';
 import { pageAspect, pieceHeight, type ComposeSettings, type Piece } from './page';
 
 /** Une ligne de la légende dessinée sur la page. */
@@ -178,12 +179,7 @@ function drawLegend(ctx: CanvasRenderingContext2D, s: ComposeSettings, entries: 
       ctx.arc(ex + size * 0.7, ey, size * 0.65, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.textAlign = 'center';
-      ctx.font = `400 ${size * 0.8}px ${FONT}`;
-      ctx.fillText(e.icon, ex + size * 0.7, ey + size * 0.05);
-      ctx.font = `400 ${size}px ${FONT}`;
-      ctx.textAlign = 'left';
+      drawGlyph(ctx, e.icon, ex + size * 0.7, ey, size * 0.85, '#fff', 2.4);
     } else {
       ctx.beginPath();
       ctx.moveTo(ex, ey);

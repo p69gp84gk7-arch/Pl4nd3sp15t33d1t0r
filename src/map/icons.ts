@@ -4,6 +4,7 @@
  */
 import type { Map as MlMap } from 'maplibre-gl';
 import { EQUIPMENT, FUN_ZONES, POI_CATEGORIES } from '../osm/categories';
+import { drawGlyph } from '../ui/glyphs';
 
 const SIZE = 64;
 
@@ -27,12 +28,7 @@ export function drawPoiIcon(color: string, symbol: string): ImageData {
   ctx.lineWidth = 4;
   ctx.strokeStyle = '#ffffff';
   ctx.stroke();
-  const fontSize = symbol.length >= 3 ? 20 : symbol.length === 2 ? 26 : 32;
-  ctx.font = `bold ${fontSize}px "Segoe UI Symbol", "Noto Color Emoji", "Apple Color Emoji", sans-serif`;
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(symbol, SIZE / 2, SIZE / 2 + 2);
+  drawGlyph(ctx, symbol, SIZE / 2, SIZE / 2, 36, '#ffffff', 2.4);
   return ctx.getImageData(0, 0, SIZE, SIZE);
 }
 
@@ -60,11 +56,7 @@ export function drawBadge(color: string, symbol: string): ImageData {
   ctx.arc(S / 2, S / 2, r - 6, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
-  ctx.font = `${symbol.length > 2 ? 34 : 52}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Segoe UI Symbol", sans-serif`;
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(symbol, S / 2, S / 2 + 3);
+  drawGlyph(ctx, symbol, S / 2, S / 2, 54, '#ffffff', 2.2);
   return ctx.getImageData(0, 0, S, S);
 }
 

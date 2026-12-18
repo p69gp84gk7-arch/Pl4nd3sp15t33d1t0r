@@ -1,10 +1,13 @@
 /**
- * Le bandeau latéral de l'onglet « Ouverture des pistes » :
- * liste des pistes et de leur statut, bulles, registre, écrans de diffusion, tableur.
+ * Le panneau de gauche de l'onglet « Ouverture des pistes », en sous-onglets :
+ * « Pistes » (statuts et derniers événements du registre), « Écrans » (diffusion)
+ * et « Tableur » (Google Sheet).
  */
 import type { PlanMap } from '../map/planMap';
 import type { Cadrage } from '../ui/viewSection';
 import { button, el } from '../ui/dom';
+import { icon } from '../ui/glyphs';
+import { SubTabs } from '../ui/subTabs';
 import { type BubbleLayer, statusImg } from './bubbles';
 import type { OpsModel } from './opsModel';
 import { isSheetUrl } from './sheet';
@@ -29,9 +32,6 @@ export interface OpsPanelDeps {
   bubbles: BubbleLayer;
   stationId(): string;
   stationName(): string;
-  /** Domaines dont on peut gérer l'ouverture (choisis en haut du bandeau). */
-  domains(): { id: string; name: string }[];
-  onDomain(id: string): void;
   cadrages(): Cadrage[];
   /** Envoie le plan au tableur pour les écrans sur d'autres appareils ; renvoie un message. */
   publishPlan(): Promise<string>;
@@ -61,10 +61,10 @@ export class OpsPanel {
   private search = el('input', { type: 'search', placeholder: 'Chercher une piste…', class: 'ops-search' });
   private openKey: string | undefined;
   private logList = el('div', { class: 'ops-log' });
-  private domain = el('select', { class: 'ops-domain', 'aria-label': 'Domaine skiable' });
   private screenList = el('div', { class: 'ops-screens' });
   private syncStatus = el('p', { class: 'status' });
-  private title = el('p', { class: 'subtitle' });
+  private title = el('p', { class: 'ops-date' });
+  readonly tabs = new SubTabs('Rubriques de l’ouverture des pistes', 'plan-des-pistes:rubrique-ouverture');
   private screenOpts: { bubbles: boolean; labels: boolean; list: boolean; back: number };
 
   constructor(
@@ -80,21 +80,10 @@ export class OpsPanel {
     }
     this.screenOpts = { bubbles: true, labels: false, list: true, back: 60, ...saved };
 
-    for (const d of deps.domains()) this.domain.append(el('option', { value: d.id }, d.name));
-    this.domain.addEventListener('change', () => deps.onDomain(this.domain.value));
-    root.append(
-      el(
-        'header',
-        {},
-        el('h1', {}, 'Ouverture ', el('span', {}, 'des pistes')),
-        el('label', { class: 'ops-domain-row' }, 'Domaine ', this.domain),
-        this.title,
-      ),
-      this.statusSection(),
-      this.logSection(),
-      this.screenSection(),
-      this.sheetSection(),
-    );
+    this.tabs.add({ id: 'pistes', label: 'Pistes', title: 'Ouvrir et fermer les pistes, registre', icon: 'list' }, this.statusSection(), this.logSection());
+    this.tabs.add({ id: 'ecrans', label: 'Écrans', title: 'Écrans de diffusion', icon: 'monitor' }, this.screenSection());
+    this.tabs.add({ id: 'tableur', label: 'Tableur', title: 'Registre dans un tableur Google Sheet', icon: 'sheet' }, this.sheetSection());
+    root.append(this.tabs.root);
     model.onChange(() => this.render());
     model.onLog(() => void this.renderLog());
     model.onSync(() => (this.syncStatus.textContent = model.syncStatus));
@@ -129,7 +118,8 @@ export class OpsPanel {
     return el(
       'section',
       {},
-      el('h2', {}, 'Pistes et espaces'),
+      this.title,
+      el('h2', {}, 'Pistes suivies'),
       this.counts,
       el('label', { class: 'ops-who' }, 'Opérateur ', who),
       this.search,
@@ -139,7 +129,7 @@ export class OpsPanel {
       el(
         'p',
         { class: 'hint' },
-        'Touchez une bulle sur la carte pour changer le statut. Pour placer les bulles, régler leur taille, en ajouter ou renommer des tronçons : onglet Éditeur → « Bulles d’ouverture des pistes ».',
+        'Touchez une bulle sur la carte pour changer le statut. Pour ajouter une piste à la liste, placer les bulles ou renommer des tronçons : onglet Éditeur → rubrique « Bulles » (ou touchez la piste dans l’éditeur : « Suivre l’ouverture »).',
       ),
     );
   }
@@ -150,8 +140,8 @@ export class OpsPanel {
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
       .trim();
-    if (!q) return this.model.targets;
-    return this.model.targets.filter((t) =>
+    if (!q) return this.model.tracked;
+    return this.model.tracked.filter((t) =>
       `${t.name} ${t.kindLabel}`
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -164,14 +154,14 @@ export class OpsPanel {
   showInList(key: string): void {
     this.search.value = '';
     this.openKey = key;
+    this.tabs.show('pistes');
     this.renderList();
     this.list.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 
   private render(): void {
-    this.domain.value = this.deps.stationId();
     this.title.textContent = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-    const c = countStatuses(this.model.state, this.model.targets.filter((t) => t.named));
+    const c = countStatuses(this.model.state, this.model.tracked);
     this.counts.replaceChildren(
       ...STATUS_ORDER.map((s) => el('span', { class: 'ops-count', title: STATUSES[s].label }, statusImg(s, 18), ` ${c[s]}`)),
     );
@@ -182,27 +172,21 @@ export class OpsPanel {
   private renderList(): void {
     const targets = this.visibleTargets();
     this.list.replaceChildren();
-    if (this.model.targets.length === 0) {
+    if (this.model.tracked.length === 0) {
       this.list.append(
-        el('p', { class: 'status' }, 'Aucune piste sur le plan pour l’instant. Les pistes, pistes de luge et espaces ludiques de l’éditeur apparaîtront ici.'),
+        el(
+          'p',
+          { class: 'status' },
+          'Aucune piste suivie pour l’instant. Les pistes du domaine qui ont un nom apparaissent ici ; les autres s’ajoutent depuis l’éditeur.',
+        ),
       );
       return;
     }
-    const groups: [string, OpsTarget[]][] = (['piste', 'loisir'] as Family[]).map((f) => [
-      FAMILY_LABELS[f],
-      targets.filter((t) => t.named && t.family === f),
-    ]);
-    const unnamed = targets.filter((t) => !t.named);
-    for (const [label, items] of groups) {
+    for (const f of ['piste', 'loisir'] as Family[]) {
+      const items = targets.filter((t) => t.family === f);
       if (!items.length) continue;
-      this.list.append(el('h3', {}, label));
+      this.list.append(el('h3', {}, FAMILY_LABELS[f]));
       for (const t of items) this.list.append(this.row(t));
-    }
-    if (unnamed.length) {
-      const d = el('details', { class: 'ops-unnamed' }, el('summary', {}, `Tronçons sans nom (${unnamed.length})`));
-      if (unnamed.some((t) => t.key === this.openKey)) d.open = true;
-      for (const t of unnamed) d.append(this.row(t));
-      this.list.append(d);
     }
   }
 
@@ -248,24 +232,36 @@ export class OpsPanel {
       el('p', { class: 'hint' }, `${t.kindLabel} · ${t.featureIds.length} tronçon${t.featureIds.length > 1 ? 's' : ''}`),
       choices,
       note,
-      el('div', { class: 'buttons' }, button('📍 Voir sur la carte', 'Centrer la carte sur cette piste', look)),
+      el('div', { class: 'buttons' }, button('Voir sur la carte', 'Centrer la carte sur cette piste', look, '', 'map-pin')),
     );
   }
 
   // ---------- Registre ----------
 
   private logSection(): HTMLElement {
-    const open = button('📒 Ouvrir le registre', 'Afficher tout le registre dans une autre page (filtres, impression, CSV)', () => {
-      const u = new URL(location.href);
-      u.search = `?registre=${encodeURIComponent(this.deps.stationId())}`;
-      u.hash = '';
-      window.open(u.toString(), '_blank');
-    }, 'primary wide');
-    const exportDay = button('⤓ Registre du jour (CSV)', 'Télécharger le registre d’aujourd’hui, lisible par Excel', async () => {
-      const day = dayOf(Date.now());
-      const list = (await this.model.entries()).filter((e) => dayOf(e.t) === day);
-      download(`registre-${this.deps.stationId()}-${day}.csv`, logToCsv(list), 'text/csv;charset=utf-8');
-    });
+    const open = button(
+      'Ouvrir le registre',
+      'Afficher tout le registre dans une autre page (filtres, impression, CSV)',
+      () => {
+        const u = new URL(location.href);
+        u.search = `?registre=${encodeURIComponent(this.deps.stationId())}`;
+        u.hash = '';
+        window.open(u.toString(), '_blank');
+      },
+      'primary wide',
+      'book-open',
+    );
+    const exportDay = button(
+      'Registre du jour (CSV)',
+      'Télécharger le registre d’aujourd’hui, lisible par Excel',
+      async () => {
+        const day = dayOf(Date.now());
+        const list = (await this.model.entries()).filter((e) => dayOf(e.t) === day);
+        download(`registre-${this.deps.stationId()}-${day}.csv`, logToCsv(list), 'text/csv;charset=utf-8');
+      },
+      '',
+      'download',
+    );
     return el(
       'section',
       {},
@@ -303,14 +299,17 @@ export class OpsPanel {
           : e.from || e.to
             ? `${ACTION_LABELS[e.action]} : ${e.from ?? ''} → ${e.to ?? ''}`
             : ACTION_LABELS[e.action];
-    const icon = e.action === 'status' && e.to && e.to in STATUSES ? statusImg(e.to as OpsStatus, 16) : el('span', { class: 'ops-log-icon' }, e.action === 'note' ? '✎' : '🛠');
+    const mark =
+      e.action === 'status' && e.to && e.to in STATUSES
+        ? statusImg(e.to as OpsStatus, 16)
+        : el('span', { class: 'ops-log-icon' }, icon(e.action === 'note' ? 'pencil' : 'wrench', 14));
     return el(
       'div',
       { class: 'ops-log-line' },
       el('time', {}, hhmm(e.t)),
-      icon,
+      mark,
       el('span', {}, el('strong', {}, e.name), ` ${what}`, e.note ? ` (${e.note})` : '', e.who ? el('small', {}, ` — ${e.who}`) : ''),
-      e.synced ? '' : this.model.sheet ? el('small', { class: 'ops-pending', title: 'Pas encore envoyé au tableur' }, '⏳') : '',
+      e.synced ? '' : this.model.sheet ? el('small', { class: 'ops-pending', title: 'Pas encore envoyé au tableur' }, icon('hourglass', 13)) : '',
     );
   }
 
@@ -347,7 +346,7 @@ export class OpsPanel {
       el(
         'p',
         { class: 'hint' },
-        'Chaque cadrage enregistré (onglet Éditeur → Vue et ambiance) peut s’afficher en plein écran avec sa propre adresse, interactif, et mis à jour tout seul.',
+        'Chaque cadrage enregistré (onglet Éditeur → rubrique « Vue ») peut s’afficher en plein écran avec sa propre adresse, interactif, et mis à jour tout seul.',
       ),
       opt('Bulles de statut', 'bubbles'),
       opt('Nom des pistes', 'labels'),
@@ -357,7 +356,7 @@ export class OpsPanel {
       el(
         'p',
         { class: 'hint' },
-        'Sur cet appareil (second écran branché à l’ordinateur), l’écran suit les changements instantanément. Sur un autre appareil, reliez d’abord un tableur Google Sheet (ci-dessous) et publiez le plan.',
+        'Sur cet appareil (second écran branché à l’ordinateur), l’écran suit les changements instantanément. Sur un autre appareil, reliez d’abord un tableur Google Sheet (rubrique « Tableur ») et publiez le plan.',
       ),
     );
   }
@@ -387,21 +386,27 @@ export class OpsPanel {
           camera: v.camera(),
           ...(this.model.sheet ? { sheet: this.model.sheet.url } : {}),
         });
-      const copy = button('🔗', 'Copier l’adresse de cet écran', async () => {
-        const u = url();
-        try {
-          await navigator.clipboard.writeText(u);
-          copy.textContent = '✔';
-        } catch {
-          prompt('Adresse de l’écran :', u);
-        }
-        setTimeout(() => (copy.textContent = '🔗'), 1500);
-      }, 'mini');
+      const copy = button(
+        '',
+        'Copier l’adresse de cet écran',
+        async () => {
+          const u = url();
+          try {
+            await navigator.clipboard.writeText(u);
+            copy.replaceChildren(icon('check'));
+          } catch {
+            prompt('Adresse de l’écran :', u);
+          }
+          setTimeout(() => copy.replaceChildren(icon('link')), 1500);
+        },
+        'mini',
+        'link',
+      );
       this.screenList.append(
         el(
           'div',
           { class: 'cadrage' },
-          button(`📺 ${v.name}`, 'Ouvrir cet écran dans une nouvelle fenêtre', () => window.open(url(), '_blank'), 'cadrage-go'),
+          button(v.name, 'Ouvrir cet écran dans une nouvelle fenêtre', () => window.open(url(), '_blank'), 'cadrage-go', 'monitor'),
           copy,
         ),
       );
@@ -431,15 +436,21 @@ export class OpsPanel {
       this.renderScreens();
     });
     const send = button('Envoyer maintenant', 'Envoyer tout de suite le registre et l’état des pistes', () => void this.model.syncNow());
-    const publish = button('📤 Publier le plan pour les écrans', 'Envoyer le plan (tracés, style, cadrages) au tableur, pour les écrans sur d’autres appareils', async () => {
-      publish.disabled = true;
-      this.syncStatus.textContent = 'Publication du plan…';
-      try {
-        this.syncStatus.textContent = await this.deps.publishPlan();
-      } finally {
-        publish.disabled = false;
-      }
-    });
+    const publish = button(
+      'Publier le plan pour les écrans',
+      'Envoyer le plan (tracés, style, cadrages) au tableur, pour les écrans sur d’autres appareils',
+      async () => {
+        publish.disabled = true;
+        this.syncStatus.textContent = 'Publication du plan…';
+        try {
+          this.syncStatus.textContent = await this.deps.publishPlan();
+        } finally {
+          publish.disabled = false;
+        }
+      },
+      '',
+      'send',
+    );
     const help = el('a', { href: SHEET_HELP, target: '_blank', rel: 'noopener' }, 'Comment créer le tableur (5 minutes)');
     this.syncStatus.textContent = this.model.sheet ? 'Tableur relié.' : '';
     return el(
