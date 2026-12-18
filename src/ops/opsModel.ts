@@ -150,6 +150,19 @@ export class OpsModel {
     this.touch(Date.now());
   }
 
+  /**
+   * Une piste a changé de nom dans l'éditeur : son statut, sa remarque et sa bulle la suivent
+   * (sauf si le nouveau nom est celui d'une piste déjà suivie : elle rejoint alors cette piste).
+   */
+  renameKey(oldKey: string, newKey: string): void {
+    if (this.readOnly || oldKey === newKey) return;
+    const cur = this.state.targets[oldKey];
+    if (!cur) return;
+    if (!this.state.targets[newKey]) this.state.targets[newKey] = cur;
+    delete this.state.targets[oldKey];
+    this.touch(Date.now());
+  }
+
   setDisplay(patch: Partial<Pick<OpsState, 'size' | 'labels' | 'show'>>): void {
     if (this.readOnly) return;
     Object.assign(this.state, patch);

@@ -74,12 +74,8 @@ export class StatusCard {
       const more = el(
         'div',
         { class: 'buttons' },
-        button('☰ Dans la liste', 'Ouvrir cette piste dans la liste (remarque, bulle…)', () => {
+        button('☰ Dans la liste', 'Ouvrir cette piste dans la liste (remarque…)', () => {
           this.opts.onShowInList?.(key);
-          this.close();
-        }),
-        button('Masquer la bulle', 'Retirer cette bulle de la carte (on peut la remettre depuis la liste)', () => {
-          this.model.setBubble(key, { bubble: false });
           this.close();
         }),
       );

@@ -20,6 +20,7 @@ import { OpsModel } from './ops/opsModel';
 import { BubbleLayer } from './ops/bubbles';
 import { StatusCard } from './ops/statusCard';
 import { OpsPanel } from './ops/opsPanel';
+import { BubbleSection } from './ops/bubbleSection';
 import { packPlan, sheetPost } from './ops/sheet';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
@@ -281,11 +282,38 @@ const card: StatusCard = new StatusCard(mapEl, opsModel, {
   readOnly: false,
   onShowInList: (key) => opsPanel.showInList(key),
 });
+// Dans l'éditeur, les bulles se placent (rubrique « Bulles ») ; dans l'onglet Ouverture, on les touche pour changer le statut.
 const bubbles = new BubbleLayer(planMap, {
-  editable: true,
-  onTap: (key, point) => card.open(key, point),
+  editable: false,
+  onTap: (key, point) => (document.body.classList.contains('mode-ops') ? card.open(key, point) : bubbleSection.focus(key)),
   onMove: (key, at) => opsModel.setBubble(key, { at }),
 });
+const bubbleSection: BubbleSection = new BubbleSection(opsModel, {
+  planMap,
+  bubbles,
+  nameOf: (id) => store.get(id)?.properties.name,
+  rename(ids, name) {
+    const list = ids.flatMap((id) => {
+      const f = store.get(id);
+      if (!f || (f.properties.name ?? '') === name) return [];
+      const properties = { ...f.properties };
+      if (name) properties.name = name;
+      else delete properties.name;
+      return [{ id, after: { ...f, properties } }];
+    });
+    store.batch(list);
+  },
+  select(id) {
+    editor.select(id);
+    const f = store.get(id);
+    if (f) fitTo([f]);
+  },
+  onOpenChange(open) {
+    if (!document.body.classList.contains('mode-ops')) bubbles.setVisible(open);
+  },
+});
+viewSection.root.after(bubbleSection.root);
+editor.blockPoint = (p) => bubbles.hit(p);
 const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
   planMap,
   bubbles,
@@ -350,10 +378,11 @@ function setMode(mode: Mode): void {
     card.close();
   }
   editor.active = !ops;
+  bubbles.setEditable(!ops);
   document.body.classList.toggle('mode-ops', ops);
   document.getElementById('panel')!.hidden = ops;
   document.getElementById('ops-panel')!.hidden = !ops;
-  bubbles.setVisible(ops);
+  bubbles.setVisible(ops || bubbleSection.isOpen);
   planMap.map.resize();
 }
 const startOps = localStorage.getItem(MODE_KEY) === 'ops';
