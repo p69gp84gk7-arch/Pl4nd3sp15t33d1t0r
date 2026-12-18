@@ -24,7 +24,8 @@ import {
   type OpsStatus,
   type OpsTarget,
   opsTargets,
-  STATUSES,
+  EXTRA_MAX,
+  statusLabel,
   statusOf,
   targetKey,
   trackedTargets,
@@ -184,6 +185,46 @@ export class OpsModel {
     this.touch(Date.now());
   }
 
+  /** Bulle `idx` déplacée (0 = la principale, 1… = les pastilles supplémentaires). */
+  moveBubble(key: string, idx: number, at: [number, number]): void {
+    if (idx === 0) return this.setBubble(key, { at });
+    const cur = this.state.targets[key];
+    if (this.readOnly || !cur?.extra?.[idx - 1]) return;
+    const extra = [...cur.extra];
+    extra[idx - 1] = at;
+    this.state.targets[key] = { ...cur, extra };
+    this.touch(Date.now());
+  }
+
+  /** Ajoute une pastille sur la piste (à l'endroit donné). Faux s'il y en a déjà trop. */
+  addExtra(key: string, at: [number, number]): boolean {
+    if (this.readOnly) return false;
+    const cur = this.state.targets[key] ?? { status: statusOf(this.state, key), since: 0 };
+    const extra = [...(cur.extra ?? [])];
+    if (extra.length >= EXTRA_MAX) return false;
+    extra.push(at);
+    this.state.targets[key] = { ...cur, extra };
+    this.touch(Date.now());
+    return true;
+  }
+
+  /** Enlève la dernière pastille supplémentaire (ou toutes avec `all`). */
+  removeExtra(key: string, all = false): void {
+    const cur = this.state.targets[key];
+    if (this.readOnly || !cur?.extra?.length) return;
+    const extra = all ? [] : cur.extra.slice(0, -1);
+    const next = { ...cur };
+    if (extra.length) next.extra = extra;
+    else delete next.extra;
+    this.state.targets[key] = next;
+    this.touch(Date.now());
+  }
+
+  /** Nombre de bulles de la piste (la principale et les supplémentaires). */
+  bubbleCount(key: string): number {
+    return 1 + (this.state.targets[key]?.extra?.length ?? 0);
+  }
+
   /**
    * Une piste a changé de nom dans l'éditeur : son statut, sa remarque et sa bulle la suivent
    * (sauf si le nouveau nom est celui d'une piste déjà suivie : elle rejoint alors cette piste).
@@ -301,7 +342,8 @@ export class OpsModel {
         return {
           name: t.name,
           type: t.kindLabel,
-          status: STATUSES[statusOf(this.state, t.key)].label,
+          sector: t.sector ?? '',
+          status: statusLabel(statusOf(this.state, t.key), t.family),
           since: time(st?.since ?? 0),
           note: st?.note ?? '',
         };

@@ -1,7 +1,7 @@
 /**
  * Remontées mécaniques et canons à neige en 3D, posés sur le relief LiDAR de l'IGN :
  * pylônes avec leur traverse, câbles montant et descendant (avec un léger « ventre »),
- * sièges ou cabines, gares avec toit, et canons à neige (ventilateur ou perche).
+ * sièges ou cabines, gares avec toit, et canons à neige (perches avec leur matelas rouge).
  *
  * Les pylônes sont les sommets du tracé de la remontée ; leur hauteur est celle
  * saisie dans la fiche, sinon celle d'OpenStreetMap, sinon une valeur typique.
@@ -154,7 +154,7 @@ const WALL_COLOR = '#8a7461';
 const ROOF_COLOR = '#5b3a29';
 const CHAIR_COLOR = '#c62828';
 const CABIN_COLOR = '#1565c0';
-const CANNON_COLOR = '#f9a825';
+const MATTRESS_COLOR = '#d32f2f';
 const MAST_COLOR = '#90a4ae';
 
 /** Prisme triangulaire (toit à deux pans) sur un carré unité, faîtage dans l'axe x. */
@@ -202,12 +202,11 @@ export class Lifts3DLayer implements CustomLayerInterface {
   private roofMat = new THREE.MeshLambertMaterial({ color: ROOF_COLOR });
   private chairMat = new THREE.MeshLambertMaterial({ color: CHAIR_COLOR });
   private cabinMat = new THREE.MeshLambertMaterial({ color: CABIN_COLOR });
-  private cannonMat = new THREE.MeshLambertMaterial({ color: CANNON_COLOR });
+  private mattressMat = new THREE.MeshLambertMaterial({ color: MATTRESS_COLOR });
   private mastMat = new THREE.MeshLambertMaterial({ color: MAST_COLOR });
   private boxGeom = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5);
   private roofGeom = roofGeometry();
   private postGeom = uprightCylinder(6);
-  private fanGeom = new THREE.CylinderGeometry(1, 0.8, 1, 12).rotateZ(Math.PI / 2);
   private objects: THREE.Object3D[] = [];
   private lineMats = [this.cableMat, this.pylonMat, this.armMat];
   private size = new THREE.Vector2();
@@ -300,7 +299,7 @@ export class Lifts3DLayer implements CustomLayerInterface {
     const chairs: THREE.Matrix4[] = [];
     const cabins: THREE.Matrix4[] = [];
     const masts: THREE.Matrix4[] = [];
-    const fans: THREE.Matrix4[] = [];
+    const mattresses: THREE.Matrix4[] = [];
     const m = () => new THREE.Matrix4();
 
     for (const l of this.lifts) {
@@ -361,38 +360,29 @@ export class Lifts3DLayer implements CustomLayerInterface {
       }
     }
 
-    // Canons à neige : mât + ventilateur (canon) ou longue perche inclinée (perche).
+    // Canons à neige : ce sont des perches. Une longue perche fine, inclinée, et à sa base
+    // un matelas de protection rouge (plus haut que large) qui fait un cinquième de la perche.
     this.cannons.forEach((c, k) => {
       const ground = this.ready.get(this.cannonCell(c));
       if (!ground) return;
       const [x, y] = frame.fromLngLat(c.coord[0], c.coord[1]);
       const z0 = ground(c.coord[0], c.coord[1]) * ex;
       const turn = ((k * 137.5) % 360) * (Math.PI / 180); // orientation variée mais stable
-      if (c.kind === 'snow_lance') {
-        const h = c.height ?? 9;
-        masts.push(
-          m()
-            .makeTranslation(x, y, z0)
-            .multiply(m().makeRotationZ(turn))
-            .multiply(m().makeRotationY(0.35))
-            .multiply(m().makeScale(0.09, 0.09, h)),
-        );
-        fans.push(
-          m()
-            .makeTranslation(x + Math.cos(turn) * Math.sin(0.35) * h, y + Math.sin(turn) * Math.sin(0.35) * h, z0 + Math.cos(0.35) * h)
-            .multiply(m().makeScale(0.5, 0.25, 0.25)),
-        );
-      } else {
-        const h = c.height ?? 3.5;
-        masts.push(m().makeTranslation(x, y, z0).multiply(m().makeScale(0.15, 0.15, h)));
-        fans.push(
-          m()
-            .makeTranslation(x, y, z0 + h + 0.4)
-            .multiply(m().makeRotationZ(turn))
-            .multiply(m().makeRotationY(-0.45))
-            .multiply(m().makeScale(1.6, 0.75, 0.75)),
-        );
-      }
+      const h = c.height ?? 9;
+      masts.push(
+        m()
+          .makeTranslation(x, y, z0)
+          .multiply(m().makeRotationZ(turn))
+          .multiply(m().makeRotationY(0.3))
+          .multiply(m().makeScale(0.12, 0.12, h)),
+      );
+      const pad = h / 5;
+      mattresses.push(
+        m()
+          .makeTranslation(x, y, z0 - 0.05)
+          .multiply(m().makeRotationZ(turn))
+          .multiply(m().makeScale(pad * 0.5, pad * 0.4, pad)),
+      );
     });
 
     if (cable.length) this.addLines(cable, this.cableMat);
@@ -403,7 +393,7 @@ export class Lifts3DLayer implements CustomLayerInterface {
     this.addInstances(this.boxGeom, this.chairMat, chairs);
     this.addInstances(this.boxGeom, this.cabinMat, cabins);
     this.addInstances(this.postGeom, this.mastMat, masts);
-    this.addInstances(this.fanGeom, this.cannonMat, fans);
+    this.addInstances(this.boxGeom, this.mattressMat, mattresses);
     this.map?.triggerRepaint();
   }
 

@@ -8,6 +8,8 @@ type Tags = Record<string, string | undefined>;
 /** Niveaux de difficulté des pistes alpines (convention française). */
 export const PISTE_DIFFICULTIES = {
   verte: { label: 'Verte', color: '#2e9e44' },
+  /** Espace débutant : compté comme une piste verte, signalé par une pastille. */
+  debutant: { label: 'Espace débutant', color: '#43a047' },
   bleue: { label: 'Bleue', color: '#1f6fd1' },
   rouge: { label: 'Rouge', color: '#d62828' },
   noire: { label: 'Noire', color: '#111111' },
@@ -87,6 +89,37 @@ export const LIFT_TYPES = {
   other: { label: 'Autre remontée', dashed: false },
 } as const;
 export type LiftType = keyof typeof LIFT_TYPES;
+
+/** Familles de remontées, pour ranger les listes (télécabines, télésièges, téléskis…). */
+export const LIFT_GROUPS = {
+  telecabine: { label: 'Télécabines et téléphériques', short: 'Télécabine', icon: 'i:gondola' },
+  telesiege: { label: 'Télésièges', short: 'Télésiège', icon: 'i:chair-lift' },
+  teleski: { label: 'Téléskis', short: 'Téléski', icon: 'i:drag-lift' },
+  tapis: { label: 'Tapis et fils neige', short: 'Tapis', icon: 'i:carpet' },
+  autre: { label: 'Autres remontées', short: 'Remontée', icon: 'i:cable-car' },
+} as const;
+export type LiftGroup = keyof typeof LIFT_GROUPS;
+
+export function liftGroupOf(kind: string): LiftGroup {
+  switch (kind) {
+    case 'cable_car':
+    case 'gondola':
+    case 'mixed_lift':
+      return 'telecabine';
+    case 'chair_lift':
+      return 'telesiege';
+    case 'drag_lift':
+    case 't_bar':
+    case 'j_bar':
+    case 'platter':
+      return 'teleski';
+    case 'rope_tow':
+    case 'magic_carpet':
+      return 'tapis';
+    default:
+      return 'autre';
+  }
+}
 
 export function liftTypeFromOsm(value: string | undefined): LiftType {
   const v = (value ?? '').replace('-', '_');

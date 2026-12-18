@@ -34,7 +34,9 @@ import {
   type PieceCamera,
 } from './page';
 import { PieceRenderer } from './pieceRenderer';
+import { LngLat } from 'maplibre-gl';
 import { presetGrid, warpPoint } from './warp';
+import { orderAcross, panoramaLayout, type SectorBox, splitDomain, viewBox } from './sectorsPreset';
 
 export type { ComposeSettings } from './page';
 
@@ -52,6 +54,9 @@ export interface ComposeOptions {
   beforeCapture?: () => void;
   /** Les éléments affichés sur le plan, pour la légende de la page. */
   legend?: () => LegendEntry[];
+  /** Secteurs dessinés sur le plan, et emprise du domaine (pour « Plan des secteurs »). */
+  sectors?: () => SectorBox[];
+  domain?: SectorBox['bbox'] | undefined;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: (Node | string)[]) {
@@ -425,6 +430,12 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     const shoot = el('button', { type: 'button' }, icon('camera'), 'Régler la carte puis photographier…');
     shoot.addEventListener('click', () => void addFromMap());
     addMenu.append(shoot);
+    if (adding !== 'inset' && (opts.sectors || opts.domain)) {
+      const preset = el('button', { type: 'button' }, icon('frame'), 'Plan des secteurs (tous côte à côte)…');
+      preset.title = 'Une vue 3D par secteur, posées côte à côte en éventail, comme le plan des pistes peint';
+      preset.addEventListener('click', () => void addSectorsPlan());
+      addMenu.append(preset);
+    }
     for (const c of opts.cadrages) {
       const b = el('button', { type: 'button' }, icon(c.view3d ? 'mountain' : 'map'), c.name);
       b.title = 'Photographier ce cadrage enregistré';
@@ -656,6 +667,58 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       wait.remove();
     }
     redraw();
+  };
+
+  /**
+   * « Plan des secteurs » : chaque secteur photographié en vue 3D inclinée, depuis la même
+   * direction, puis les vues posées côte à côte sur une page en paysage (à ajuster ensuite).
+   */
+  const addSectorsPlan = async () => {
+    addMenu.hidden = true;
+    const answer = prompt(
+      'Vers où regarde-t-on le domaine ? N, NE, E, SE, S, SO, O ou NO.\n(« S » : on regarde vers le sud, les sommets au fond, comme sur beaucoup de plans des pistes des Pyrénées.)',
+      'S',
+    );
+    if (answer === null) return;
+    const dirs: Record<string, number> = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SO: 225, SW: 225, O: 270, W: 270, NO: 315, NW: 315 };
+    const bearing = dirs[answer.trim().toUpperCase()] ?? 180;
+    const drawn = opts.sectors?.() ?? [];
+    const sectors = drawn.length >= 2 ? orderAcross(drawn, bearing) : opts.domain ? splitDomain(opts.domain, 3, bearing) : drawn;
+    if (!sectors.length) return;
+    if (s.pieces.length && !confirm(`Remplacer les ${s.pieces.length} vue(s) de la page par ${sectors.length} vues, une par secteur ?`)) return;
+    for (const p of s.pieces) removed.add(p.id);
+    s.pieces.splice(0);
+    s.landscape = true;
+    document.body.append(wait);
+    const map = planMap.map;
+    const pitch = 58;
+    try {
+      for (const sec of sectors) {
+        say(`Photo du secteur « ${sec.name} »…`);
+        const b = viewBox(sec.bbox, bearing);
+        const cam = map.cameraForBounds(
+          [
+            [b[0], b[1]],
+            [b[2], b[3]],
+          ],
+          { bearing, padding: 20 },
+        );
+        const center = cam?.center ? LngLat.convert(cam.center) : undefined;
+        if (!center || cam?.zoom === undefined) continue;
+        // Vue inclinée : on recule un peu pour garder tout le secteur dans l'image.
+        const camera: PieceCamera = { center: [center.lng, center.lat], zoom: cam.zoom - 0.15, bearing, pitch, view3d: true };
+        addPiece(sec.name, await photograph(camera));
+      }
+      panoramaLayout(s.pieces, pageAspect(s));
+      if (!s.title) s.title = 'Plan des pistes';
+    } catch {
+      alert('Impossible de photographier les secteurs.');
+    } finally {
+      wait.remove();
+    }
+    syncPage();
+    select(s.pieces[0]);
+    layout();
   };
 
   /** On cache la fenêtre le temps de régler la carte, puis on photographie. */

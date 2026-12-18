@@ -17,6 +17,7 @@ const FIELD_LABELS = {
   ref: 'Numéro',
   ele: 'Altitude (m)',
   height: 'Hauteur en 3D (m)',
+  seats: 'Places par siège ou cabine',
   note: 'Remarque',
 } as const;
 
@@ -108,11 +109,19 @@ export class Inspector {
         continue;
       }
       const input = document.createElement('input');
-      input.type = key === 'ele' || key === 'height' ? 'number' : 'text';
+      input.type = key === 'ele' || key === 'height' || key === 'seats' ? 'number' : 'text';
       if (key === 'height') {
         input.min = '0';
         input.step = '0.5';
         input.placeholder = 'automatique';
+      }
+      if (key === 'seats') {
+        input.min = '1';
+        input.max = '99';
+        input.step = '1';
+        input.placeholder = 'ex. 4 (télésiège 4 places)';
+        // Une gare n'a pas de sièges.
+        if (p.kind === 'station') continue;
       }
       input.value = p[key] === undefined ? '' : String(p[key]);
       input.addEventListener('change', () => {
@@ -120,6 +129,9 @@ export class Inspector {
         if (key === 'height') {
           const n = Number.parseFloat(v.replace(',', '.'));
           this.store.update(id, { properties: { height: v === '' || !Number.isFinite(n) ? undefined : n } });
+        } else if (key === 'seats') {
+          const n = Number.parseInt(v, 10);
+          this.store.update(id, { properties: { seats: n > 0 && n < 100 ? n : undefined } });
         } else {
           this.store.update(id, { properties: { [key]: v === '' ? undefined : v } });
         }

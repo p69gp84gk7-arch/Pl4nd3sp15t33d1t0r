@@ -50,6 +50,41 @@ Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source :
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
 
+## Nouveautés (étape 8)
+
+**Éditeur**
+- Nouveaux outils dans la barre de droite : **Espace débutant** (une zone, comptée comme une
+  piste verte), **Point info** et **Secteur** (une zone qui délimite un secteur du domaine ;
+  donnez-lui son nom dans sa fiche).
+- Le bouton **T** en bas de la barre d'outils affiche le **nom des outils** à côté des
+  icônes (le choix est gardé).
+- Fiche d'une **remontée** : type (téléski, télésiège, télécabine…), avec son logo sur la
+  carte, et **nombre de places** par siège ou cabine.
+- Fiche d'une piste suivie : **« Pastille en plus »** pour mettre plusieurs bulles sur une
+  même piste (jusqu'à 9, chacune se déplace le long de la piste), **« Pastille en moins »**,
+  et **« Supprimer toute la piste »** (tous ses tronçons d'un coup ; « Annuler » la remet).
+- Les **canons à neige** en 3D sont des perches grises avec un matelas rouge à leur base.
+- Les réglages de la légende et des calques (case décochée, intensité) restent en mémoire.
+
+**Ouverture des pistes**
+- Les **remontées mécaniques** sont suivies comme les pistes (ouvert, fermé, en cours
+  d'ouverture, partiellement ouvert), classées par type : télécabines, télésièges,
+  téléskis, tapis.
+- Bouton **Ranger** : par type ou **par secteur**, avec le **pourcentage d'ouverture** de
+  chaque secteur.
+- **Écrans** : le bouton **Aménager** ouvre l'écran en mode réglage. On y déplace et
+  redimensionne chaque bloc (titre, heure, compteurs, pourcentages, liste, légende), on les
+  affiche ou non et on choisit leurs options (liste seulement des pistes visibles à l'écran,
+  avec un bouton « Mettre à jour », rangement par secteur, pourcentages par secteur…). Ces
+  réglages partent avec l'adresse de l'écran.
+- **Tableur** : nouveau script (version 2), bouton **Tester la liaison** qui dit ce qui ne
+  va pas, **sauvegardes du projet** dans le tableur (automatiques toutes les 10 minutes si
+  le plan a changé, ou à la demande) et bouton « Reprendre » pour revenir à une sauvegarde.
+
+**Composer le plan** : « Plan des secteurs (tous côte à côte) » photographie chaque
+secteur en vue inclinée et les pose en éventail sur une page paysage, pour voir tous les
+secteurs sur un même plan. Sans secteurs dessinés, le domaine est coupé en trois.
+
 ## Ouverture des pistes (étape 7)
 
 L'application a **deux onglets**, dans la barre du haut : **Éditeur** (le plan) et
@@ -136,6 +171,13 @@ L'application écrit directement dans **votre** tableur, grâce à un petit scri
    Google (c'est votre propre script).
 5. Copiez l'adresse obtenue (elle finit par `/exec`) dans l'onglet Ouverture des pistes →
    **Tableur Google Sheet**, avec le mot de passe, puis **Relier**.
+6. Cliquez sur **Tester la liaison** : chaque étape s'affiche en vert ou en rouge, avec ce
+   qu'il faut corriger.
+
+**Mettre à jour le script** (si le test dit « ancienne version ») : bouton **Copier le
+script**, collez-le à la place de l'ancien dans Apps Script (gardez votre mot de passe),
+enregistrez, puis **Déployer → Gérer les déploiements → crayon → Version : Nouvelle
+version → Déployer**. L'adresse ne change pas.
 
 Le tableur reçoit alors une feuille **Registre** (une ligne par événement), une feuille
 **État** par station (en couleur) et une feuille **Données** (à ne pas modifier). Si

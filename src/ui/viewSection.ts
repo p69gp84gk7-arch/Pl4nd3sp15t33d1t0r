@@ -8,6 +8,7 @@ import type { PlanMap } from '../map/planMap';
 import { openFlatDialog } from '../flatten/flatDialog';
 import type { ComposeSettings } from '../flatten/page';
 import type { LegendEntry } from '../flatten/compose';
+import type { SectorBox } from '../flatten/sectorsPreset';
 
 /** Un cadrage enregistré : où regarde la caméra. */
 export interface Cadrage {
@@ -76,6 +77,9 @@ export class ViewSection {
   storeKey: () => string = () => 'plan';
   /** Les éléments affichés sur le plan, pour la légende de la page composée. */
   legendEntries: () => LegendEntry[] = () => [];
+  /** Secteurs du domaine dessinés sur le plan, et emprise du domaine (« Plan des secteurs »). */
+  sectorBoxes: () => SectorBox[] = () => [];
+  domainOf: () => SectorBox['bbox'] | undefined = () => undefined;
 
   constructor(
     private planMap: PlanMap,
@@ -180,6 +184,8 @@ export class ViewSection {
           cadrages: this.settings.cadrages,
           beforeCapture: () => this.beforeCapture?.(),
           legend: () => this.legendEntries(),
+          sectors: () => this.sectorBoxes(),
+          domain: this.domainOf(),
         });
         this.settings.flat = result;
         this.changed();

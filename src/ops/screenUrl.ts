@@ -26,6 +26,10 @@ export interface ScreenOptions {
   back: number;
   /** Adresse du tableur Google Sheet (pour un écran sur un autre appareil). */
   sheet?: string;
+  /** Mise en page des éléments de l'écran (compressée, voir screenLayout.ts). */
+  layout?: string;
+  /** Ouvre l'écran en mode « aménager » (déplacer, redimensionner, afficher les éléments). */
+  edit?: boolean;
 }
 
 const r = (n: number, d: number) => String(Number(n.toFixed(d)));
@@ -44,6 +48,8 @@ export function screenUrl(base: string, o: ScreenOptions): string {
   if (o.list) p.set('liste', '1');
   if (o.back !== 60) p.set('retour', String(Math.max(0, Math.round(o.back))));
   if (o.sheet) p.set('sheet', o.sheet);
+  if (o.layout) p.set('m', o.layout);
+  if (o.edit) p.set('amenager', '1');
   return u.toString();
 }
 
@@ -66,5 +72,7 @@ export function parseScreen(search: string): ScreenOptions | undefined {
     list: p.get('liste') === '1',
     back: Number.isFinite(back) ? Math.max(0, back) : 60,
     ...(p.get('sheet') ? { sheet: p.get('sheet')! } : {}),
+    ...(p.get('m') ? { layout: p.get('m')! } : {}),
+    ...(p.get('amenager') === '1' ? { edit: true } : {}),
   };
 }

@@ -14,12 +14,13 @@ import {
   BUBBLE_MAX,
   BUBBLE_MIN,
   bubbleVisible,
-  FAMILY_LABELS,
-  type Family,
   isTracked,
+  type ListOrder,
+  listSections,
   type OpsTarget,
   targetKey,
 } from './status';
+import { loadOrder, orderSelect, sectionTitle, targetMark } from './targetUi';
 
 export interface BubbleSectionDeps {
   planMap: PlanMap;
@@ -32,6 +33,10 @@ export interface BubbleSectionDeps {
   select(id: string): void;
   /** Affiche la rubrique (après un toucher sur une bulle). */
   reveal(): void;
+  /** Ajoute une pastille de plus sur la piste. */
+  addExtra(t: OpsTarget): void;
+  /** Supprime la piste du plan (tous ses tronçons, après confirmation). */
+  deleteTarget(t: OpsTarget): void;
 }
 
 const plain = (s: string) =>
@@ -50,6 +55,7 @@ export class BubbleSection {
   private labels = el('input', { type: 'checkbox' });
   private show = el('input', { type: 'checkbox' });
   private openKey: string | undefined;
+  private order: ListOrder = loadOrder();
 
   constructor(
     private model: OpsModel,
@@ -76,7 +82,20 @@ export class BubbleSection {
       el('label', { class: 'slider' }, 'Taille ', this.size, this.sizeOut),
       el('label', { class: 'ops-check' }, this.labels, ' Nom des pistes à côté des bulles'),
       el('label', { class: 'ops-check' }, this.show, ' Bulles visibles (onglet Ouverture et écrans)'),
-      this.search,
+      el(
+        'div',
+        { class: 'ops-search-row' },
+        this.search,
+        el(
+          'label',
+          { class: 'ops-order-label' },
+          'Ranger ',
+          orderSelect((o) => {
+            this.order = o;
+            this.renderList();
+          }),
+        ),
+      ),
       el(
         'div',
         { class: 'buttons' },
@@ -112,7 +131,7 @@ export class BubbleSection {
 
   private visibleTargets(): OpsTarget[] {
     const q = plain(this.search.value.trim());
-    return q ? this.model.targets.filter((t) => plain(`${t.name} ${t.kindLabel}`).includes(q)) : this.model.targets;
+    return q ? this.model.targets.filter((t) => plain(`${t.name} ${t.kindLabel} ${t.sector ?? ''}`).includes(q)) : this.model.targets;
   }
 
   private render(): void {
@@ -134,11 +153,12 @@ export class BubbleSection {
       return;
     }
     const s = this.model.state;
-    for (const fam of ['piste', 'loisir'] as Family[]) {
-      const items = targets.filter((t) => isTracked(s, t) && t.family === fam);
-      if (!items.length) continue;
-      this.list.append(el('h3', {}, FAMILY_LABELS[fam]));
-      for (const t of items) this.list.append(this.row(t));
+    for (const sec of listSections(
+      targets.filter((t) => isTracked(s, t)),
+      this.order,
+    )) {
+      this.list.append(sectionTitle(sec, s));
+      for (const t of sec.targets) this.list.append(this.row(t));
     }
     const others = targets.filter((t) => !isTracked(s, t));
     if (others.length) {
@@ -151,17 +171,17 @@ export class BubbleSection {
 
   /** Une piste non suivie : un bouton pour l'ajouter au suivi. */
   private otherRow(t: OpsTarget): HTMLElement {
-    const dot = el('span', { class: 'ops-dot' });
-    dot.style.background = t.color;
+    const dot = targetMark(t);
     const add = button('Suivre', 'Ajouter cette piste au suivi de l’ouverture (sa bulle apparaît)', () => {
       this.openKey = t.key;
       this.model.setIncluded(t.key, true);
     }, 'mini add', 'plus');
     const look = button('', 'Montrer sur la carte (sa fiche s’ouvre)', () => this.deps.select(t.featureIds[0]), 'mini', 'map-pin');
+    const del = button('', 'Supprimer du plan (tous ses tronçons)', () => this.deps.deleteTarget(t), 'mini danger', 'trash');
     return el(
       'div',
       { class: 'bub-row', 'data-key': t.key },
-      el('div', { class: 'bub-line' }, dot, el('span', { class: 'bub-other' }, t.name, el('small', {}, ` · ${t.kindLabel}`)), look, add),
+      el('div', { class: 'bub-line' }, dot, el('span', { class: 'bub-other' }, t.name, el('small', {}, ` · ${t.kindLabel}`)), look, add, del),
     );
   }
 
@@ -169,8 +189,7 @@ export class BubbleSection {
     const check = el('input', { type: 'checkbox', title: 'Bulle sur la carte' });
     check.checked = bubbleVisible(this.model.state, t);
     check.addEventListener('change', () => this.model.setBubble(t.key, { bubble: check.checked }));
-    const dot = el('span', { class: 'ops-dot' });
-    dot.style.background = t.color;
+    const dot = targetMark(t);
     const name = el('input', { type: 'text', class: 'bub-name', value: t.named ? t.name : '', placeholder: t.name, title: 'Nom de la piste' });
     name.addEventListener('change', () => this.renameTarget(t, name.value));
     name.addEventListener('keydown', (e) => {
@@ -188,14 +207,27 @@ export class BubbleSection {
       'map-pin',
     );
     const reset = button('', 'Remettre la bulle au milieu de la piste', () => this.model.setBubble(t.key, { at: null }), 'mini', 'rotate-ccw');
-    const drop = button('', 'Ne plus suivre cette piste (elle quitte la liste de l’onglet Ouverture)', () => {
-      if (confirm(`Ne plus suivre « ${t.name} » ? Elle ne sera plus dans la liste de l’onglet Ouverture des pistes.`))
+    const drop = button('', 'Ne plus suivre (quitte la liste de l’onglet Ouverture, reste sur le plan)', () => {
+      if (confirm(`Ne plus suivre « ${t.name} » ? Elle ne sera plus dans la liste de l’onglet Ouverture des pistes (elle reste sur le plan).`))
         this.model.setIncluded(t.key, false);
-    }, 'mini', 'x');
+    }, 'mini', 'eye-off');
+    const n = this.model.bubbleCount(t.key);
+    const more = button('', 'Ajouter une pastille sur ce même tracé', () => this.deps.addExtra(t), 'mini', 'plus');
+    const less = button('', 'Enlever la dernière pastille ajoutée', () => this.model.removeExtra(t.key), 'mini', 'x');
+    less.disabled = n < 2;
+    const del = button('', 'Supprimer du plan (tous ses tronçons)', () => this.deps.deleteTarget(t), 'mini danger', 'trash');
     const row = el(
       'div',
       { class: this.openKey === t.key ? 'bub-row focus' : 'bub-row', 'data-key': t.key },
       el('div', { class: 'bub-line' }, check, dot, name, look, reset, drop),
+      el(
+        'div',
+        { class: 'bub-line bub-tools' },
+        el('small', { class: 'bub-count' }, `${n} pastille${n > 1 ? 's' : ''}${t.sector ? ` · ${t.sector}` : ''}`),
+        more,
+        less,
+        del,
+      ),
     );
 
     // Une piste en plusieurs tronçons : chacun peut être renommé à part.

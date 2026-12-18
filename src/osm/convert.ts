@@ -42,6 +42,8 @@ export interface PlanProperties {
   ele?: string;
   /** Hauteur en mètres (bâtiments, pylônes, canons ; pour une remontée : ses pylônes). */
   height?: number;
+  /** Remontée : places par siège ou par cabine. */
+  seats?: number;
   /** Couleur propre à l'objet (#rrggbb), par exemple reprise d'un fichier KML. */
   color?: string;
   /** Remarque libre (texte de la pastille d'un espace ludique, description KML…). */
@@ -148,7 +150,10 @@ export function classify(tags: Tags, geometry: Geometry, osmId?: string): PlanFe
   const aerialway = tags.aerialway;
   if (aerialway && aerialway !== 'pylon' && aerialway !== 'no') {
     if (aerialway === 'station') add('lifts', 'station', representativePoint(geometry));
-    else if (isLine(geometry)) add('lifts', liftTypeFromOsm(aerialway));
+    else if (isLine(geometry)) {
+      const seats = Number.parseInt(tags['aerialway:occupancy'] ?? '', 10);
+      add('lifts', liftTypeFromOsm(aerialway), geometry, seats > 0 && seats < 100 ? { seats } : {});
+    }
   }
 
   // --- Équipements du domaine (canons à neige, filets, pylônes…) ---
