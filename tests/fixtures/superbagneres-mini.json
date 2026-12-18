@@ -1,0 +1,398 @@
+{
+ "version": 0.6,
+ "generator": "fixture",
+ "elements": [
+  {
+   "type": "node",
+   "id": 1,
+   "lat": 42.76,
+   "lon": 0.57
+  },
+  {
+   "type": "node",
+   "id": 2,
+   "lat": 42.755,
+   "lon": 0.572
+  },
+  {
+   "type": "node",
+   "id": 3,
+   "lat": 42.75,
+   "lon": 0.575
+  },
+  {
+   "type": "node",
+   "id": 4,
+   "lat": 42.758,
+   "lon": 0.565
+  },
+  {
+   "type": "node",
+   "id": 5,
+   "lat": 42.758,
+   "lon": 0.568
+  },
+  {
+   "type": "node",
+   "id": 6,
+   "lat": 42.761,
+   "lon": 0.568
+  },
+  {
+   "type": "node",
+   "id": 7,
+   "lat": 42.761,
+   "lon": 0.565
+  },
+  {
+   "type": "node",
+   "id": 8,
+   "lat": 42.761,
+   "lon": 0.571
+  },
+  {
+   "type": "node",
+   "id": 9,
+   "lat": 42.749,
+   "lon": 0.578
+  },
+  {
+   "type": "node",
+   "id": 10,
+   "lat": 42.762,
+   "lon": 0.58
+  },
+  {
+   "type": "node",
+   "id": 11,
+   "lat": 42.757,
+   "lon": 0.582
+  },
+  {
+   "type": "node",
+   "id": 12,
+   "lat": 42.75,
+   "lon": 0.56
+  },
+  {
+   "type": "node",
+   "id": 13,
+   "lat": 42.75,
+   "lon": 0.566
+  },
+  {
+   "type": "node",
+   "id": 14,
+   "lat": 42.754,
+   "lon": 0.566
+  },
+  {
+   "type": "node",
+   "id": 15,
+   "lat": 42.754,
+   "lon": 0.56
+  },
+  {
+   "type": "node",
+   "id": 16,
+   "lat": 42.745,
+   "lon": 0.55
+  },
+  {
+   "type": "node",
+   "id": 17,
+   "lat": 42.745,
+   "lon": 0.556
+  },
+  {
+   "type": "node",
+   "id": 18,
+   "lat": 42.748,
+   "lon": 0.556
+  },
+  {
+   "type": "node",
+   "id": 19,
+   "lat": 42.748,
+   "lon": 0.55
+  },
+  {
+   "type": "node",
+   "id": 20,
+   "lat": 42.766,
+   "lon": 0.576
+  },
+  {
+   "type": "node",
+   "id": 21,
+   "lat": 42.766,
+   "lon": 0.5763
+  },
+  {
+   "type": "node",
+   "id": 22,
+   "lat": 42.7662,
+   "lon": 0.5763
+  },
+  {
+   "type": "node",
+   "id": 23,
+   "lat": 42.7662,
+   "lon": 0.576
+  },
+  {
+   "type": "node",
+   "id": 24,
+   "lat": 42.77,
+   "lon": 0.585
+  },
+  {
+   "type": "node",
+   "id": 25,
+   "lat": 42.772,
+   "lon": 0.59
+  },
+  {
+   "type": "node",
+   "id": 26,
+   "lat": 42.765,
+   "lon": 0.583
+  },
+  {
+   "type": "node",
+   "id": 27,
+   "lat": 42.76,
+   "lon": 0.586
+  },
+  {
+   "type": "node",
+   "id": 30,
+   "lat": 42.761,
+   "lon": 0.571,
+   "tags": {
+    "aerialway": "station",
+    "name": "Gare de départ"
+   }
+  },
+  {
+   "type": "node",
+   "id": 31,
+   "lat": 42.7672,
+   "lon": 0.5772,
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "type": "node",
+   "id": 32,
+   "lat": 42.744,
+   "lon": 0.556,
+   "tags": {
+    "natural": "peak",
+    "name": "Céciré",
+    "ele": "2403"
+   }
+  },
+  {
+   "type": "node",
+   "id": 33,
+   "lat": 42.768,
+   "lon": 0.577,
+   "tags": {
+    "amenity": "restaurant",
+    "name": "Le Chalet"
+   }
+  },
+  {
+   "type": "node",
+   "id": 34,
+   "lat": 42.7545,
+   "lon": 0.5715,
+   "tags": {
+    "man_made": "snow_cannon"
+   }
+  },
+  {
+   "type": "node",
+   "id": 35,
+   "lat": 42.7552,
+   "lon": 0.5745,
+   "tags": {
+    "aerialway": "pylon",
+    "ref": "7"
+   }
+  },
+  {
+   "type": "node",
+   "id": 36,
+   "lat": 42.753,
+   "lon": 0.574
+  },
+  {
+   "type": "node",
+   "id": 37,
+   "lat": 42.752,
+   "lon": 0.575
+  },
+  {
+   "type": "way",
+   "id": 110,
+   "nodes": [
+    36,
+    37
+   ],
+   "tags": {
+    "barrier": "fence",
+    "fence_type": "net"
+   }
+  },
+  {
+   "type": "way",
+   "id": 100,
+   "nodes": [
+    1,
+    2,
+    3
+   ],
+   "tags": {
+    "piste:type": "downhill",
+    "piste:difficulty": "novice",
+    "piste:name": "Les Myrtilles",
+    "piste:snowmaking": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 101,
+   "nodes": [
+    4,
+    5,
+    6,
+    7,
+    4
+   ],
+   "tags": {
+    "piste:type": "downhill",
+    "piste:difficulty": "intermediate",
+    "area": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 102,
+   "nodes": [
+    8,
+    9
+   ],
+   "tags": {
+    "aerialway": "chair_lift",
+    "name": "Télésiège du Céciré"
+   }
+  },
+  {
+   "type": "way",
+   "id": 103,
+   "nodes": [
+    10,
+    11
+   ],
+   "tags": {
+    "aerialway": "t-bar",
+    "name": "Téléski de la Mail"
+   }
+  },
+  {
+   "type": "way",
+   "id": 104,
+   "nodes": [
+    12,
+    13,
+    14,
+    15,
+    12
+   ],
+   "tags": {
+    "landuse": "forest"
+   }
+  },
+  {
+   "type": "way",
+   "id": 105,
+   "nodes": [
+    16,
+    17,
+    18,
+    19,
+    16
+   ]
+  },
+  {
+   "type": "way",
+   "id": 106,
+   "nodes": [
+    24,
+    25
+   ],
+   "tags": {
+    "highway": "track",
+    "piste:type": "downhill",
+    "piste:difficulty": "easy"
+   }
+  },
+  {
+   "type": "way",
+   "id": 107,
+   "nodes": [
+    20,
+    21,
+    22,
+    23,
+    20
+   ],
+   "tags": {
+    "building": "yes",
+    "amenity": "restaurant",
+    "name": "Restaurant du sommet"
+   }
+  },
+  {
+   "type": "way",
+   "id": 108,
+   "nodes": [
+    26,
+    27
+   ],
+   "tags": {
+    "piste:type": "nordic",
+    "name": "Boucle des Lacs"
+   }
+  },
+  {
+   "type": "way",
+   "id": 109,
+   "nodes": [
+    3,
+    9
+   ],
+   "tags": {
+    "waterway": "stream"
+   }
+  },
+  {
+   "type": "relation",
+   "id": 300,
+   "members": [
+    {
+     "type": "way",
+     "ref": 105,
+     "role": "outer"
+    }
+   ],
+   "tags": {
+    "type": "multipolygon",
+    "natural": "wood"
+   }
+  }
+ ]
+}
