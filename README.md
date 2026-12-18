@@ -32,23 +32,35 @@ Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source :
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
 
-## Mise à plat et impression (étape 5)
+## Composer le plan et l'imprimer
 
-Dans **Vue et ambiance**, le bouton **Mettre à plat et imprimer…** photographie la vue
-(en 3D ou en 2D) en haute définition et l'ouvre dans une fenêtre de déformation :
+Sur un vrai plan des pistes, chaque versant est dessiné sous son meilleur angle, puis tous
+sont assemblés sur une seule feuille. Dans **Vue et ambiance**, le bouton **Composer le
+plan et imprimer…** fait la même chose :
 
-- **Redresser la perspective** : le bas de la vue (le plus proche) se resserre et le haut
-  (le plus loin, écrasé par l'inclinaison) s'agrandit, comme sur un plan des pistes peint ;
-- **Arrondir l'horizon** : les sommets se dressent au centre ;
-- **la grille** : chaque point jaune se tire au doigt ou à la souris pour déformer le plan
-  à la main (grilles de 3 × 3 à 7 × 5 points) ;
-- **Image (PNG)** enregistre le plan déformé ; **Imprimer…** l'imprime sur du A4 à A0
-  (le navigateur propose aussi « Enregistrer en PDF »), avec un titre et les mentions
-  obligatoires.
+- **la page** : papier A4 à A0, **portrait ou paysage**, titre, couleur du fond ;
+- **les vues** : une par secteur. **Ajouter une vue** cache la fenêtre le temps de régler
+  la carte (déplacer, tourner, incliner, 3D…), puis **Photographier** ; les **cadrages
+  enregistrés** se photographient d'un seul geste ;
+- **chaque vue** se fait glisser au doigt ; le rond bleu (ou deux doigts) la tourne et
+  l'agrandit ; **Fondu des bords** la mêle à ses voisines ; **Recadrer** coupe le ciel ou
+  un bord ; **Déformer comme un plan peint** redresse la perspective, arrondit l'horizon
+  et donne une grille de points jaunes à tirer à la main ; **Devant / Derrière** règle
+  l'ordre ; **Nouvelle photo** la reprend avec le même cadrage après des modifications ;
+- **Image (PNG)** ou **Imprimer…** (le navigateur propose aussi « Enregistrer en PDF »),
+  avec le titre et les mentions obligatoires sur la page.
 
-La déformation est enregistrée avec le projet, avec la position de la caméra : le plan
-garde le lien avec les vraies coordonnées GPS, pour y placer plus tard la position d'un
-skieur.
+La composition est enregistrée avec le projet, et les photos dans la mémoire du
+navigateur. Chaque vue garde la position de sa caméra : le plan reste relié aux vraies
+coordonnées GPS. Les mises à plat de l'étape 5 deviennent une composition d'une vue.
+
+## Légende : réglages élément par élément
+
+Dans **Calques**, ouvrez **Détail** : à côté de chaque élément (canon, WC, piste bleue…),
+- 🏷 **affiche ou masque son nom** ou son numéro (par exemple les numéros des canons) ;
+- ↕ ouvre un curseur de **taille** pour son icône et son nom, de 30 % à 300 %.
+
+Ces réglages, et les éléments masqués, sont enregistrés avec le projet.
 
 ## Nouveautés de l'éditeur (étape 5)
 
@@ -234,7 +246,9 @@ Chaque étape fait l'objet d'une *pull request* séparée.
    GPX
 5. ✅ Mise à plat de la vue 3D avec déformation et impression, palette d'outils sur
    tablette, effacer la forêt, espaces ludiques, objets 3D détaillés, neige de culture
-   (canons, réseaux) ; les cadres de zoom (encarts) viendront avec l'export PDF
+   (canons, réseaux) ; puis composition de plusieurs secteurs sur une page portrait ou
+   paysage, taille et nom de chaque élément de la légende ; les cadres de zoom (encarts)
+   viendront avec l'export PDF
 6. Export PDF en haute résolution, en plusieurs tailles : A4, A3, A2, A1, A0, et
    formats personnalisés pour les panneaux
 7. Sur le terrain : le plan sur téléphone, même sans réseau, avec la position GPS du
@@ -267,6 +281,7 @@ src/
   map/               la carte
     basemaps.ts      fonds de carte
     calques.ts       dessin de chaque calque (couleurs, épaisseurs, noms)
+    legend.ts        taille et nom de chaque élément de la légende
     icons.ts         pictogrammes des services
     lidar.ts         ombrage du relief et des arbres (LiDAR HD de l'IGN)
     lidarClass.ts    classes du LiDAR HD (sol, végétation, bâtiments)
@@ -289,9 +304,12 @@ src/
     importGeo.ts     lecture des fichiers KMZ, KML, GPX, GeoJSON
     vertexTools.ts   modifications point par point (supprimer, ajouter, couper…)
     vertexPalette.ts palette d'outils sur un point (tablette)
-  flatten/           mise à plat
+  flatten/           composition du plan (mise à plat)
+    page.ts          la page et les vues posées dessus (papier, orientation, positions)
     warp.ts          déformation par grille de points
-    flatDialog.ts    fenêtre de mise à plat, image et impression
+    pieceRenderer.ts dessin d'une vue déformée, recadrée, aux bords fondus
+    compose.ts       dessin de la page entière (vues, titre, mentions)
+    flatDialog.ts    fenêtre « Composer le plan », image et impression
   db.ts              mémoire locale du navigateur
   ui/panel.ts        panneau de gauche
   ui/viewSection.ts  réglages de vue (3D, angle, ambiance, cadrages)

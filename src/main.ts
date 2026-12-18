@@ -167,8 +167,10 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
 const viewSection = new ViewSection(planMap, () => scheduleSave());
 const styleSection = new StyleSection(planMap, () => scheduleSave());
 viewSection.beforeCapture = () => editor.select(undefined);
+viewSection.storeKey = () => `compose/${station.id}`;
 document.querySelector('#panel section:nth-of-type(2)')?.after(styleSection.root, viewSection.root);
 planMap.trees.onStatus = (msg) => panel.setViewStatus(msg);
+planMap.onLegendChange(() => scheduleSave());
 
 const toolbar = new Toolbar(mapEl, {
   onTool: (id) => editor.setTool(id),

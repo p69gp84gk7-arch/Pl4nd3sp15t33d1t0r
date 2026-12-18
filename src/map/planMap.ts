@@ -31,6 +31,7 @@ import { DEFAULT_THEME_ID, findTheme } from './themes';
 import { registerLidarProtocol } from './lidar';
 import { DEM_TILES, registerDemProtocol } from './ignElevation';
 import { Trees3DLayer } from './trees3d';
+import { EMPTY_LEGEND, labelField, legendKey, normalizeLegend, scaleBy, sizeFactor, SIZE_MAX, SIZE_MIN, type LegendSettings } from './legend';
 import { Lifts3DLayer, type CannonInput, type LiftInput, type PylonInput } from './lifts3d';
 import { applyClearings, clearingGeometries } from './clearings';
 import { AMBIANCES, type AmbianceId } from './ambiance';
@@ -334,7 +335,7 @@ export class PlanMap {
     return !this.hiddenKinds.get(id)?.has(kind);
   }
 
-  setKindVisible(id: CalqueId, kind: string, on: boolean): void {
+  setKindVisible(id: CalqueId, kind: string, on: boolean, notify = true): void {
     const set = this.hiddenKinds.get(id) ?? new Set<string>();
     if (on) set.delete(kind);
     else set.add(kind);
@@ -351,6 +352,7 @@ export class PlanMap {
           : (['all', ...(base ? [base] : []), ['!', ['in', ['get', 'kind'], ['literal', hidden]]]] as FilterSpecification);
       this.map.setFilter(l.id, filter ?? null);
     }
+    if (notify) this.emitLegend();
   }
 
   // ---------- Image de la carte (mise à plat, impression) ----------
@@ -424,6 +426,12 @@ export class PlanMap {
       pitch: this.map.getPitch(),
       view3d: this.view3d,
     };
+  }
+
+  /** Place la caméra tout de suite (sans animation), en 3D ou en 2D. */
+  showCamera(c: { center: [number, number]; zoom: number; bearing: number; pitch: number; view3d: boolean }): void {
+    if (c.view3d !== this.view3d) this.setView3D(c.view3d, false);
+    this.map.jumpTo({ center: c.center, zoom: c.zoom, bearing: c.bearing, pitch: c.pitch });
   }
 
   // ---------- Vue 3D ----------
@@ -504,13 +512,92 @@ export class PlanMap {
    */
   setInfoScale(text: number, icons: number): void {
     this.scales = { text, icons };
-    for (const l of CALQUES.flatMap((c) => c.layers)) {
-      if (l.type !== 'symbol' || !this.map.getLayer(l.id)) continue;
-      const layout = (l.layout ?? {}) as Record<string, unknown>;
-      if (layout['text-size'] !== undefined) this.map.setLayoutProperty(l.id, 'text-size', scaleSize(layout['text-size'], text));
-      if (layout['icon-size'] !== undefined) this.map.setLayoutProperty(l.id, 'icon-size', scaleSize(layout['icon-size'], icons));
+    this.applySymbols();
+  }
+
+  /**
+   * Recalcule la taille et le texte de tous les noms et pictos : taille générale
+   * (section « Style ») × taille de chaque élément (légende), noms masqués.
+   */
+  private applySymbols(): void {
+    const { sizes, noLabels } = this.legend;
+    for (const c of CALQUES) {
+      const textK = sizeFactor(c.id, sizes, this.scales.text);
+      const iconK = sizeFactor(c.id, sizes, this.scales.icons);
+      for (const l of c.layers) {
+        if (l.type !== 'symbol' || !this.map.getLayer(l.id)) continue;
+        const layout = (l.layout ?? {}) as Record<string, unknown>;
+        if (layout['text-field'] !== undefined) {
+          this.map.setLayoutProperty(l.id, 'text-size', scaleBy(layout['text-size'] ?? 16, textK));
+          this.map.setLayoutProperty(l.id, 'text-field', labelField(layout['text-field'], c.id, noLabels));
+        }
+        if (layout['icon-image'] !== undefined) {
+          this.map.setLayoutProperty(l.id, 'icon-size', scaleBy(layout['icon-size'] ?? 1, iconK));
+        }
+      }
     }
   }
+
+  // ---------- Légende : réglages élément par élément ----------
+
+  private legend: LegendSettings = structuredClone(EMPTY_LEGEND);
+  private legendListeners = new Set<() => void>();
+
+  /** Réglages de la légende (pour les enregistrer avec le projet). */
+  get legendSettings(): LegendSettings {
+    const hidden: string[] = [];
+    for (const [id, set] of this.hiddenKinds) for (const k of set) hidden.push(legendKey(id, k));
+    return { sizes: { ...this.legend.sizes }, noLabels: [...this.legend.noLabels], hidden };
+  }
+
+  /** Applique des réglages de légende (ouverture d'un projet). */
+  setLegend(raw: unknown): void {
+    const s = normalizeLegend(raw);
+    this.legend = { ...s, hidden: [] };
+    const wanted = new Set(s.hidden);
+    for (const c of CALQUES) {
+      for (const item of c.items ?? []) {
+        const on = !wanted.has(legendKey(c.id, item.kind));
+        if (this.isKindVisible(c.id, item.kind) !== on) this.setKindVisible(c.id, item.kind, on, false);
+      }
+    }
+    this.applySymbols();
+    this.emitLegend();
+  }
+
+  kindSize(id: CalqueId, kind: string): number {
+    return this.legend.sizes[legendKey(id, kind)] ?? 1;
+  }
+
+  setKindSize(id: CalqueId, kind: string, size: number): void {
+    const key = legendKey(id, kind);
+    if (Math.abs(size - 1) < 0.001) delete this.legend.sizes[key];
+    else this.legend.sizes[key] = Math.min(SIZE_MAX, Math.max(SIZE_MIN, size));
+    this.applySymbols();
+    this.emitLegend();
+  }
+
+  isKindLabelVisible(id: CalqueId, kind: string): boolean {
+    return !this.legend.noLabels.includes(legendKey(id, kind));
+  }
+
+  setKindLabelVisible(id: CalqueId, kind: string, on: boolean): void {
+    const key = legendKey(id, kind);
+    this.legend.noLabels = this.legend.noLabels.filter((k) => k !== key);
+    if (!on) this.legend.noLabels.push(key);
+    this.applySymbols();
+    this.emitLegend();
+  }
+
+  /** Prévient quand la légende change (pour enregistrer et mettre le panneau à jour). */
+  onLegendChange(fn: () => void): void {
+    this.legendListeners.add(fn);
+  }
+
+  private emitLegend(): void {
+    for (const fn of this.legendListeners) fn();
+  }
+
   private scales = { text: 1, icons: 1 };
 
   /** Recalcule l'apparence d'après le thème et l'ambiance (hiver / été). */

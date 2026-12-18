@@ -1,173 +1,47 @@
 /**
- * Fenêtre « Mise à plat et impression » : photographie la vue (en 3D ou en 2D),
- * la déforme comme un plan des pistes peint (redresser la perspective, arrondir
- * l'horizon, tirer les points de la grille au doigt), puis l'enregistre en image
- * ou l'imprime sur la taille de papier choisie.
+ * Fenêtre « Composer le plan » : on pose sur une page (portrait ou paysage)
+ * une ou plusieurs vues de la carte, par exemple un secteur par versant, chacune
+ * photographiée sous son meilleur angle. Chaque vue se déplace, tourne,
+ * s'agrandit, se recadre, se déforme et se fond dans ses voisines, comme sur un
+ * plan des pistes peint. On enregistre ensuite la page en image ou on l'imprime.
  */
+import { dbDelete, dbGet, dbPut } from '../db';
 import type { PlanMap } from '../map/planMap';
-import { identityGrid, isValidGrid, presetGrid, warpPoint, type WarpGrid } from './warp';
+import { drawPage } from './compose';
+import {
+  GRIDS,
+  newPiece,
+  normalizeCompose,
+  PAPERS,
+  pageAspect,
+  pagePixels,
+  pageToPiece,
+  pieceAt,
+  pieceGrid,
+  pieceToPage,
+  type ComposeSettings,
+  type PaperId,
+  type Piece,
+  type PieceCamera,
+} from './page';
+import { PieceRenderer } from './pieceRenderer';
+import { presetGrid, warpPoint } from './warp';
 
-/** Réglages de la mise à plat, enregistrés avec le projet. */
-export interface FlatSettings {
-  perspective: number;
-  curve: number;
-  cols: number;
-  rows: number;
-  /** Déplacements faits à la main, ajoutés à la déformation automatique (un par point). */
-  offsets: [number, number][];
-  title: string;
-  paper: PaperId;
-  quality: number;
-  /** Caméra au moment de la photo : avec la grille, elle permettra de placer un point GPS sur le plan. */
-  camera?: PlanMap['camera'];
+export type { ComposeSettings } from './page';
+
+/** Un cadrage enregistré que l'on peut photographier directement. */
+export interface NamedCamera extends PieceCamera {
+  name: string;
 }
 
-export type PaperId = 'A4' | 'A3' | 'A2' | 'A1' | 'A0';
-/** Dimensions des papiers en millimètres (portrait). */
-export const PAPERS: Record<PaperId, [number, number]> = {
-  A4: [210, 297],
-  A3: [297, 420],
-  A2: [420, 594],
-  A1: [594, 841],
-  A0: [841, 1189],
-};
-
-const GRIDS: [number, number][] = [
-  [3, 3],
-  [4, 3],
-  [5, 4],
-  [7, 5],
-];
-
-export const DEFAULT_FLAT: FlatSettings = {
-  perspective: 0.5,
-  curve: 0,
-  cols: 5,
-  rows: 4,
-  offsets: [],
-  title: '',
-  paper: 'A3',
-  quality: 2,
-};
-
-export function normalizeFlat(s: Partial<FlatSettings> | undefined): FlatSettings {
-  const out = { ...DEFAULT_FLAT, ...(s ?? {}) };
-  if (!GRIDS.some(([c, r]) => c === out.cols && r === out.rows)) {
-    out.cols = DEFAULT_FLAT.cols;
-    out.rows = DEFAULT_FLAT.rows;
-  }
-  if (out.offsets.length !== out.cols * out.rows) out.offsets = [];
-  if (!(out.paper in PAPERS)) out.paper = DEFAULT_FLAT.paper;
-  out.quality = Math.min(4, Math.max(1, Number(out.quality) || 2));
-  return out;
+export interface ComposeOptions {
+  /** Préfixe des photos enregistrées dans le navigateur (une par station). */
+  storeKey: string;
+  /** Cadrages enregistrés dans la section « Vue et ambiance ». */
+  cadrages: NamedCamera[];
+  /** Appelé avant chaque photo (ex. pour enlever la sélection de l'éditeur). */
+  beforeCapture?: () => void;
 }
-
-/** La grille finale : déformation automatique + déplacements faits à la main. */
-export function gridOf(s: FlatSettings): WarpGrid {
-  const g = presetGrid(s.cols, s.rows, s.perspective, s.curve);
-  if (s.offsets.length === g.points.length) g.points = g.points.map(([x, y], i) => [x + s.offsets[i][0], y + s.offsets[i][1]]);
-  return isValidGrid(g) ? g : identityGrid(s.cols, s.rows);
-}
-
-// ---------- Dessin WebGL de l'image déformée ----------
-
-const VS = `
-attribute vec2 a_pos;
-attribute vec2 a_uv;
-varying vec2 v_uv;
-void main() {
-  v_uv = a_uv;
-  gl_Position = vec4(a_pos.x * 2.0 - 1.0, 1.0 - a_pos.y * 2.0, 0.0, 1.0);
-}`;
-const FS = `
-precision mediump float;
-varying vec2 v_uv;
-uniform sampler2D u_tex;
-void main() { gl_FragColor = texture2D(u_tex, v_uv); }`;
-
-class WarpRenderer {
-  readonly canvas = document.createElement('canvas');
-  private gl: WebGLRenderingContext;
-  private program: WebGLProgram;
-  private buf: WebGLBuffer;
-  private count = 0;
-
-  constructor(image: HTMLCanvasElement) {
-    const gl = this.canvas.getContext('webgl', { preserveDrawingBuffer: true, premultipliedAlpha: false });
-    if (!gl) throw new Error('Votre navigateur ne permet pas la déformation (WebGL indisponible).');
-    this.gl = gl;
-    const sh = (type: number, src: string) => {
-      const s = gl.createShader(type)!;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      return s;
-    };
-    const p = gl.createProgram()!;
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
-    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
-    gl.linkProgram(p);
-    this.program = p;
-    this.buf = gl.createBuffer()!;
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-  }
-
-  /** Maillage fin : chaque petit carré de l'image est déplacé selon la grille. */
-  setGrid(grid: WarpGrid): void {
-    const N = 48;
-    const M = 36;
-    const pos: number[][] = [];
-    for (let j = 0; j <= M; j++)
-      for (let i = 0; i <= N; i++) {
-        const u = i / N;
-        const v = j / M;
-        pos.push([...warpPoint(grid, u, v), u, v]);
-      }
-    const data: number[] = [];
-    const vtx = (i: number, j: number) => data.push(...pos[j * (N + 1) + i]);
-    for (let j = 0; j < M; j++)
-      for (let i = 0; i < N; i++) {
-        vtx(i, j), vtx(i + 1, j), vtx(i, j + 1);
-        vtx(i + 1, j), vtx(i + 1, j + 1), vtx(i, j + 1);
-      }
-    const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
-    this.count = data.length / 4;
-  }
-
-  draw(width: number, height: number, background: string): void {
-    const gl = this.gl;
-    if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
-    }
-    gl.viewport(0, 0, width, height);
-    const n = Number.parseInt(background.slice(1), 16);
-    gl.clearColor(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(this.program);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
-    const aPos = gl.getAttribLocation(this.program, 'a_pos');
-    const aUv = gl.getAttribLocation(this.program, 'a_uv');
-    gl.enableVertexAttribArray(aPos);
-    gl.enableVertexAttribArray(aUv);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0);
-    gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8);
-    gl.drawArrays(gl.TRIANGLES, 0, this.count);
-  }
-
-  dispose(): void {
-    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
-  }
-}
-
-// ---------- La fenêtre ----------
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: (Node | string)[]) {
   const e = document.createElement(tag);
@@ -179,130 +53,293 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
   return e;
 }
 
-const ATTRIBUTION = 'Relief et arbres : LiDAR HD © IGN — Données des pistes : © contributeurs OpenStreetMap';
+const range = (min: number, max: number, step: number, label: string) =>
+  el('input', { type: 'range', min: String(min), max: String(max), step: String(step), 'aria-label': label });
+
+/** Finesse de l'image enregistrée ou imprimée (points par pouce). */
+const OUTPUT_DPI = 150;
 
 /**
- * Ouvre la fenêtre de mise à plat. Renvoie les réglages à enregistrer
- * quand on la ferme (ou null si la photo de la vue a échoué).
+ * Ouvre la fenêtre. Renvoie les réglages à enregistrer avec le projet quand on la ferme.
  */
-export async function openFlatDialog(planMap: PlanMap, saved: Partial<FlatSettings> | undefined): Promise<FlatSettings | null> {
-  let s = normalizeFlat(saved);
-  const wait = el('div', { class: 'flat-wait' }, 'Préparation de la vue…');
-  document.body.append(wait);
-  let image: HTMLCanvasElement;
+export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: ComposeOptions): Promise<ComposeSettings> {
+  const s = normalizeCompose(saved);
+  let renderer: PieceRenderer;
   try {
-    image = await planMap.captureImage(s.quality, (m) => (wait.textContent = m));
-  } catch {
-    wait.remove();
-    alert('Impossible de photographier la vue.');
-    return null;
-  }
-  wait.remove();
-  s.camera = planMap.camera;
-  const background = '#ffffff';
-  let renderer: WarpRenderer;
-  try {
-    renderer = new WarpRenderer(image);
+    renderer = new PieceRenderer();
   } catch (err) {
     alert(err instanceof Error ? err.message : String(err));
-    return null;
+    return s;
   }
+  const sizes = new Map<string, [number, number]>();
+  const previews = new Map<string, { key: string; canvas: HTMLCanvasElement }>();
+  const removed = new Set<string>();
+  const imageKey = (p: Piece) => `${opts.storeKey}/${p.id}`;
 
-  // --- Commandes ---
-  const persp = el('input', { type: 'range', min: '0', max: '1', step: '0.05', 'aria-label': 'Redresser la perspective' });
-  const curve = el('input', { type: 'range', min: '-1', max: '1', step: '0.05', 'aria-label': 'Arrondir l’horizon' });
+  const wait = el('div', { class: 'flat-wait' }, 'Préparation…');
+  const say = (msg: string) => (wait.textContent = msg);
+
+  // ---------- Photos des vues ----------
+
+  /** Photographie la carte, depuis `camera` si donné (puis revient à la vue d'avant). */
+  const photograph = async (camera?: PieceCamera): Promise<{ canvas: HTMLCanvasElement; camera: PieceCamera }> => {
+    opts.beforeCapture?.();
+    const before = planMap.camera;
+    if (camera) planMap.showCamera(camera);
+    try {
+      const canvas = await planMap.captureImage(s.quality, say);
+      return { canvas, camera: camera ?? before };
+    } finally {
+      if (camera) planMap.showCamera(before);
+    }
+  };
+
+  const useImage = (p: Piece, image: HTMLCanvasElement | ImageBitmap) => {
+    renderer.setImage(p.id, image);
+    sizes.set(p.id, [image.width, image.height]);
+    p.aspect = image.height / image.width;
+    previews.delete(p.id);
+  };
+
+  const storeImage = (p: Piece, canvas: HTMLCanvasElement) =>
+    canvas.toBlob((b) => b && void dbPut('images', imageKey(p), b), 'image/jpeg', 0.92);
+
+  /** Ajoute une vue à partir d'une photo. */
+  const addPiece = (name: string, shot: { canvas: HTMLCanvasElement; camera: PieceCamera }) => {
+    const p = newPiece(name, shot.canvas.height / shot.canvas.width, pageAspect(s), s.pieces.length, shot.camera);
+    useImage(p, shot.canvas);
+    storeImage(p, shot.canvas);
+    s.pieces.push(p);
+    return p;
+  };
+
+  document.body.append(wait);
+  // Photos enregistrées lors d'une composition précédente.
+  for (const p of [...s.pieces]) {
+    const blob = await dbGet<Blob>('images', imageKey(p));
+    let ok = false;
+    if (blob) {
+      try {
+        useImage(p, await createImageBitmap(blob));
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok && p.camera) {
+      say(`Nouvelle photo de « ${p.name} »…`);
+      try {
+        const shot = await photograph(p.camera);
+        useImage(p, shot.canvas);
+        storeImage(p, shot.canvas);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) s.pieces.splice(s.pieces.indexOf(p), 1);
+  }
+  if (s.pieces.length === 0) {
+    try {
+      addPiece('Vue 1', await photograph());
+    } catch {
+      wait.remove();
+      renderer.dispose();
+      alert('Impossible de photographier la vue.');
+      return s;
+    }
+  }
+  wait.remove();
+
+  // ---------- Commandes : la page ----------
+  const paper = el('select', { 'aria-label': 'Papier' });
+  for (const id of Object.keys(PAPERS)) paper.append(new Option(id, id));
+  const portrait = el('input', { type: 'radio', name: 'compose-orient', value: 'portrait' });
+  const landscape = el('input', { type: 'radio', name: 'compose-orient', value: 'landscape' });
+  const background = el('input', { type: 'color', 'aria-label': 'Couleur du fond' });
+  const title = el('input', { type: 'text', placeholder: 'Titre en haut de la page (facultatif)' });
+
+  // ---------- Commandes : les vues ----------
+  const pieceList = el('div', { class: 'compose-pieces' });
+  const addBtn = el('button', { type: 'button' }, '＋ Ajouter une vue (secteur)');
+  const addMenu = el('div', { class: 'compose-add', hidden: '' });
+
+  // ---------- Commandes : la vue choisie ----------
+  const name = el('input', { type: 'text', 'aria-label': 'Nom de la vue' });
+  const size = range(0.1, 2.5, 0.01, 'Taille');
+  const rotation = range(-180, 180, 1, 'Rotation');
+  const rotationOut = el('output');
+  const feather = range(0, 0.3, 0.01, 'Fondu des bords');
+  const cropInputs = ['en haut', 'à droite', 'en bas', 'à gauche'].map((t) => ({ t, input: range(0, 0.45, 0.01, `Couper ${t}`) }));
+  const persp = range(0, 1, 0.05, 'Redresser la perspective');
+  const curve = range(-1, 1, 0.05, 'Arrondir l’horizon');
   const gridSel = el('select', { 'aria-label': 'Points de la grille' });
   for (const [c, r] of GRIDS) gridSel.append(new Option(`${c} × ${r} points`, `${c}x${r}`));
-  const showGrid = el('input', { type: 'checkbox' });
-  showGrid.checked = true;
-  const title = el('input', { type: 'text', placeholder: 'Titre imprimé en haut (facultatif)' });
-  const paper = el('select', { 'aria-label': 'Papier' });
-  for (const p of Object.keys(PAPERS)) paper.append(new Option(p, p));
-  const reset = el('button', { type: 'button' }, '↺ Remettre à plat');
+  const deform = el('input', { type: 'checkbox' });
+  const flatten = el('button', { type: 'button' }, '↺ Enlever la déformation');
+  const front = el('button', { type: 'button', title: 'Passer devant les autres vues' }, '⬆ Devant');
+  const back = el('button', { type: 'button', title: 'Passer derrière les autres vues' }, '⬇ Derrière');
+  const reshoot = el('button', { type: 'button', title: 'Reprendre la photo avec le même cadrage (après des modifications du plan)' }, '🔄 Nouvelle photo');
+  const remove = el('button', { type: 'button' }, '🗑 Retirer');
+
   const png = el('button', { type: 'button' }, '💾 Image (PNG)');
   const print = el('button', { type: 'button', class: 'primary' }, '🖨 Imprimer…');
   const close = el('button', { type: 'button' }, 'Fermer');
-  const info = el(
-    'p',
-    { class: 'hint' },
-    'Tirez les points jaunes pour déformer le plan à la main. Les positions GPS réelles restent connues : la déformation est enregistrée avec le projet.',
+
+  const row = (label: string, ...controls: HTMLElement[]) => el('label', { class: 'flat-row' }, el('span', {}, label), ...controls);
+  const pieceBox = el(
+    'div',
+    { class: 'compose-piece' },
+    row('Nom', name),
+    row('Taille', size),
+    el('label', { class: 'flat-row' }, el('span', {}, 'Rotation ', rotationOut), rotation),
+    row('Fondu des bords', feather),
+    el('details', {}, el('summary', {}, 'Recadrer (couper le ciel, un bord…)'), ...cropInputs.map(({ t, input }) => row(`Couper ${t}`, input))),
+    el(
+      'details',
+      {},
+      el('summary', {}, 'Déformer comme un plan peint'),
+      row('Redresser la perspective', persp),
+      row('Arrondir l’horizon', curve),
+      row('Grille', gridSel),
+      el('label', { class: 'flat-check' }, deform, ' Tirer les points jaunes à la main'),
+      flatten,
+    ),
+    el('div', { class: 'flat-buttons' }, front, back),
+    el('div', { class: 'flat-buttons' }, reshoot, remove),
   );
-  const row = (label: string, control: HTMLElement) => el('label', { class: 'flat-row' }, el('span', {}, label), control);
+
   const side = el(
     'div',
     { class: 'flat-side' },
-    el('h2', {}, 'Mise à plat'),
-    row('Redresser la perspective', persp),
-    row('Arrondir l’horizon', curve),
-    row('Grille', gridSel),
-    el('label', { class: 'flat-check' }, showGrid, ' Afficher la grille'),
-    reset,
-    info,
-    el('h2', {}, 'Impression'),
-    title,
+    el('h2', {}, 'Page'),
     row('Papier', paper),
+    el(
+      'div',
+      { class: 'compose-orient', role: 'radiogroup', 'aria-label': 'Orientation' },
+      el('label', {}, portrait, ' ▯ Portrait'),
+      el('label', {}, landscape, ' ▭ Paysage'),
+    ),
+    row('Titre', title),
+    row('Fond', background),
+    el('h2', {}, 'Vues'),
+    el(
+      'p',
+      { class: 'hint' },
+      'Une vue par secteur, chacune sous son meilleur angle. Touchez une vue pour la choisir, faites-la glisser pour la déplacer ; le rond bleu la tourne et l’agrandit (ou deux doigts).',
+    ),
+    pieceList,
+    addBtn,
+    addMenu,
+    pieceBox,
+    el('h2', {}, 'Enregistrer'),
     el('div', { class: 'flat-buttons' }, png, print),
     close,
   );
   const stage = el('div', { class: 'flat-stage' });
-  const handles = el('canvas', { class: 'flat-handles' });
-  stage.append(renderer.canvas, handles);
-  const dialog = el('div', { class: 'flat-dialog', role: 'dialog', 'aria-label': 'Mise à plat et impression' }, stage, side);
+  const pageCanvas = el('canvas', { class: 'compose-page' });
+  const overlay = el('canvas', { class: 'flat-handles' });
+  stage.append(pageCanvas, overlay);
+  const dialog = el('div', { class: 'flat-dialog', role: 'dialog', 'aria-label': 'Composer le plan' }, stage, side);
   document.body.append(dialog);
 
-  // --- Affichage ---
-  let grid = gridOf(s);
-  let view = { w: 0, h: 0, x: 0, y: 0 };
+  // ---------- Affichage ----------
+  let selected: Piece | undefined = s.pieces[s.pieces.length - 1];
+  let view = { w: 0, h: 0, k: 0 };
+
+  /** Image déformée d'une vue, à la taille de l'écran (gardée tant que rien ne change). */
+  const previewOf = (p: Piece): HTMLCanvasElement | null => {
+    const dpr = window.devicePixelRatio || 1;
+    const [iw] = sizes.get(p.id) ?? [0, 0];
+    const w = Math.min(iw || 1, 2048, Math.max(64, Math.round((p.width * view.k * dpr) / 64) * 64));
+    const h = Math.round(w * p.aspect);
+    const key = JSON.stringify([w, h, p.perspective, p.curve, p.cols, p.rows, p.offsets, p.crop, p.feather]);
+    const cached = previews.get(p.id);
+    if (cached?.key === key) return cached.canvas;
+    const canvas = renderer.render(p, w, h);
+    if (canvas) previews.set(p.id, { key, canvas });
+    return canvas;
+  };
+
   const layout = () => {
     const box = stage.getBoundingClientRect();
-    const k = Math.min(box.width / image.width, box.height / image.height);
-    view = { w: Math.round(image.width * k), h: Math.round(image.height * k), x: 0, y: 0 };
-    view.x = Math.round((box.width - view.w) / 2);
-    view.y = Math.round((box.height - view.h) / 2);
-    for (const c of [renderer.canvas, handles]) {
+    const aspect = pageAspect(s);
+    const k = Math.min((box.width - 16) / 1, (box.height - 16) / aspect);
+    view = { w: Math.round(k), h: Math.round(k * aspect), k };
+    const dpr = window.devicePixelRatio || 1;
+    for (const c of [pageCanvas, overlay]) {
       c.style.width = `${view.w}px`;
       c.style.height = `${view.h}px`;
-      c.style.left = `${view.x}px`;
-      c.style.top = `${view.y}px`;
+      c.style.left = `${Math.round((box.width - view.w) / 2)}px`;
+      c.style.top = `${Math.round((box.height - view.h) / 2)}px`;
+      c.width = Math.round(view.w * dpr);
+      c.height = Math.round(view.h * dpr);
     }
-    const dpr = window.devicePixelRatio || 1;
-    handles.width = view.w * dpr;
-    handles.height = view.h * dpr;
     redraw();
   };
+
   const redraw = () => {
-    grid = gridOf(s);
-    renderer.setGrid(grid);
     const dpr = window.devicePixelRatio || 1;
-    renderer.draw(Math.round(view.w * dpr), Math.round(view.h * dpr), background);
-    const ctx = handles.getContext('2d')!;
+    const ctx = pageCanvas.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawPage(ctx, s, { scale: view.k, imageOf: previewOf });
+    drawOverlay();
+  };
+
+  /** Contour de la vue choisie, rond de rotation, grille de déformation. */
+  const drawOverlay = () => {
+    const dpr = window.devicePixelRatio || 1;
+    const ctx = overlay.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, view.w, view.h);
-    if (!showGrid.checked) return;
-    ctx.strokeStyle = 'rgba(255, 212, 0, 0.8)';
+    const p = selected;
+    if (!p) return;
+    const k = view.k;
+    const toScreen = (u: number, v: number) => pieceToPage(p, u, v).map((c) => c * k) as [number, number];
+    const [top, right, bottom, left] = p.crop;
+    const corners = [toScreen(left, top), toScreen(1 - right, top), toScreen(1 - right, 1 - bottom), toScreen(left, 1 - bottom)];
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = '#1f6fd1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    corners.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Rond de rotation / taille, au coin en bas à droite.
+    const [hx, hy] = corners[2];
+    ctx.beginPath();
+    ctx.arc(hx, hy, 13, 0, Math.PI * 2);
+    ctx.fillStyle = '#1f6fd1';
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('↻', hx, hy + 1);
+    if (!deform.checked) return;
+    const grid = pieceGrid(p);
+    ctx.strokeStyle = 'rgba(255, 212, 0, 0.85)';
     ctx.lineWidth = 1.5;
-    // Lignes de la grille, suivant la déformation.
-    for (let r = 0; r < s.rows; r++) {
+    const line = (f: (t: number) => [number, number]) => {
       ctx.beginPath();
-      for (let k = 0; k <= 40; k++) {
-        const [x, y] = warpPoint(grid, k / 40, r / (s.rows - 1));
-        if (k === 0) ctx.moveTo(x * view.w, y * view.h);
-        else ctx.lineTo(x * view.w, y * view.h);
+      for (let i = 0; i <= 40; i++) {
+        const [u, v] = f(i / 40);
+        const [x, y] = toScreen(...warpPoint(grid, u, v));
+        if (i) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
       }
       ctx.stroke();
-    }
-    for (let c = 0; c < s.cols; c++) {
+    };
+    for (let r = 0; r < p.rows; r++) line((t) => [t, r / (p.rows - 1)]);
+    for (let c = 0; c < p.cols; c++) line((t) => [c / (p.cols - 1), t]);
+    for (const [gx, gy] of grid.points) {
+      const [x, y] = toScreen(gx, gy);
       ctx.beginPath();
-      for (let k = 0; k <= 40; k++) {
-        const [x, y] = warpPoint(grid, c / (s.cols - 1), k / 40);
-        if (k === 0) ctx.moveTo(x * view.w, y * view.h);
-        else ctx.lineTo(x * view.w, y * view.h);
-      }
-      ctx.stroke();
-    }
-    for (const [x, y] of grid.points) {
-      ctx.beginPath();
-      ctx.arc(x * view.w, y * view.h, 9, 0, Math.PI * 2);
+      ctx.arc(x, y, 9, 0, Math.PI * 2);
       ctx.fillStyle = '#ffd400';
       ctx.fill();
       ctx.lineWidth = 2;
@@ -310,98 +347,346 @@ export async function openFlatDialog(planMap: PlanMap, saved: Partial<FlatSettin
       ctx.stroke();
     }
   };
-  const syncControls = () => {
-    persp.value = String(s.perspective);
-    curve.value = String(s.curve);
-    gridSel.value = `${s.cols}x${s.rows}`;
-    title.value = s.title;
-    paper.value = s.paper;
+
+  // ---------- Panneau ----------
+  const renderList = () => {
+    pieceList.replaceChildren(
+      ...[...s.pieces].reverse().map((p) => {
+        const b = el('button', { type: 'button', class: p === selected ? 'active' : '' }, p.name);
+        b.addEventListener('click', () => select(p));
+        return b;
+      }),
+    );
+    addMenu.replaceChildren();
+    const shoot = el('button', { type: 'button' }, '📸 Régler la carte puis photographier…');
+    shoot.addEventListener('click', () => void addFromMap());
+    addMenu.append(shoot);
+    for (const c of opts.cadrages) {
+      const b = el('button', { type: 'button' }, `${c.view3d ? '⛰' : '🗺'} ${c.name}`);
+      b.title = 'Photographier ce cadrage enregistré';
+      b.addEventListener('click', () => void addFromCamera(c.name, c));
+      addMenu.append(b);
+    }
+    if (opts.cadrages.length === 0) {
+      addMenu.append(el('p', { class: 'hint' }, 'Astuce : les cadrages enregistrés (section « Vue et ambiance ») apparaissent ici.'));
+    }
   };
-  syncControls();
 
-  persp.addEventListener('input', () => {
-    s.perspective = Number(persp.value);
-    redraw();
-  });
-  curve.addEventListener('input', () => {
-    s.curve = Number(curve.value);
-    redraw();
-  });
-  gridSel.addEventListener('change', () => {
-    const [c, r] = gridSel.value.split('x').map(Number);
-    s = { ...s, cols: c, rows: r, offsets: [] };
-    redraw();
-  });
-  showGrid.addEventListener('change', redraw);
-  title.addEventListener('input', () => (s.title = title.value));
-  paper.addEventListener('change', () => (s.paper = paper.value as PaperId));
-  reset.addEventListener('click', () => {
-    s = { ...s, perspective: 0, curve: 0, offsets: [] };
-    syncControls();
-    redraw();
-  });
+  const syncPage = () => {
+    paper.value = s.paper;
+    portrait.checked = !s.landscape;
+    landscape.checked = s.landscape;
+    background.value = s.background;
+    title.value = s.title;
+  };
 
-  // --- Tirer les points au doigt ou à la souris ---
-  let drag: { index: number; id: number } | undefined;
-  handles.addEventListener('pointerdown', (e) => {
-    if (!showGrid.checked) return;
-    const r = handles.getBoundingClientRect();
-    const x = e.clientX - r.left;
-    const y = e.clientY - r.top;
-    let best = -1;
-    let bestD = 28;
-    grid.points.forEach(([px, py], i) => {
-      const d = Math.hypot(px * view.w - x, py * view.h - y);
-      if (d < bestD) {
-        bestD = d;
-        best = i;
+  const syncPiece = () => {
+    pieceBox.hidden = !selected;
+    const p = selected;
+    if (!p) return;
+    name.value = p.name;
+    size.value = String(p.width);
+    rotation.value = String(Math.round(p.rotation));
+    rotationOut.textContent = `${Math.round(p.rotation)}°`;
+    feather.value = String(p.feather);
+    cropInputs.forEach(({ input }, i) => (input.value = String(p.crop[i])));
+    persp.value = String(p.perspective);
+    curve.value = String(p.curve);
+    gridSel.value = `${p.cols}x${p.rows}`;
+  };
+
+  const select = (p: Piece | undefined) => {
+    selected = p;
+    renderList();
+    syncPiece();
+    drawOverlay();
+  };
+
+  /** Change la vue choisie, puis redessine. */
+  const edit = (fn: (p: Piece) => void) => {
+    if (!selected) return;
+    fn(selected);
+    redraw();
+  };
+
+  paper.addEventListener('change', () => {
+    s.paper = paper.value as PaperId;
+    layout();
+  });
+  const onOrient = () => {
+    const before = pageAspect(s);
+    s.landscape = landscape.checked;
+    // Les vues gardent leur place relative sur la page.
+    const k = pageAspect(s) / before;
+    for (const p of s.pieces) p.y *= k;
+    layout();
+  };
+  portrait.addEventListener('change', onOrient);
+  landscape.addEventListener('change', onOrient);
+  background.addEventListener('input', () => {
+    s.background = background.value;
+    redraw();
+  });
+  title.addEventListener('input', () => {
+    s.title = title.value;
+    redraw();
+  });
+  name.addEventListener('input', () => {
+    if (selected) selected.name = name.value || 'Vue';
+    renderList();
+  });
+  size.addEventListener('input', () => edit((p) => (p.width = Number(size.value))));
+  rotation.addEventListener('input', () =>
+    edit((p) => {
+      p.rotation = Number(rotation.value);
+      rotationOut.textContent = `${Math.round(p.rotation)}°`;
+    }),
+  );
+  feather.addEventListener('input', () => edit((p) => (p.feather = Number(feather.value))));
+  cropInputs.forEach(({ input }, i) => input.addEventListener('input', () => edit((p) => (p.crop[i] = Number(input.value)))));
+  persp.addEventListener('input', () => edit((p) => (p.perspective = Number(persp.value))));
+  curve.addEventListener('input', () => edit((p) => (p.curve = Number(curve.value))));
+  gridSel.addEventListener('change', () =>
+    edit((p) => {
+      [p.cols, p.rows] = gridSel.value.split('x').map(Number);
+      p.offsets = [];
+    }),
+  );
+  deform.addEventListener('change', drawOverlay);
+  flatten.addEventListener('click', () => {
+    edit((p) => {
+      p.perspective = 0;
+      p.curve = 0;
+      p.offsets = [];
+    });
+    syncPiece();
+  });
+  front.addEventListener('click', () => {
+    if (!selected) return;
+    s.pieces.splice(s.pieces.indexOf(selected), 1);
+    s.pieces.push(selected);
+    renderList();
+    redraw();
+  });
+  back.addEventListener('click', () => {
+    if (!selected) return;
+    s.pieces.splice(s.pieces.indexOf(selected), 1);
+    s.pieces.unshift(selected);
+    renderList();
+    redraw();
+  });
+  remove.addEventListener('click', () => {
+    const p = selected;
+    if (!p || !confirm(`Retirer la vue « ${p.name} » de la page ?`)) return;
+    s.pieces.splice(s.pieces.indexOf(p), 1);
+    renderer.drop(p.id);
+    previews.delete(p.id);
+    removed.add(p.id);
+    select(s.pieces[s.pieces.length - 1]);
+    redraw();
+  });
+  reshoot.addEventListener('click', async () => {
+    const p = selected;
+    if (!p?.camera) return;
+    document.body.append(wait);
+    try {
+      const shot = await photograph(p.camera);
+      useImage(p, shot.canvas);
+      storeImage(p, shot.canvas);
+    } catch {
+      alert('Impossible de reprendre la photo.');
+    } finally {
+      wait.remove();
+    }
+    redraw();
+  });
+  addBtn.addEventListener('click', () => (addMenu.hidden = !addMenu.hidden));
+
+  /** Photographie un cadrage enregistré et l'ajoute à la page. */
+  const addFromCamera = async (label: string, camera: PieceCamera) => {
+    addMenu.hidden = true;
+    document.body.append(wait);
+    try {
+      select(addPiece(label, await photograph(camera)));
+    } catch {
+      alert('Impossible de photographier ce cadrage.');
+    } finally {
+      wait.remove();
+    }
+    redraw();
+  };
+
+  /** On cache la fenêtre le temps de régler la carte, puis on photographie. */
+  const addFromMap = async () => {
+    addMenu.hidden = true;
+    dialog.hidden = true;
+    const shootBtn = el('button', { type: 'button', class: 'primary' }, '📸 Photographier');
+    const cancel = el('button', { type: 'button' }, 'Annuler');
+    const bar = el(
+      'div',
+      { class: 'compose-bar' },
+      el('span', {}, 'Réglez la carte sur le secteur (déplacer, tourner, incliner), puis :'),
+      shootBtn,
+      cancel,
+    );
+    document.body.append(bar);
+    const go = await new Promise<boolean>((resolve) => {
+      shootBtn.addEventListener('click', () => resolve(true));
+      cancel.addEventListener('click', () => resolve(false));
+    });
+    bar.remove();
+    if (go) {
+      document.body.append(wait);
+      try {
+        select(addPiece(`Vue ${s.pieces.length + 1}`, await photograph()));
+      } catch {
+        alert('Impossible de photographier la vue.');
+      } finally {
+        wait.remove();
       }
-    });
-    if (best < 0) return;
-    drag = { index: best, id: e.pointerId };
-    handles.setPointerCapture(e.pointerId);
+    }
+    dialog.hidden = false;
+    layout();
+  };
+
+  // ---------- Au doigt ou à la souris ----------
+  type Drag =
+    | { mode: 'move'; start: [number, number]; from: [number, number] }
+    | { mode: 'turn'; dist: number; angle: number; width: number; rotation: number }
+    | { mode: 'grid'; index: number }
+    | { mode: 'pinch'; dist: number; angle: number; width: number; rotation: number; mid: [number, number]; from: [number, number] };
+  let drag: Drag | undefined;
+  const pointers = new Map<number, [number, number]>();
+  const pagePoint = (e: PointerEvent): [number, number] => {
+    const r = overlay.getBoundingClientRect();
+    return [(e.clientX - r.left) / view.k, (e.clientY - r.top) / view.k];
+  };
+  const near = (a: [number, number], b: [number, number], px: number) => Math.hypot(a[0] - b[0], a[1] - b[1]) * view.k < px;
+
+  overlay.addEventListener('pointerdown', (e) => {
+    const pt = pagePoint(e);
+    pointers.set(e.pointerId, pt);
+    overlay.setPointerCapture(e.pointerId);
     e.preventDefault();
+    const p = selected;
+    if (pointers.size === 2 && p) {
+      const [a, b] = [...pointers.values()];
+      drag = {
+        mode: 'pinch',
+        dist: Math.hypot(b[0] - a[0], b[1] - a[1]),
+        angle: Math.atan2(b[1] - a[1], b[0] - a[0]),
+        width: p.width,
+        rotation: p.rotation,
+        mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+        from: [p.x, p.y],
+      };
+      return;
+    }
+    if (pointers.size > 1) return;
+    if (p && deform.checked) {
+      const grid = pieceGrid(p);
+      const index = grid.points.findIndex(([gx, gy]) => near(pieceToPage(p, gx, gy), pt, 22));
+      if (index >= 0) {
+        drag = { mode: 'grid', index };
+        return;
+      }
+    }
+    if (p && near(pieceToPage(p, 1 - p.crop[1], 1 - p.crop[2]), pt, 24)) {
+      drag = {
+        mode: 'turn',
+        dist: Math.hypot(pt[0] - p.x, pt[1] - p.y),
+        angle: Math.atan2(pt[1] - p.y, pt[0] - p.x),
+        width: p.width,
+        rotation: p.rotation,
+      };
+      return;
+    }
+    const i = pieceAt(s.pieces, pt[0], pt[1]);
+    const hit = i >= 0 ? s.pieces[i] : undefined;
+    if (hit !== selected) select(hit);
+    if (hit) drag = { mode: 'move', start: pt, from: [hit.x, hit.y] };
   });
-  handles.addEventListener('pointermove', (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const r = handles.getBoundingClientRect();
-    const x = (e.clientX - r.left) / view.w;
-    const y = (e.clientY - r.top) / view.h;
-    const base = presetGrid(s.cols, s.rows, s.perspective, s.curve).points[drag.index];
-    if (s.offsets.length !== s.cols * s.rows) s.offsets = grid.points.map(() => [0, 0]);
-    s.offsets[drag.index] = [x - base[0], y - base[1]];
+
+  overlay.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    const pt = pagePoint(e);
+    pointers.set(e.pointerId, pt);
+    const p = selected;
+    if (!drag || !p) return;
+    if (drag.mode === 'move') {
+      p.x = drag.from[0] + pt[0] - drag.start[0];
+      p.y = drag.from[1] + pt[1] - drag.start[1];
+    } else if (drag.mode === 'turn') {
+      const d = Math.hypot(pt[0] - p.x, pt[1] - p.y);
+      const a = Math.atan2(pt[1] - p.y, pt[0] - p.x);
+      p.width = Math.min(2.5, Math.max(0.1, (drag.width * d) / Math.max(drag.dist, 1e-6)));
+      p.rotation = normalizeAngle(drag.rotation + ((a - drag.angle) * 180) / Math.PI);
+    } else if (drag.mode === 'pinch') {
+      if (pointers.size < 2) return;
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      p.width = Math.min(2.5, Math.max(0.1, (drag.width * d) / Math.max(drag.dist, 1e-6)));
+      p.rotation = normalizeAngle(drag.rotation + ((ang - drag.angle) * 180) / Math.PI);
+      p.x = drag.from[0] + (a[0] + b[0]) / 2 - drag.mid[0];
+      p.y = drag.from[1] + (a[1] + b[1]) / 2 - drag.mid[1];
+    } else if (drag.mode === 'grid') {
+      const [u, v] = pageToPiece(p, pt[0], pt[1]);
+      const base = presetGrid(p.cols, p.rows, p.perspective, p.curve).points[drag.index];
+      if (p.offsets.length !== p.cols * p.rows) p.offsets = Array.from({ length: p.cols * p.rows }, () => [0, 0] as [number, number]);
+      p.offsets[drag.index] = [u - base[0], v - base[1]];
+    }
     redraw();
   });
-  const endDrag = () => (drag = undefined);
-  handles.addEventListener('pointerup', endDrag);
-  handles.addEventListener('pointercancel', endDrag);
+  const endPointer = (e: PointerEvent) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0 && drag) {
+      drag = undefined;
+      syncPiece();
+    }
+  };
+  overlay.addEventListener('pointerup', endPointer);
+  overlay.addEventListener('pointercancel', endPointer);
 
-  // --- Image en pleine définition ---
-  const fullImage = (): Promise<Blob> =>
-    new Promise((resolve, reject) => {
-      renderer.setGrid(grid);
-      renderer.draw(image.width, image.height, background);
-      renderer.canvas.toBlob((b) => {
-        layout(); // on revient à la taille de l'écran
-        if (b) resolve(b);
-        else reject(new Error('Image impossible à créer'));
-      }, 'image/png');
-    });
+  // ---------- Image finale ----------
+  /** Dessine toute la page en pleine définition. */
+  const fullPage = (): HTMLCanvasElement => {
+    const [w, h] = pagePixels(s, OUTPUT_DPI);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const full = new Map<string, HTMLCanvasElement | null>();
+    const imageOf = (p: Piece) => {
+      if (!full.has(p.id)) {
+        // Jamais plus fin que la photo elle-même.
+        const [iw] = sizes.get(p.id) ?? [1, 1];
+        const pw = Math.min(iw, renderer.maxSize, Math.ceil(p.width * w));
+        full.set(p.id, renderer.render(p, pw, pw * p.aspect));
+      }
+      return full.get(p.id);
+    };
+    drawPage(canvas.getContext('2d')!, s, { scale: w, imageOf });
+    return canvas;
+  };
+  const toBlob = (c: HTMLCanvasElement) =>
+    new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('Image impossible à créer'))), 'image/png'));
 
   png.addEventListener('click', async () => {
-    const blob = await fullImage();
+    const blob = await toBlob(fullPage());
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `plan-a-plat-${new Date().toISOString().slice(0, 10)}.png`;
+    a.download = `plan-compose-${new Date().toISOString().slice(0, 10)}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   });
-
   print.addEventListener('click', async () => {
-    const blob = await fullImage();
-    printImage(URL.createObjectURL(blob), s.title, s.paper, image.width >= image.height);
+    const blob = await toBlob(fullPage());
+    printImage(URL.createObjectURL(blob), s.paper, s.landscape, s.title);
   });
 
+  syncPage();
+  renderList();
+  syncPiece();
   const onResize = () => layout();
   window.addEventListener('resize', onResize);
   requestAnimationFrame(layout);
@@ -411,24 +696,21 @@ export async function openFlatDialog(planMap: PlanMap, saved: Partial<FlatSettin
       window.removeEventListener('resize', onResize);
       dialog.remove();
       renderer.dispose();
+      for (const id of removed) void dbDelete('images', `${opts.storeKey}/${id}`);
       resolve(s);
     });
   });
 }
 
-/** Imprime une image sur une page de la taille choisie (le navigateur propose aussi « Enregistrer en PDF »). */
-export function printImage(url: string, title: string, paperId: PaperId, landscape: boolean): void {
+const normalizeAngle = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
+
+/** Imprime l'image de la page sur le papier choisi (le navigateur propose aussi « Enregistrer en PDF »). */
+export function printImage(url: string, paperId: PaperId, landscape: boolean, alt: string): void {
   const [w, h] = PAPERS[paperId];
   const [pw, ph] = landscape ? [h, w] : [w, h];
-  const style = el('style', {}, `@page { size: ${pw}mm ${ph}mm; margin: 8mm; }`);
-  const img = el('img', { src: url, alt: title || 'Plan des pistes' });
-  const sheet = el(
-    'div',
-    { id: 'print-sheet' },
-    ...(title ? [el('h1', {}, title)] : []),
-    img,
-    el('p', { class: 'print-credit' }, `${ATTRIBUTION} — ${new Date().toLocaleDateString('fr-FR')}`),
-  );
+  const style = el('style', {}, `@page { size: ${pw}mm ${ph}mm; margin: 5mm; }`);
+  const img = el('img', { src: url, alt: alt || 'Plan des pistes' });
+  const sheet = el('div', { id: 'print-sheet' }, img);
   document.head.append(style);
   document.body.append(sheet);
   document.body.classList.add('printing');
@@ -448,3 +730,4 @@ export function printImage(url: string, title: string, paperId: PaperId, landsca
   if (img.complete) go();
   else img.addEventListener('load', go, { once: true });
 }
+

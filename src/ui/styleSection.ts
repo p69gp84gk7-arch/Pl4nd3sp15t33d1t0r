@@ -11,6 +11,7 @@ import {
   type ShadingSettings,
 } from '../map/shading';
 import { DEFAULT_THEME_ID, findTheme, THEMES } from '../map/themes';
+import type { LegendSettings } from '../map/legend';
 
 /** Réglages de style enregistrés avec le projet. */
 export interface StyleSettings {
@@ -22,6 +23,8 @@ export interface StyleSettings {
   textScale: number;
   /** Taille des pictogrammes et pastilles (1 = normale). */
   iconScale: number;
+  /** Légende : taille, nom affiché ou non, élément masqué (absent avant l'étape 6). */
+  legend?: LegendSettings;
 }
 
 /** Réglages complets d'un thème (tels qu'on les obtient en le choisissant). */
@@ -165,7 +168,8 @@ export class StyleSection {
   }
 
   get current(): StyleSettings {
-    return structuredClone(this.settings);
+    // La légende se règle dans la section « Calques » : on la lit sur la carte.
+    return { ...structuredClone(this.settings), legend: this.planMap.legendSettings };
   }
 
   /** Applique des réglages (ouverture d'un projet ; rien = thème par défaut). */
@@ -179,7 +183,9 @@ export class StyleSection {
       textScale: clampScale(settings?.textScale),
       iconScale: clampScale(settings?.iconScale),
     };
+    delete this.settings.legend;
     this.push();
+    this.planMap.setLegend(settings?.legend);
   }
 
   private chooseTheme(id: string): void {
