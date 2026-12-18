@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@tmcw/togeojson": "^7.1.4",
+    "fflate": "^0.8.4",
     "maplibre-gl": "^5.24.2",
     "osmtogeojson": "^2.2.12",
     "terra-draw": "^1.41.0",

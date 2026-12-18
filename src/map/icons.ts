@@ -65,7 +65,63 @@ function drawPylon(): ImageData {
   return ctx.getImageData(0, 0, SIZE, SIZE);
 }
 
+/**
+ * Motif de forêt « dessinée » : de petits sapins répétés, comme sur les plans
+ * des pistes peints à la main. En hiver, les sapins ont la pointe enneigée.
+ */
+export function drawForestPattern(season: 'winter' | 'summer'): ImageData {
+  const S = 48;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D indisponible');
+  ctx.fillStyle = season === 'winter' ? 'rgba(95, 132, 103, 0.18)' : 'rgba(76, 122, 58, 0.28)';
+  ctx.fillRect(0, 0, S, S);
+  const dark = season === 'winter' ? '#2f4f3c' : '#2c5326';
+  const light = season === 'winter' ? '#557a62' : '#4f8a3c';
+  // Trois sapins décalés : le motif ne fait pas de lignes trop régulières.
+  const firs: [number, number, number][] = [
+    [12, 18, 1],
+    [36, 12, 0.85],
+    [27, 40, 1.1],
+  ];
+  for (const [x, y, k] of firs) {
+    const h = 15 * k;
+    const w = 10 * k;
+    ctx.beginPath();
+    ctx.moveTo(x, y - h / 2);
+    ctx.lineTo(x + w / 2, y + h / 2);
+    ctx.lineTo(x - w / 2, y + h / 2);
+    ctx.closePath();
+    ctx.fillStyle = dark;
+    ctx.fill();
+    // Côté éclairé (la lumière vient du nord-ouest, à gauche).
+    ctx.beginPath();
+    ctx.moveTo(x, y - h / 2);
+    ctx.lineTo(x, y + h / 2);
+    ctx.lineTo(x - w / 2, y + h / 2);
+    ctx.closePath();
+    ctx.fillStyle = light;
+    ctx.fill();
+    if (season === 'winter') {
+      ctx.beginPath();
+      ctx.moveTo(x, y - h / 2);
+      ctx.lineTo(x + w / 6, y - h / 6);
+      ctx.lineTo(x - w / 6, y - h / 6);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
+  }
+  return ctx.getImageData(0, 0, S, S);
+}
+
 export function registerIcons(map: MlMap): void {
+  for (const season of ['winter', 'summer'] as const) {
+    const id = `pattern-forest-${season}`;
+    if (!map.hasImage(id)) map.addImage(id, drawForestPattern(season), { pixelRatio: 2 });
+  }
   for (const kind of ['snow_cannon', 'snow_lance'] as const) {
     const def = EQUIPMENT[kind];
     if (!map.hasImage(`equip-${kind}`)) map.addImage(`equip-${kind}`, drawPoiIcon(def.color, def.icon));

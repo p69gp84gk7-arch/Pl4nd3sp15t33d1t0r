@@ -4,11 +4,16 @@
  * Pour chaque morceau de carte (tuile d'environ 450 m de côté) :
  * 1. on télécharge la hauteur de la végétation (MNH) et l'altitude du sol (MNT) ;
  * 2. on repère les arbres : un sommet local de la végétation de plus de 3 m ;
- * 3. on dessine un cône par arbre avec three.js, posé sur le relief.
+ * 3. on écarte les « faux arbres » : sommets posés sur un bâtiment d'après les
+ *    classes LiDAR de l'IGN ou les contours des bâtiments d'OpenStreetMap ;
+ * 4. on dessine un cône par arbre avec three.js, posé sur le relief.
  */
 import maplibregl, { type CustomLayerInterface, type CustomRenderMethodInput, type Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
+import type { Geometry, Position } from 'geojson';
 import { ELEVATION_LAYERS, fetchGrid, isNoData, lngLatToTile, tileBounds3857 } from './ignElevation';
+import { fetchClassGrid, looksLikeVegetation } from './lidarClass';
+import { renderScene, sharedRenderer } from './threeShared';
 
 export interface Tree {
   /** Position dans la grille (colonne, ligne), en pixels. */
@@ -81,6 +86,60 @@ interface TreeTile {
   /** Pour chaque arbre : x, y (unités Mercator), altitude du sol, hauteur. */
   data: Float64Array;
   mesh?: THREE.InstancedMesh;
+  /** Nombre d'arbres réellement dessinés (hors bâtiments). */
+  shown?: number;
+}
+
+/** Contour d'un bâtiment en coordonnées Mercator de MapLibre (0 à 1). */
+interface Footprint {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  ring: [number, number][];
+}
+
+const toMercator = ([lng, lat]: Position): [number, number] => {
+  const c = maplibregl.MercatorCoordinate.fromLngLat({ lng, lat });
+  return [c.x, c.y];
+};
+
+/** Contours extérieurs des bâtiments (polygones et multipolygones). */
+export function footprintsOf(geometries: Geometry[]): Footprint[] {
+  const out: Footprint[] = [];
+  const addRing = (ring: Position[]) => {
+    const pts = ring.map(toMercator);
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    out.push({ minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys), ring: pts });
+  };
+  for (const g of geometries) {
+    if (g.type === 'Polygon' && g.coordinates[0]) addRing(g.coordinates[0]);
+    else if (g.type === 'MultiPolygon') for (const poly of g.coordinates) if (poly[0]) addRing(poly[0]);
+  }
+  return out;
+}
+
+function distToSegment(px: number, py: number, [ax, ay]: [number, number], [bx, by]: [number, number]): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = dx * dx + dy * dy;
+  const t = len === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+/** Vrai si le point est dans un bâtiment ou à moins de `margin` de son contour. */
+export function insideFootprint(fp: Footprint, x: number, y: number, margin: number): boolean {
+  if (x < fp.minX - margin || x > fp.maxX + margin || y < fp.minY - margin || y > fp.maxY + margin) return false;
+  const r = fp.ring;
+  let inside = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i];
+    const [xj, yj] = r[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    if (margin > 0 && distToSegment(x, y, r[i], r[j]) < margin) return true;
+  }
+  return inside;
 }
 
 export type TreeSeason = 'winter' | 'summer';
@@ -111,6 +170,8 @@ export class Trees3DLayer implements CustomLayerInterface {
   /** Point de référence des coordonnées (évite les erreurs d'arrondi loin de l'origine). */
   private origin?: maplibregl.MercatorCoordinate;
   private meterScale = 1;
+  private footprints: Footprint[] = [];
+  private footprintsKey = '';
   private moveHandler = () => this.update();
   onStatus?: (msg: string) => void;
 
@@ -128,8 +189,7 @@ export class Trees3DLayer implements CustomLayerInterface {
 
   onAdd(map: MlMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     this.map = map;
-    this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
-    this.renderer.autoClear = false;
+    this.renderer = sharedRenderer(map, gl);
     map.on('moveend', this.moveHandler);
     this.update();
   }
@@ -138,7 +198,6 @@ export class Trees3DLayer implements CustomLayerInterface {
     this.map?.off('moveend', this.moveHandler);
     for (const t of this.tiles.values()) t.mesh?.dispose();
     this.tiles.clear();
-    this.renderer?.dispose();
   }
 
   setEnabled(on: boolean): void {
@@ -149,6 +208,16 @@ export class Trees3DLayer implements CustomLayerInterface {
 
   setExaggeration(value: number): void {
     this.exaggeration = value;
+    for (const t of this.tiles.values()) this.fillMesh(t);
+    this.map?.triggerRepaint();
+  }
+
+  /** Contours des bâtiments : aucun arbre n'y est dessiné. */
+  setBuildings(geometries: Geometry[]): void {
+    const key = JSON.stringify(geometries);
+    if (key === this.footprintsKey) return; // rien n'a changé : on évite de tout recalculer
+    this.footprintsKey = key;
+    this.footprints = footprintsOf(geometries);
     for (const t of this.tiles.values()) this.fillMesh(t);
     this.map?.triggerRepaint();
   }
@@ -210,14 +279,18 @@ export class Trees3DLayer implements CustomLayerInterface {
 
   private async loadTile(x: number, y: number): Promise<TreeTile> {
     const bbox = tileBounds3857(TILE_ZOOM, x, y);
-    const [canopy, ground] = await Promise.all([
+    const [canopy, ground, classes] = await Promise.all([
       fetchGrid(ELEVATION_LAYERS.canopy, bbox, GRID),
       fetchGrid(ELEVATION_LAYERS.terrain, bbox, GRID),
+      fetchClassGrid(TILE_ZOOM, x, y, GRID).catch(() => null),
     ]);
     const mercSize = bbox[2] - bbox[0];
     const lat = (Math.atan(Math.sinh((bbox[1] + bbox[3]) / 2 / 6378137)) * 180) / Math.PI;
     const metersPerPx = (mercSize / GRID) * Math.cos((lat * Math.PI) / 180);
-    const trees = detectTrees(canopy, GRID, { metersPerPx, max: 6000 });
+    // Les sommets posés sur un toit, un pylône… ne sont pas des arbres.
+    const trees = detectTrees(canopy, GRID, { metersPerPx, max: 6000 }).filter(
+      (t) => !classes || looksLikeVegetation(classes, GRID, t.col, t.row),
+    );
     const data = new Float64Array(trees.length * 4);
     const world = 2 * Math.PI * 6378137;
     trees.forEach((t, k) => {
@@ -249,7 +322,23 @@ export class Trees3DLayer implements CustomLayerInterface {
     const m = new THREE.Matrix4();
     const color = new THREE.Color();
     const s = this.meterScale;
+    const margin = 1.5 * s; // 1,5 m autour des murs
+    // Seuls les bâtiments qui touchent cette tuile sont testés.
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let k = 0; k < n; k++) {
+      x0 = Math.min(x0, tile.data[k * 4]);
+      x1 = Math.max(x1, tile.data[k * 4]);
+      y0 = Math.min(y0, tile.data[k * 4 + 1]);
+      y1 = Math.max(y1, tile.data[k * 4 + 1]);
+    }
+    const near = this.footprints.filter(
+      (f) => f.maxX >= x0 - margin && f.minX <= x1 + margin && f.maxY >= y0 - margin && f.minY <= y1 + margin,
+    );
+    let shown = 0;
+    for (let k = 0; k < n; k++) {
+      const x = tile.data[k * 4];
+      const y = tile.data[k * 4 + 1];
+      if (near.some((f) => insideFootprint(f, x, y, margin))) continue;
       const h = tile.data[k * 4 + 3];
       const r = crownRadius(h);
       // Mètres à l'est et au nord du point de référence ; le sol suit l'exagération du relief.
@@ -259,11 +348,14 @@ export class Trees3DLayer implements CustomLayerInterface {
         (this.origin.y - tile.data[k * 4 + 1]) / s,
         tile.data[k * 4 + 2] * this.exaggeration,
       );
-      tile.mesh.setMatrixAt(k, m);
+      tile.mesh.setMatrixAt(shown, m);
       // Teinte légèrement différente pour chaque arbre (stable d'un affichage à l'autre).
       const t = (Math.sin(k * 12.9898 + h * 78.233) + 1) / 2;
-      tile.mesh.setColorAt(k, color.copy(dark).lerp(light, t * 0.8));
+      tile.mesh.setColorAt(shown, color.copy(dark).lerp(light, t * 0.8));
+      shown++;
     }
+    tile.mesh.count = shown;
+    tile.shown = shown;
     tile.mesh.instanceMatrix.needsUpdate = true;
     if (tile.mesh.instanceColor) tile.mesh.instanceColor.needsUpdate = true;
   }
@@ -282,11 +374,11 @@ export class Trees3DLayer implements CustomLayerInterface {
 
   countTrees(): number {
     let n = 0;
-    for (const t of this.tiles.values()) n += t.data.length / 4;
+    for (const t of this.tiles.values()) n += t.shown ?? t.data.length / 4;
     return n;
   }
 
-  render(_gl: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput): void {
+  render(gl: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput): void {
     if (!this.renderer || !this.origin || !this.enabled || (this.map && this.map.getZoom() < TREES_MIN_ZOOM)) return;
     const s = this.meterScale;
     const projection = new THREE.Matrix4().fromArray(
@@ -295,10 +387,6 @@ export class Trees3DLayer implements CustomLayerInterface {
     // Passage des mètres locaux (est, nord, haut) aux coordonnées Mercator de la carte.
     const local = new THREE.Matrix4().makeTranslation(this.origin.x, this.origin.y, 0).scale(new THREE.Vector3(s, -s, s));
     this.camera.projectionMatrix = projection.multiply(local);
-    this.renderer.resetState();
-    this.renderer.render(this.scene, this.camera);
-    // three.js laisse des réglages WebGL à lui ; on remet l'état par défaut
-    // pour que MapLibre (relief, tuiles) continue à se dessiner correctement.
-    this.renderer.resetState();
+    renderScene(gl, this.renderer, this.scene, this.camera);
   }
 }

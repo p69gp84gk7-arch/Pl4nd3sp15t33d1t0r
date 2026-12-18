@@ -147,6 +147,11 @@ export class PlanStore {
     this.commit([{ id, before: clone(before), after }]);
   }
 
+  /** Ajoute plusieurs objets d'un coup (import de fichier) : un seul « annuler » les retire tous. */
+  addMany(features: EditableFeature[]): void {
+    this.commit(features.map((f) => ({ id: f.properties.id, before: null, after: clone(f) })));
+  }
+
   remove(id: string): void {
     const before = this.features.get(id);
     if (!before) return;

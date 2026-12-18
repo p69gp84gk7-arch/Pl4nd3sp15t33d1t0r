@@ -4,6 +4,7 @@
  */
 import maplibregl, {
   type FilterSpecification,
+  type RasterTileSource,
   type MapGeoJSONFeature,
   type PointLike,
   type GeoJSONSource,
@@ -12,13 +13,29 @@ import maplibregl, {
   type StyleSpecification,
 } from 'maplibre-gl';
 import { BASEMAPS, TERRAIN_SOURCE } from './basemaps';
-import { CALQUES, type CalqueId, isLabelLayer, LIDAR_SOURCES, SOURCE_ID, TERRAIN_SOURCE_ID } from './calques';
+import {
+  CALQUES,
+  type CalqueId,
+  HIDDEN_IN_3D_LAYERS,
+  isLabelLayer,
+  LIDAR_SOURCES,
+  ONLY_3D_LAYERS,
+  SHADE_DEM_SOURCE_ID,
+  SOURCE_ID,
+  TERRAIN_SOURCE_ID,
+  zoomWidth,
+} from './calques';
+import { lidarTiles } from './lidar';
+import { DEFAULT_SHADING, hillshadePaint, type ShadingSettings } from './shading';
+import { DEFAULT_THEME_ID, findTheme } from './themes';
 import { registerLidarProtocol } from './lidar';
 import { DEM_TILES, registerDemProtocol } from './ignElevation';
 import { Trees3DLayer } from './trees3d';
+import { Lifts3DLayer, type LiftInput, type PylonInput } from './lifts3d';
 import { AMBIANCES, type AmbianceId } from './ambiance';
 import { registerIcons } from './icons';
 import type { PlanCollection } from '../osm/convert';
+import type { Position } from 'geojson';
 import type { Station } from '../stations';
 
 const BACKGROUND = AMBIANCES.winter.ground;
@@ -33,14 +50,24 @@ for (const c of CALQUES) for (const l of c.layers) baseFilters.set(l.id, 'filter
 function buildStyle(): StyleSpecification {
   const sources: StyleSpecification['sources'] = {
     [TERRAIN_SOURCE_ID]: TERRAIN_SOURCE,
+    // Relief 3D : une précision de 3 à 4 m par pixel suffit à la forme des montagnes.
     [DEM_SOURCE_ID]: {
       type: 'raster-dem',
       tiles: DEM_TILES,
       encoding: 'terrarium',
       tileSize: 256,
       minzoom: 8,
-      maxzoom: 16,
+      maxzoom: 15,
       attribution: '<a href="https://geoservices.ign.fr/lidarhd" target="_blank">Relief LiDAR HD © IGN</a>',
+    },
+    // Ombrage : mêmes altitudes, un niveau plus précis.
+    [SHADE_DEM_SOURCE_ID]: {
+      type: 'raster-dem',
+      tiles: DEM_TILES,
+      encoding: 'terrarium',
+      tileSize: 256,
+      minzoom: 8,
+      maxzoom: 16,
     },
     ...LIDAR_SOURCES,
     [SOURCE_ID]: {
@@ -66,7 +93,7 @@ function buildStyle(): StyleSpecification {
   const labelsOn = CALQUES.find((c) => c.id === 'labels')?.defaultVisible ?? true;
   for (const c of CALQUES) {
     for (const l of c.layers) {
-      const on = c.defaultVisible && (!isLabelLayer(l.id) || labelsOn);
+      const on = c.defaultVisible && (!isLabelLayer(l.id) || labelsOn) && !ONLY_3D_LAYERS.has(l.id);
       layers.push({ ...l, layout: { ...('layout' in l ? l.layout : {}), visibility: on ? 'visible' : 'none' } } as LayerSpecification);
     }
   }
@@ -114,9 +141,16 @@ export class PlanMap {
   private ready: Promise<void>;
   private visibilityListeners = new Set<(id: CalqueId, on: boolean) => void>();
   readonly trees = new Trees3DLayer();
+  readonly lifts3d = new Lifts3DLayer();
+  private data: PlanCollection = EMPTY;
   private view3d = false;
   private exaggeration = 1.3;
   private ambiance: AmbianceId = 'winter';
+  private themeId = DEFAULT_THEME_ID;
+  private shading: ShadingSettings = { ...DEFAULT_SHADING };
+  private intensities = new Map<CalqueId, number>();
+  private intensityListeners = new Set<(id: CalqueId, value: number) => void>();
+  private basemapListeners = new Set<(id: string, opacity: number) => void>();
 
   constructor(container: HTMLElement, station: Station) {
     registerLidarProtocol();
@@ -143,7 +177,9 @@ export class PlanMap {
       registerIcons(this.map);
       // Les arbres 3D se dessinent sous les noms et pictogrammes.
       this.map.addLayer(this.trees, 'labels:pistes');
+      this.map.addLayer(this.lifts3d, 'labels:pistes');
       this.trees.setExaggeration(this.exaggeration);
+      this.lifts3d.setExaggeration(this.exaggeration);
       this.refreshVisibility();
     });
   }
@@ -155,6 +191,27 @@ export class PlanMap {
 
   setData(data: PlanCollection): void {
     (this.map.getSource(SOURCE_ID) as GeoJSONSource | undefined)?.setData(data);
+    this.trees.setBuildings(data.features.filter((f) => f.properties.layer === 'buildings').map((f) => f.geometry));
+    this.data = data;
+    this.refreshLifts3d();
+  }
+
+  /** Remontées et pylônes affichés, transmis à la couche 3D. */
+  private refreshLifts3d(): void {
+    const lifts: LiftInput[] = [];
+    const pylons: PylonInput[] = [];
+    for (const f of this.data.features) {
+      const p = f.properties;
+      if (p.layer === 'lifts' && this.isKindVisible('lifts', p.kind)) {
+        const id = String((p as { id?: string }).id ?? lifts.length);
+        if (f.geometry.type === 'LineString') lifts.push({ id, kind: p.kind, coords: f.geometry.coordinates });
+        if (f.geometry.type === 'MultiLineString')
+          f.geometry.coordinates.forEach((coords: Position[], i) => lifts.push({ id: `${id}:${i}`, kind: p.kind, coords }));
+      }
+      if (p.layer === 'equipment' && p.kind === 'pylon' && f.geometry.type === 'Point')
+        pylons.push({ coord: f.geometry.coordinates, ...(p.height ? { height: p.height } : {}) });
+    }
+    this.lifts3d.setData(lifts, pylons);
   }
 
   flyTo(station: Station): void {
@@ -169,6 +226,15 @@ export class PlanMap {
       this.map.setLayoutProperty(layerId, 'visibility', b.id === id ? 'visible' : 'none');
       this.map.setPaintProperty(layerId, 'raster-opacity', this.basemapOpacity);
     }
+    for (const fn of this.basemapListeners) fn(this.basemap, this.basemapOpacity);
+  }
+
+  get currentBasemap(): { id: string; opacity: number } {
+    return { id: this.basemap, opacity: this.basemapOpacity };
+  }
+
+  onBasemapChange(fn: (id: string, opacity: number) => void): void {
+    this.basemapListeners.add(fn);
   }
 
   setBasemapOpacity(opacity: number): void {
@@ -213,8 +279,18 @@ export class PlanMap {
 
   /** Règle l'intensité (opacité) des images d'un calque. */
   setIntensity(id: CalqueId, value: number): void {
+    this.intensities.set(id, value);
     const calque = CALQUES.find((c) => c.id === id);
     for (const l of calque?.layers ?? []) if (l.type === 'raster') this.map.setPaintProperty(l.id, 'raster-opacity', value);
+    for (const fn of this.intensityListeners) fn(id, value);
+  }
+
+  intensityOf(id: CalqueId): number | undefined {
+    return this.intensities.get(id);
+  }
+
+  onIntensityChange(fn: (id: CalqueId, value: number) => void): void {
+    this.intensityListeners.add(fn);
   }
 
   isKindVisible(id: CalqueId, kind: string): boolean {
@@ -226,6 +302,7 @@ export class PlanMap {
     if (on) set.delete(kind);
     else set.add(kind);
     this.hiddenKinds.set(id, set);
+    if (id === 'lifts') this.refreshLifts3d();
     const calque = CALQUES.find((c) => c.id === id);
     if (!calque) return;
     for (const l of calque.layers) {
@@ -256,6 +333,8 @@ export class PlanMap {
     const pitch = this.map.getPitch();
     if (animate && on && pitch < 20) this.map.easeTo({ pitch: 60, duration: 800, freezeElevation: true });
     if (animate && !on && pitch > 0) this.map.easeTo({ pitch: 0, duration: 600, freezeElevation: true });
+    // En 3D, le tracé au sol des remontées devient une ombre légère sous le câble.
+    for (const id of ['lifts-cable', 'lifts-drag']) this.map.setPaintProperty(id, 'line-opacity', on ? 0.3 : 1);
     this.refreshVisibility();
   }
 
@@ -264,6 +343,7 @@ export class PlanMap {
     this.exaggeration = value;
     if (this.view3d) this.map.setTerrain({ source: DEM_SOURCE_ID, exaggeration: value });
     this.trees.setExaggeration(value);
+    this.lifts3d.setExaggeration(value);
   }
 
   get currentAmbiance(): AmbianceId {
@@ -272,25 +352,82 @@ export class PlanMap {
 
   /** Applique une ambiance (hiver enneigé ou été). */
   setAmbiance(id: AmbianceId): void {
-    const a = AMBIANCES[id];
     this.ambiance = id;
-    this.map.setPaintProperty('background', 'background-color', a.ground);
-    this.map.setPaintProperty('forest-fill', 'fill-color', a.forest);
-    this.map.setPaintProperty('forest-fill', 'fill-opacity', a.forestOpacity);
-    this.map.setPaintProperty('forest-outline', 'line-color', a.forestOutline);
-    this.map.setPaintProperty('rock-fill', 'fill-color', a.rock);
-    this.map.setPaintProperty('water-fill', 'fill-color', a.water);
-    this.map.setPaintProperty('water-line', 'line-color', a.stream);
+    this.applyLook();
+  }
+
+  get currentThemeId(): string {
+    return this.themeId;
+  }
+
+  /**
+   * Applique un thème graphique : fond, forêt, pistes, noms…
+   * (l'ombrage et le fond de carte sont réglés à part, voir setShading et setBasemap).
+   */
+  setTheme(id: string): void {
+    this.themeId = findTheme(id).id;
+    this.applyLook();
+    this.setIntensity('lidarTrees', findTheme(id).treesShade);
+  }
+
+  get currentShading(): ShadingSettings {
+    return { ...this.shading };
+  }
+
+  /** Règle l'ombrage du relief (couleur des ombres, force, lumière, détails fins). */
+  setShading(s: ShadingSettings): void {
+    const colorChanged = s.color !== this.shading.color;
+    this.shading = { ...s };
+    for (const [prop, value] of Object.entries(hillshadePaint(s))) this.map.setPaintProperty('shading', prop, value);
+    this.map.setPaintProperty('lidar-relief', 'raster-opacity', s.fine);
+    // Les détails fins sont des images teintées à la volée : on les redemande dans la nouvelle couleur.
+    if (colorChanged) (this.map.getSource('lidar-relief') as RasterTileSource | undefined)?.setTiles(lidarTiles('relief', s.color));
+  }
+
+  /** Recalcule l'apparence d'après le thème et l'ambiance (hiver / été). */
+  private applyLook(): void {
+    const a = AMBIANCES[this.ambiance];
+    const t = findTheme(this.themeId);
+    const set = (layer: string, prop: string, value: unknown) => this.map.setPaintProperty(layer, prop, value);
+    set('background', 'background-color', t.ground?.[this.ambiance] ?? a.ground);
+    // Forêt
+    if (t.forest === 'pattern') {
+      set('forest-fill', 'fill-pattern', `pattern-forest-${this.ambiance}`);
+      set('forest-fill', 'fill-opacity', Math.min(1, t.forestOpacity));
+    } else {
+      set('forest-fill', 'fill-pattern', undefined);
+      set('forest-fill', 'fill-color', a.forest);
+      set('forest-fill', 'fill-opacity', t.forest === 'none' ? 0 : Math.min(1, a.forestOpacity * t.forestOpacity));
+    }
+    set('forest-outline', 'line-color', a.forestOutline);
+    set('forest-outline', 'line-opacity', t.forest === 'none' ? 0 : 0.6);
+    set('rock-fill', 'fill-color', a.rock);
+    set('water-fill', 'fill-color', a.water);
+    set('water-line', 'line-color', a.stream);
+    set('buildings-3d', 'fill-extrusion-color', this.ambiance === 'winter' ? '#e2dbd2' : '#d6c6b4');
+    // Pistes : épaisseur et liseré
+    const w = t.pisteWidth;
+    set('pistes-line', 'line-width', zoomWidth(2 * w, 6.5 * w));
+    set('pistes-casing', 'line-width', zoomWidth(3.5 * w * t.casingWidth, 10 * w * t.casingWidth));
+    set('pistes-casing', 'line-color', t.casingColor);
+    // Contour des noms
+    for (const l of CALQUES.flatMap((c) => c.layers)) {
+      if (l.type === 'symbol') set(l.id, 'text-halo-color', t.labelHalo);
+    }
     this.map.setSky(a.sky);
-    this.trees.setSeason(id);
+    this.trees.setSeason(this.ambiance);
   }
 
   private refreshVisibility(): void {
     this.trees.setEnabled(this.isVisible('trees3d') && this.view3d);
+    this.lifts3d.setEnabled(this.isVisible('lifts') && this.view3d);
     const labelsOn = this.isVisible('labels');
     for (const c of CALQUES) {
       for (const l of c.layers) {
-        const on = this.isVisible(c.id) && (!isLabelLayer(l.id) || labelsOn);
+        const on =
+          this.isVisible(c.id) &&
+          (!isLabelLayer(l.id) || labelsOn) &&
+          (this.view3d ? !HIDDEN_IN_3D_LAYERS.has(l.id) : !ONLY_3D_LAYERS.has(l.id));
         this.map.setLayoutProperty(l.id, 'visibility', on ? 'visible' : 'none');
       }
     }

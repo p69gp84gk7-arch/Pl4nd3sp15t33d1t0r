@@ -39,6 +39,8 @@ export interface PlanProperties {
   name?: string;
   ref?: string;
   ele?: string;
+  /** Hauteur en mètres (bâtiments, pylônes) quand OpenStreetMap la donne. */
+  height?: number;
   osmId?: string;
 }
 
@@ -91,6 +93,21 @@ export function representativePoint(g: Geometry): Point {
   return { type: 'Point', coordinates: [(minX + maxX) / 2, (minY + maxY) / 2] };
 }
 
+/**
+ * Hauteur d'un objet en mètres d'après ses étiquettes OpenStreetMap :
+ * `height` (ex. « 12 », « 12 m »), sinon le nombre d'étages (`building:levels`).
+ */
+export function heightFromTags(tags: Tags): number | undefined {
+  const h = Number.parseFloat((tags.height ?? '').replace(',', '.'));
+  if (Number.isFinite(h) && h > 0 && h < 400) return h;
+  const levels = Number.parseFloat(tags['building:levels'] ?? '');
+  if (Number.isFinite(levels) && levels > 0 && levels < 100) {
+    const roof = Number.parseFloat(tags['roof:levels'] ?? '0') || 0;
+    return Math.round((levels + roof) * 3 + 1);
+  }
+  return undefined;
+}
+
 /** Range un objet OpenStreetMap dans zéro, un ou plusieurs calques du plan. */
 export function classify(tags: Tags, geometry: Geometry, osmId?: string): PlanFeature[] {
   const out: PlanFeature[] = [];
@@ -131,6 +148,8 @@ export function classify(tags: Tags, geometry: Geometry, osmId?: string): PlanFe
   if (equipment) {
     const extra: Partial<PlanProperties> = {};
     if (tags.ref) extra.ref = tags.ref;
+    const height = heightFromTags(tags);
+    if (height) extra.height = height;
     add('equipment', equipment, geometry, extra);
   }
 
@@ -140,7 +159,10 @@ export function classify(tags: Tags, geometry: Geometry, osmId?: string): PlanFe
     if (tags.landuse === 'forest' || tags.natural === 'wood') add('forest', tags.leaf_type ?? 'mixed');
     if (tags.natural === 'bare_rock' || tags.natural === 'scree' || tags.natural === 'shingle') add('rock', tags.natural);
     if (tags.natural === 'water') add('water', 'lake');
-    if (tags.building && tags.building !== 'no') add('buildings', tags.building);
+    if (tags.building && tags.building !== 'no') {
+      const height = heightFromTags(tags);
+      add('buildings', tags.building, geometry, height ? { height } : {});
+    }
   }
   if (isLine(geometry)) {
     if (tags.natural === 'cliff') add('rock', 'cliff');
