@@ -30,6 +30,9 @@ Autres commandes :
   remontées par type, chemins, routes, forêt, rochers, lacs et ruisseaux, bâtiments,
   sommets, limite du domaine, et une vingtaine de types de services (restaurants,
   toilettes, secours, parkings, caisses, location, école de ski…).
+- **Équipements du domaine**, des repères utiles au skieur : canons et perches à neige,
+  pistes équipées en neige de culture (liseré bleu clair), filets de protection,
+  barrières à neige, pylônes des remontées avec leur numéro.
 - **Calques** : chaque élément s'affiche ou se masque d'un clic, par exemple la forêt.
   Le bouton « Détail » permet de masquer une seule sous-catégorie, comme les pistes
   noires ou les toilettes.
@@ -53,6 +56,12 @@ Chaque étape fait l'objet d'une *pull request* séparée.
 4. Thèmes graphiques : simplifié, dessiné, réaliste, photo, mixte…
 5. Cadres de zoom (encarts) et mise à plat de la vue en 2D
 6. Export PDF grand format en haute résolution
+7. Sur le terrain : le plan sur téléphone, même sans réseau, avec la position GPS du
+   skieur et le suivi de ses descentes (tracking)
+
+Le plan garde toujours les vraies coordonnées GPS de chaque objet. Même quand la vue est
+déformée ou stylisée (étape 5), on saura donc placer la position d'un skieur au bon
+endroit (étape 7).
 
 ## Sources des données et mentions obligatoires
 

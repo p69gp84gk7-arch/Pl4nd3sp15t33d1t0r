@@ -7,7 +7,7 @@ import { Panel } from './ui/panel';
 import { loadArea } from './osm/fetch';
 import type { BBox } from './osm/query';
 import type { PlanCollection, PlanProperties } from './osm/convert';
-import { LIFT_TYPES, OTHER_ACTIVITIES, PISTE_DIFFICULTIES, POI_CATEGORIES } from './osm/categories';
+import { EQUIPMENT, LIFT_TYPES, OTHER_ACTIVITIES, PISTE_DIFFICULTIES, POI_CATEGORIES } from './osm/categories';
 import { findStation, STATIONS, type Station } from './stations';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
@@ -63,6 +63,7 @@ function kindLabel(p: PlanProperties): string {
     activities: OTHER_ACTIVITIES,
     lifts: { ...LIFT_TYPES, station: { label: 'Gare de remontée' } },
     pois: POI_CATEGORIES,
+    equipment: EQUIPMENT,
   };
   const calque = CALQUES.find((c) => c.id === p.layer)?.label ?? p.layer;
   const sub = tables[p.layer]?.[p.kind]?.label;

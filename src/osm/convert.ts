@@ -8,6 +8,8 @@ import type { Feature, FeatureCollection, Geometry, Point, Position } from 'geoj
 import {
   OTHER_ACTIVITIES,
   type OtherActivity,
+  equipmentFromTags,
+  hasSnowmaking,
   liftTypeFromOsm,
   pisteDifficultyFromOsm,
   poiCategoryFromTags,
@@ -24,6 +26,7 @@ export type PlanLayerId =
   | 'pistes'
   | 'activities'
   | 'lifts'
+  | 'equipment'
   | 'peaks'
   | 'pois';
 
@@ -109,6 +112,7 @@ export function classify(tags: Tags, geometry: Geometry, osmId?: string): PlanFe
     if (ref) extra.ref = ref;
     if (pisteType === 'downhill') {
       add('pistes', pisteDifficultyFromOsm(tags['piste:difficulty']), geometry, extra);
+      if (hasSnowmaking(tags) && isLine(geometry)) add('equipment', 'snowmaking_piste', geometry, extra);
     } else {
       const activity: OtherActivity = pisteType in OTHER_ACTIVITIES ? (pisteType as OtherActivity) : 'other';
       add('activities', activity, geometry, extra);
@@ -120,6 +124,14 @@ export function classify(tags: Tags, geometry: Geometry, osmId?: string): PlanFe
   if (aerialway && aerialway !== 'pylon' && aerialway !== 'no') {
     if (aerialway === 'station') add('lifts', 'station', representativePoint(geometry));
     else if (isLine(geometry)) add('lifts', liftTypeFromOsm(aerialway));
+  }
+
+  // --- Équipements du domaine (canons à neige, filets, pylônes…) ---
+  const equipment = equipmentFromTags(tags, isLine(geometry));
+  if (equipment) {
+    const extra: Partial<PlanProperties> = {};
+    if (tags.ref) extra.ref = tags.ref;
+    add('equipment', equipment, geometry, extra);
   }
 
   // --- Fond de carte : nature et terrain ---

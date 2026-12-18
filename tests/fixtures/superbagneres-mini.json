@@ -205,6 +205,49 @@
    }
   },
   {
+   "type": "node",
+   "id": 34,
+   "lat": 42.7545,
+   "lon": 0.5715,
+   "tags": {
+    "man_made": "snow_cannon"
+   }
+  },
+  {
+   "type": "node",
+   "id": 35,
+   "lat": 42.7552,
+   "lon": 0.5745,
+   "tags": {
+    "aerialway": "pylon",
+    "ref": "7"
+   }
+  },
+  {
+   "type": "node",
+   "id": 36,
+   "lat": 42.753,
+   "lon": 0.574
+  },
+  {
+   "type": "node",
+   "id": 37,
+   "lat": 42.752,
+   "lon": 0.575
+  },
+  {
+   "type": "way",
+   "id": 110,
+   "nodes": [
+    36,
+    37
+   ],
+   "tags": {
+    "barrier": "fence",
+    "fence_type": "net"
+   }
+  },
+  {
    "type": "way",
    "id": 100,
    "nodes": [
@@ -215,7 +258,8 @@
    "tags": {
     "piste:type": "downhill",
     "piste:difficulty": "novice",
-    "piste:name": "Les Myrtilles"
+    "piste:name": "Les Myrtilles",
+    "piste:snowmaking": "yes"
    }
   },
   {

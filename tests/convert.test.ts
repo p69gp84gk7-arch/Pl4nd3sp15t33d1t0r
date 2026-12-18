@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './fixtures/superbagneres-mini.json';
 import { classify, convertOverpass, countByLayer, representativePoint } from '../src/osm/convert';
-import { liftTypeFromOsm, pisteDifficultyFromOsm, poiCategoryFromTags } from '../src/osm/categories';
+import { equipmentFromTags, liftTypeFromOsm, pisteDifficultyFromOsm, poiCategoryFromTags } from '../src/osm/categories';
 
 describe('convertOverpass', () => {
   const data = convertOverpass(fixture);
@@ -19,6 +19,7 @@ describe('convertOverpass', () => {
       activities: 1,
       water: 1,
       peaks: 1,
+      equipment: 4,
     });
   });
 
@@ -51,6 +52,13 @@ describe('convertOverpass', () => {
     expect(find('pois').map((f) => f.properties.kind).sort()).toEqual(['restaurant', 'restaurant', 'toilets']);
   });
 
+  it('repère canons à neige, filets, pylônes et pistes enneigées', () => {
+    const kinds = find('equipment').map((f) => f.properties.kind).sort();
+    expect(kinds).toEqual(['net', 'pylon', 'snow_cannon', 'snowmaking_piste']);
+    expect(find('equipment', (p) => p.kind === 'pylon')[0].properties.ref).toBe('7');
+    expect(find('equipment', (p) => p.kind === 'snowmaking_piste')[0].properties.name).toBe('Les Myrtilles');
+  });
+
   it("garde l'altitude des sommets", () => {
     expect(find('peaks')[0].properties).toMatchObject({ name: 'Céciré', ele: '2403', kind: 'peak' });
   });
@@ -79,6 +87,13 @@ describe('catégories', () => {
     expect(poiCategoryFromTags({ tourism: 'information', information: 'guidepost' })).toBeNull();
     expect(poiCategoryFromTags({ highway: 'bus_stop' })).toBe('bus');
     expect(poiCategoryFromTags({ amenity: 'bench' })).toBeNull();
+  });
+
+  it('équipements', () => {
+    expect(equipmentFromTags({ man_made: 'snow_cannon', 'snow_cannon:type': 'lance' }, false)).toBe('snow_lance');
+    expect(equipmentFromTags({ barrier: 'fence', fence_type: 'net' }, true)).toBe('net');
+    expect(equipmentFromTags({ barrier: 'snow_fence' }, true)).toBe('snow_fence');
+    expect(equipmentFromTags({ barrier: 'fence', fence_type: 'barbed_wire' }, true)).toBeNull();
   });
 
   it('une gare de remontée ne devient pas un service', () => {

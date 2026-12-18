@@ -12,7 +12,11 @@ export function buildOverpassQuery(bbox: BBox): string {
 (
   nwr["piste:type"](${b});
   way["aerialway"](${b});
-  node["aerialway"="station"](${b});
+  node["aerialway"~"^(station|pylon)$"](${b});
+  node["man_made"="snow_cannon"](${b});
+  way["barrier"="snow_fence"](${b});
+  way["barrier"="fence"]["fence_type"~"net|snow"](${b});
+  way["barrier"="fence"]["material"~"net"](${b});
   nwr["landuse"~"^(winter_sports|forest)$"](${b});
   nwr["natural"~"^(wood|bare_rock|scree|shingle|cliff|water|peak|saddle)$"](${b});
   way["waterway"~"^(river|stream)$"](${b});

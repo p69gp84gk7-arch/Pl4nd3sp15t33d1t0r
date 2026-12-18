@@ -4,6 +4,7 @@
  */
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification } from 'maplibre-gl';
 import {
+  EQUIPMENT,
   LIFT_TYPES,
   OTHER_ACTIVITIES,
   PISTE_DIFFICULTIES,
@@ -48,6 +49,7 @@ function matchColor(table: Record<string, { color: string }>, fallback: string):
   return ['match', ['get', 'kind'], ...pairs, fallback] as unknown as ExpressionSpecification;
 }
 
+const equipmentColor = matchColor(EQUIPMENT, '#555555');
 const pisteColor = matchColor(PISTE_DIFFICULTIES, PISTE_DIFFICULTIES.inconnue.color);
 const activityColor = matchColor(OTHER_ACTIVITIES, OTHER_ACTIVITIES.other.color);
 const draggedLifts = Object.entries(LIFT_TYPES)
@@ -368,6 +370,73 @@ export const CALQUES: Calque[] = [
           'text-offset': [0, -0.9],
         },
         paint: { 'text-color': '#1b1b1b', ...textHalo },
+      },
+    ],
+  },
+  {
+    id: 'equipment',
+    label: 'Équipements du domaine',
+    group: 'Domaine skiable',
+    defaultVisible: true,
+    items: Object.entries(EQUIPMENT).map(([kind, v]) => ({
+      kind,
+      label: v.label,
+      color: v.color,
+      dashed: v.line,
+      ...('icon' in v ? { icon: v.icon } : {}),
+    })),
+    layers: [
+      {
+        // Liseré bleu clair en pointillés le long des pistes enneigées artificiellement.
+        id: 'equipment-snowmaking',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('equipment'), ['==', ['get', 'kind'], 'snowmaking_piste']),
+        layout: { 'line-cap': 'round' },
+        paint: {
+          'line-color': EQUIPMENT.snowmaking_piste.color,
+          'line-width': zoomWidth(1, 2.5),
+          'line-offset': zoomWidth(3, 8),
+          'line-dasharray': [0.5, 2],
+        },
+      },
+      {
+        id: 'equipment-fences',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('equipment'), lineOnly, ['in', ['get', 'kind'], ['literal', ['net', 'snow_fence']]]),
+        paint: { 'line-color': equipmentColor, 'line-width': zoomWidth(1.5, 3.5), 'line-dasharray': [1, 0.6] },
+      },
+      {
+        id: 'equipment-pylons',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('equipment'), ['==', ['get', 'kind'], 'pylon']),
+        minzoom: 14.5,
+        layout: {
+          'icon-image': 'icon-pylon',
+          'icon-size': 0.3,
+          'icon-allow-overlap': true,
+          'text-field': ['step', ['zoom'], '', 16.5, ['coalesce', ['get', 'ref'], '']] as ExpressionSpecification,
+          'text-font': FONT_REGULAR,
+          'text-size': 10,
+          'text-anchor': 'left',
+          'text-offset': [0.8, 0],
+          'text-optional': true,
+        },
+        paint: { 'text-color': '#37474f', ...textHalo },
+      },
+      {
+        id: 'equipment-points',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('equipment'), ['in', ['get', 'kind'], ['literal', ['snow_cannon', 'snow_lance']]]),
+        minzoom: 13.5,
+        layout: {
+          'icon-image': ['concat', 'equip-', ['get', 'kind']] as ExpressionSpecification,
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 13.5, 0.22, 17, 0.38] as ExpressionSpecification,
+          'icon-allow-overlap': true,
+        },
       },
     ],
   },

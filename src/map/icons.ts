@@ -3,7 +3,7 @@
  * dans le navigateur, sans fichiers d'images à télécharger.
  */
 import type { Map as MlMap } from 'maplibre-gl';
-import { POI_CATEGORIES } from '../osm/categories';
+import { EQUIPMENT, POI_CATEGORIES } from '../osm/categories';
 
 const SIZE = 64;
 
@@ -55,7 +55,22 @@ function drawTriangle(fill: string, small: boolean): ImageData {
   return ctx.getImageData(0, 0, SIZE, SIZE);
 }
 
+/** Petit carré sombre : pylône de remontée. */
+function drawPylon(): ImageData {
+  const [, ctx] = canvas();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(SIZE / 2 - 14, SIZE / 2 - 14, 28, 28);
+  ctx.fillStyle = EQUIPMENT.pylon.color;
+  ctx.fillRect(SIZE / 2 - 10, SIZE / 2 - 10, 20, 20);
+  return ctx.getImageData(0, 0, SIZE, SIZE);
+}
+
 export function registerIcons(map: MlMap): void {
+  for (const kind of ['snow_cannon', 'snow_lance'] as const) {
+    const def = EQUIPMENT[kind];
+    if (!map.hasImage(`equip-${kind}`)) map.addImage(`equip-${kind}`, drawPoiIcon(def.color, def.icon));
+  }
+  if (!map.hasImage('icon-pylon')) map.addImage('icon-pylon', drawPylon());
   for (const [kind, def] of Object.entries(POI_CATEGORIES)) {
     const id = `poi-${kind}`;
     if (!map.hasImage(id)) map.addImage(id, drawPoiIcon(def.color, def.icon));

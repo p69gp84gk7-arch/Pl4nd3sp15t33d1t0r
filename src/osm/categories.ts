@@ -3,6 +3,8 @@
  * et leurs couleurs par défaut. Elles servent à la fois à la carte et à la légende.
  */
 
+type Tags = Record<string, string | undefined>;
+
 /** Niveaux de difficulté des pistes alpines (convention française). */
 export const PISTE_DIFFICULTIES = {
   verte: { label: 'Verte', color: '#2e9e44' },
@@ -71,6 +73,42 @@ export function liftTypeFromOsm(value: string | undefined): LiftType {
   return v in LIFT_TYPES ? (v as LiftType) : 'other';
 }
 
+/**
+ * Équipements du domaine : petits repères utiles au skieur pour se situer.
+ * `line` = dessiné comme un trait (filets, barrières), sinon comme un point.
+ */
+export const EQUIPMENT = {
+  snow_cannon: { label: 'Canon à neige', color: '#0288d1', icon: '❄', line: false },
+  snow_lance: { label: 'Perche à neige', color: '#4fc3f7', icon: '❄', line: false },
+  snowmaking_piste: { label: 'Piste avec neige de culture', color: '#4fc3f7', line: true },
+  net: { label: 'Filet de protection', color: '#e53935', line: true },
+  snow_fence: { label: 'Barrière à neige', color: '#fb8c00', line: true },
+  pylon: { label: 'Pylône de remontée', color: '#37474f', line: false },
+} as const;
+export type EquipmentKind = keyof typeof EQUIPMENT;
+
+/** Trouve l'équipement de domaine représenté par un objet OpenStreetMap, ou null. */
+export function equipmentFromTags(t: Tags, isLine: boolean): EquipmentKind | null {
+  if (!isLine) {
+    if (t.man_made === 'snow_cannon') {
+      const type = t['snow_cannon:type'] ?? t['snowmaking:type'] ?? '';
+      return /lance|tower|perche/.test(type) ? 'snow_lance' : 'snow_cannon';
+    }
+    if (t.aerialway === 'pylon') return 'pylon';
+    return null;
+  }
+  const fenceType = (t.fence_type ?? '') + ' ' + (t.material ?? '');
+  if (t.barrier === 'snow_fence' || /snow/.test(fenceType)) return 'snow_fence';
+  if (t.barrier === 'fence' && /net/.test(fenceType)) return 'net';
+  return null;
+}
+
+/** Vrai si la piste est équipée de neige de culture. */
+export function hasSnowmaking(t: Tags): boolean {
+  const v = t['piste:snowmaking'] ?? t.snowmaking;
+  return v !== undefined && v !== 'no';
+}
+
 /** Points d'intérêt (services). `icon` est un pictogramme dessiné dans un rond. */
 export const POI_CATEGORIES = {
   restaurant: { label: 'Restaurant', icon: '🍴', color: '#c0392b' },
@@ -95,8 +133,6 @@ export const POI_CATEGORIES = {
   attraction: { label: 'Curiosité / patrimoine', icon: '★', color: '#bf360c' },
 } as const;
 export type PoiCategory = keyof typeof POI_CATEGORIES;
-
-type Tags = Record<string, string | undefined>;
 
 /** Trouve la catégorie de service d'un objet OpenStreetMap, ou null. */
 export function poiCategoryFromTags(t: Tags): PoiCategory | null {
