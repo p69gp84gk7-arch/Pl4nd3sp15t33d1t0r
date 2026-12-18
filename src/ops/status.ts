@@ -330,9 +330,14 @@ export interface EditChange {
 /** Lignes du registre pour les modifications de pistes faites dans l'éditeur. */
 export function editEntries(changes: EditChange[], base: { station: string; t: number; who?: string }): LogEntry[] {
   const out: LogEntry[] = [];
+  // Plusieurs tronçons d'une même piste modifiés d'un coup : une seule ligne au registre.
+  const seen = new Set<string>();
   const push = (f: OpsFeatureLike, action: LogAction, from?: string, to?: string) => {
     const key = targetKey(f.properties);
     if (!key) return;
+    const sig = JSON.stringify([key, action, from, to]);
+    if (seen.has(sig)) return;
+    seen.add(sig);
     const info = kindInfo(f.properties.layer, f.properties.kind);
     out.push({
       id: newLogId(base.t),

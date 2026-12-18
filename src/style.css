@@ -1542,3 +1542,81 @@ body.register-page {
     display: none;
   }
 }
+
+/* ---------- Éditeur : rubrique « Bulles d'ouverture des pistes » ---------- */
+.bub-details > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.bub-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.bub-details > summary h2 {
+  display: inline;
+}
+
+.bub-details > summary::after {
+  content: ' ▸';
+  color: var(--muted);
+}
+
+.bub-details[open] > summary::after {
+  content: ' ▾';
+}
+
+.bub-list {
+  margin-top: 6px;
+}
+
+.bub-row {
+  border-bottom: 1px solid var(--line);
+  padding: 3px 0;
+}
+
+.bub-row.focus {
+  background: #fff4d6;
+  border-radius: 6px;
+}
+
+.bub-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px;
+}
+
+.bub-name {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  font: inherit;
+}
+
+.bub-name:hover,
+.bub-name:focus {
+  border-color: var(--line);
+  background: #fff;
+}
+
+.bub-segments {
+  margin: 0 0 4px 24px;
+  font-size: 12px;
+}
+
+.bub-segments summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+@media (pointer: coarse) {
+  .bub-name {
+    padding: 8px 6px;
+    border-color: var(--line);
+    background: #fff;
+  }
+}

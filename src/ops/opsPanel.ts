@@ -11,9 +11,6 @@ import { isSheetUrl } from './sheet';
 import { screenUrl, type ScreenCamera } from './screenUrl';
 import {
   ACTION_LABELS,
-  BUBBLE_MAX,
-  BUBBLE_MIN,
-  bubbleVisible,
   countStatuses,
   FAMILY_LABELS,
   type Family,
@@ -68,10 +65,6 @@ export class OpsPanel {
   private screenList = el('div', { class: 'ops-screens' });
   private syncStatus = el('p', { class: 'status' });
   private title = el('p', { class: 'subtitle' });
-  private sizeInput = el('input', { type: 'range', min: String(BUBBLE_MIN), max: String(BUBBLE_MAX), step: '0.1' });
-  private sizeOut = el('output');
-  private showInput = el('input', { type: 'checkbox' });
-  private labelsInput = el('input', { type: 'checkbox' });
   private screenOpts: { bubbles: boolean; labels: boolean; list: boolean; back: number };
 
   constructor(
@@ -98,7 +91,6 @@ export class OpsPanel {
         this.title,
       ),
       this.statusSection(),
-      this.bubbleSection(),
       this.logSection(),
       this.screenSection(),
       this.sheetSection(),
@@ -143,6 +135,12 @@ export class OpsPanel {
       this.search,
       this.list,
       bulk,
+      el('div', { class: 'ops-legend' }, ...STATUS_ORDER.map((st) => el('span', {}, statusImg(st, 18), ` ${STATUSES[st].label}`))),
+      el(
+        'p',
+        { class: 'hint' },
+        'Touchez une bulle sur la carte pour changer le statut. Pour placer les bulles, régler leur taille, en ajouter ou renommer des tronçons : onglet Éditeur → « Bulles d’ouverture des pistes ».',
+      ),
     );
   }
 
@@ -177,10 +175,6 @@ export class OpsPanel {
     this.counts.replaceChildren(
       ...STATUS_ORDER.map((s) => el('span', { class: 'ops-count', title: STATUSES[s].label }, statusImg(s, 18), ` ${c[s]}`)),
     );
-    this.sizeInput.value = String(this.model.state.size);
-    this.sizeOut.textContent = `${Math.round(this.model.state.size * 100)} %`;
-    this.showInput.checked = this.model.state.show;
-    this.labelsInput.checked = this.model.state.labels;
     this.renderList();
     this.renderScreens();
   }
@@ -243,9 +237,6 @@ export class OpsPanel {
     const note = el('textarea', { rows: '2', placeholder: 'Remarque (ex. « fermée en bas », « damage en cours »)' });
     note.value = this.model.state.targets[t.key]?.note ?? '';
     note.addEventListener('change', () => this.model.setNote(t.key, note.value));
-    const bubble = el('input', { type: 'checkbox' });
-    bubble.checked = bubbleVisible(this.model.state, t);
-    bubble.addEventListener('change', () => this.model.setBubble(t.key, { bubble: bubble.checked }));
     const look = () => {
       const at = this.deps.bubbles.positionOf(t.key) ?? t.anchor;
       const map = this.deps.planMap.map;
@@ -257,39 +248,7 @@ export class OpsPanel {
       el('p', { class: 'hint' }, `${t.kindLabel} · ${t.featureIds.length} tronçon${t.featureIds.length > 1 ? 's' : ''}`),
       choices,
       note,
-      el('label', { class: 'ops-check' }, bubble, ' Bulle sur la carte'),
-      el(
-        'div',
-        { class: 'buttons' },
-        button('📍 Voir sur la carte', 'Centrer la carte sur la bulle de cette piste', look),
-        button('↺ Replacer la bulle', 'Remettre la bulle au milieu de la piste', () => this.model.setBubble(t.key, { at: null })),
-      ),
-    );
-  }
-
-  // ---------- Bulles ----------
-
-  private bubbleSection(): HTMLElement {
-    this.showInput.addEventListener('change', () => this.model.setDisplay({ show: this.showInput.checked }));
-    this.labelsInput.addEventListener('change', () => this.model.setDisplay({ labels: this.labelsInput.checked }));
-    this.sizeInput.addEventListener('input', () => this.model.setDisplay({ size: Number(this.sizeInput.value) }));
-    return el(
-      'section',
-      {},
-      el('h2', {}, 'Bulles sur la carte'),
-      el('label', { class: 'ops-check' }, this.showInput, ' Afficher les bulles'),
-      el('label', { class: 'ops-check' }, this.labelsInput, ' Nom des pistes à côté des bulles'),
-      el('label', { class: 'slider' }, 'Taille ', this.sizeInput, this.sizeOut),
-      el(
-        'p',
-        { class: 'hint' },
-        'Faites glisser une bulle pour la placer où vous voulez. Touchez-la pour changer le statut.',
-      ),
-      el(
-        'div',
-        { class: 'ops-legend' },
-        ...STATUS_ORDER.map((s) => el('span', {}, statusImg(s, 18), ` ${STATUSES[s].label}`)),
-      ),
+      el('div', { class: 'buttons' }, button('📍 Voir sur la carte', 'Centrer la carte sur cette piste', look)),
     );
   }
 

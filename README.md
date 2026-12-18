@@ -55,11 +55,24 @@ station, l'application passe d'elle-même sur Superbagnères. D'autres domaines 
   - ✕ rond **rouge** : piste fermée (statut de départ) ;
   - horloge dans un rond **violet** : en cours d'ouverture ;
   - rond **moitié vert, moitié rouge** : partiellement ouverte.
-- Toucher une piste dans la liste (ou sa bulle sur la carte) permet de changer son statut,
-  d'ajouter une **remarque** (« fermée en bas »…), de masquer ou de replacer sa bulle.
-- Les bulles se **placent où l'on veut** : il suffit de les faire glisser. Leur **taille**
-  se règle (de 40 % à 300 %), et le nom des pistes peut s'afficher à côté.
+- Toucher une piste dans la liste (ou sa bulle sur la carte) permet de changer son statut
+  et d'ajouter une **remarque** (« fermée en bas »…).
 - « Tout changer d'un coup » ouvre ou ferme toutes les pistes de la liste (pratique le soir).
+
+Cet onglet ne sert **qu'à ouvrir et fermer** : les bulles s'y touchent, mais ne s'y
+déplacent pas.
+
+### Préparer les bulles (dans l'éditeur)
+
+Les bulles se préparent dans l'onglet **Éditeur**, rubrique **🚦 Bulles d'ouverture des
+pistes** du panneau. Tant que cette rubrique est ouverte, les bulles sont sur la carte :
+- on les **place où l'on veut** en les faisant glisser (↺ les remet au milieu de la piste) ;
+- on règle leur **taille** (de 40 % à 300 %) et l'affichage du nom des pistes à côté ;
+- on **ajoute ou enlève** la bulle d'une piste (case à cocher), ou de toutes d'un coup ;
+- on **renomme** une piste, ou un seul de ses **tronçons** (« 5 tronçons ▸ »). Donner à un
+  tronçon le nom d'une autre piste le rattache à celle-ci ; donner un nom à un tronçon sans
+  nom en fait une piste suivie. Le statut et la bulle suivent le nouveau nom, et le
+  changement est noté au registre.
 
 ### Le registre
 
@@ -431,6 +444,7 @@ src/
     status.ts        statuts, pistes suivies, registre, fichier CSV
     opsModel.ts      état du jour, enregistrement, envoi au tableur
     bubbles.ts       bulles de statut sur la carte (dessin, déplacement)
+    bubbleSection.ts rubrique « Bulles » de l'éditeur (placer, taille, renommer)
     statusCard.ts    fiche d'une bulle
     opsPanel.ts      bandeau latéral de l'onglet
     sheet.ts         liaison avec le tableur Google Sheet

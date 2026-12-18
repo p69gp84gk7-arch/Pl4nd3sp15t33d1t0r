@@ -158,6 +158,8 @@ export class Editor {
   private lastKind = new Map<string, string>();
   /** false quand l'onglet « Ouverture des pistes » est affiché : la carte n'est plus éditable. */
   active = true;
+  /** Vrai si ce point de l'écran appartient à autre chose (une bulle de statut) : l'éditeur l'ignore. */
+  blockPoint?: (p: { x: number; y: number }) => boolean;
   /** Point sélectionné (canon, service…) en train d'être déplacé au doigt ou à la souris. */
   private drag: { id: string; x: number; y: number; moved: boolean; marker?: maplibregl.Marker; at?: [number, number] } | undefined;
 
@@ -194,6 +196,7 @@ export class Editor {
 
     planMap.map.on('click', (e) => {
       if (!this.active) return;
+      if (!this.shapeEditId && this.blockPoint?.(e.point)) return;
       if (this.shapeEditId) {
         this.onShapeEditTap(e.point, [e.lngLat.lng, e.lngLat.lat]);
         return;
@@ -250,7 +253,7 @@ export class Editor {
   }
 
   private dragStart(e: MapMouseEvent | MapTouchEvent): void {
-    if (!this.active || this.tool.id !== 'select' || this.shapeEditId) return;
+    if (!this.active || this.tool.id !== 'select' || this.shapeEditId || this.blockPoint?.(e.point)) return;
     const id = this.nearSelectedPoint(e.point);
     if (!id) return;
     // Empêche la carte de se déplacer pendant qu'on fait glisser le point.

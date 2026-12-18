@@ -171,6 +171,7 @@ export class BubbleLayer {
     map.on('mouseup', () => this.end());
     map.on('touchend', () => this.end());
     map.on('mouseenter', BUBBLE_LAYER, () => {
+      if (!this.visible) return;
       map.getCanvas().style.cursor = this.opts.editable ? 'grab' : 'pointer';
     });
     map.on('mouseleave', BUBBLE_LAYER, () => {
@@ -181,6 +182,21 @@ export class BubbleLayer {
   setVisible(on: boolean): void {
     this.visible = on;
     this.apply();
+  }
+
+  /** Bulles déplaçables (rubrique « Bulles » de l'éditeur) ou non (onglet Ouverture, écrans). */
+  setEditable(on: boolean): void {
+    this.opts.editable = on;
+  }
+
+  /** Vrai si une bulle visible est sous ce point de l'écran. */
+  hit(point: { x: number; y: number }): boolean {
+    if (!this.ready || !this.visible || !this.state?.show) return false;
+    const box: [[number, number], [number, number]] = [
+      [point.x - 4, point.y - 4],
+      [point.x + 4, point.y + 4],
+    ];
+    return this.planMap.map.queryRenderedFeatures(box, { layers: [BUBBLE_LAYER] }).length > 0;
   }
 
   update(targets: OpsTarget[], state: OpsState): void {

@@ -188,3 +188,13 @@ describe('page du registre', () => {
     expect(filterEntries(entries, { ...f, who: 'Léa', action: 'status', from: '2026-12-19' }).map((e) => e.id)).toEqual(['4']);
   });
 });
+
+describe('registre : une seule ligne par piste', () => {
+  it('plusieurs tronçons renommés d’un coup ne donnent qu’une ligne', () => {
+    const a = line('a', 'pistes', 'bleue', [[0, 0], [0, 1]], 'Ancien');
+    const b = line('b', 'pistes', 'bleue', [[0, 1], [0, 2]], 'Ancien');
+    const rn = (f: OpsFeatureLike) => ({ ...f, properties: { ...f.properties, name: 'Nouveau' } });
+    const e = editEntries([{ before: a, after: rn(a) }, { before: b, after: rn(b) }], { station: 'sb', t: 1 });
+    expect(e.map((x) => [x.action, x.from, x.to])).toEqual([['rename', 'Ancien', 'Nouveau']]);
+  });
+});
