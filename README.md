@@ -32,6 +32,58 @@ Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source :
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
 
+## Style du plan (étape 4)
+
+La section **Style du plan** du panneau de gauche change l'allure de toute la carte d'un clic :
+
+- **Classique** : fond neige, relief ombré en bleu, forêt en aplat.
+- **Dessiné** : papier clair, montagnes ombrées en bleu, sapins dessinés (façon plan peint).
+- **Simplifié** : très lisible, peu de relief, pistes plus épaisses.
+- **Réaliste** : relief détaillé et naturel, arbres un par un.
+- **Photo aérienne** : photo IGN, pistes et remontées par-dessus.
+- **Photo + dessin** : photo atténuée, relief bleu et sapins dessinés.
+- **Contraste fort** : pour un écran en plein soleil ou une impression en noir et blanc.
+
+Sous les thèmes, **Ombrage du relief** règle les ombres des montagnes :
+
+- **Couleur des ombres** : bleu par défaut (comme sur les plans des pistes peints), bleu
+  nuit, violet, gris, brun, vert… ou n'importe quelle couleur.
+- **Force** du relief et **Détails fins** (petites bosses, ruisseaux, talus du LiDAR HD).
+- **Lumière du…** : d'où vient le soleil (nord-ouest par défaut, comme sur les cartes).
+- **Éclairage** : « plusieurs côtés » (par défaut) éclaire chaque versant, pour qu'aucun
+  secteur ne reste illisible dans l'ombre.
+
+En **vue 3D** :
+
+- les **bâtiments** sont en volume, à leur hauteur réelle quand OpenStreetMap la connaît
+  (sinon 8 m) ;
+- les **remontées** ont leurs pylônes, leurs gares et un câble qui pend un peu entre deux
+  pylônes. La hauteur des pylônes dépend du type de remontée (téléski, télésiège,
+  télécabine…) ;
+- les **arbres 3D** ne sont plus posés sur les toits : on écarte ceux qui tombent dans un
+  bâtiment, ou là où la carte des classes du LiDAR HD de l'IGN voit un bâtiment.
+
+## Importer un fichier KMZ, KML, GPX ou GeoJSON
+
+Bouton **Importer KMZ…** dans la section **Projet**. Formats acceptés :
+
+- **KMZ / KML** : Google Earth, Google My Maps, et la plupart des logiciels de carte ;
+- **GPX** : traces GPS (montre, téléphone…) ;
+- **GeoJSON** : format standard de carte.
+
+Une fenêtre montre ce que contient le fichier (lignes, points, zones) et propose, pour
+chacun, où le ranger. Par défaut, l'application **devine** :
+
+- une ligne **verte, bleue, rouge ou noire** devient une piste de cette couleur ;
+- une ligne nommée « Télésiège… », « Téléski… », « Télécabine… » devient une remontée ;
+- « Sentier… », « Chemin… » devient un chemin ;
+- un point nommé « Restaurant… », « Parking… », « WC… » devient le service correspondant ;
+- une zone nommée « Forêt… » devient de la forêt.
+
+Les objets importés s'ajoutent au plan comme des objets dessinés : on peut ensuite changer
+leur type ou leur couleur en cliquant dessus. **Annuler** (Ctrl+Z) retire tout l'import
+d'un coup.
+
 ## Vue 3D et ambiance (étape 3)
 
 La section **Vue et ambiance** du panneau de gauche permet de :
@@ -129,7 +181,9 @@ Chaque étape fait l'objet d'une *pull request* séparée.
 3. ✅ Vue 3D avec le relief de l'IGN (altitudes au mètre près, issues en grande partie du
    LiDAR), arbres en 3D à leur vraie hauteur, choix de l'angle de cadrage, ambiance hiver
    ou été
-4. Thèmes graphiques : simplifié, dessiné, réaliste, photo, mixte…
+4. ✅ Thèmes graphiques (classique, dessiné, simplifié, réaliste, photo, mixte, contraste),
+   ombrage du relief en bleu et réglable, bâtiments et remontées en 3D, import KMZ / KML /
+   GPX
 5. Cadres de zoom (encarts) et mise à plat de la vue en 2D
 6. Export PDF en haute résolution, en plusieurs tailles : A4, A3, A2, A1, A0, et
    formats personnalisés pour les panneaux
@@ -146,7 +200,8 @@ endroit (étape 7).
   licence ODbL. **La mention « © OpenStreetMap » doit figurer sur tout plan publié ou imprimé.**
 - Plan et photos aériennes : © IGN – Géoplateforme (données ouvertes).
 - Relief et arbres : LiDAR HD © IGN (données ouvertes, licence Etalab 2.0) ; relief de
-  secours RGE ALTI © IGN.
+  secours RGE ALTI © IGN. La carte des classes du LiDAR HD (sol, végétation, bâtiments)
+  sert à ne pas poser d'arbres sur les toits.
 - Relief mondial de secours : tuiles d'altitude « Terrarium » (Mapzen / AWS Open Data).
 
 ## Organisation du code
@@ -164,8 +219,13 @@ src/
     calques.ts       dessin de chaque calque (couleurs, épaisseurs, noms)
     icons.ts         pictogrammes des services
     lidar.ts         ombrage du relief et des arbres (LiDAR HD de l'IGN)
+    lidarClass.ts    classes du LiDAR HD (sol, végétation, bâtiments)
+    shading.ts       réglages de l'ombrage (couleur, force, lumière)
+    themes.ts        thèmes graphiques
     ignElevation.ts  altitudes IGN pour le relief 3D
     trees3d.ts       arbres en 3D
+    lifts3d.ts       remontées en 3D (pylônes, gares, câbles)
+    threeShared.ts   outils communs aux objets 3D
     ambiance.ts      couleurs hiver / été
     planMap.ts       affichage, masquage, filtrage, vue 3D
   editor/            l'éditeur
@@ -175,8 +235,11 @@ src/
     toolbar.ts       barre d'outils
     inspector.ts     fiche d'un objet
     project.ts       projets (enregistrement automatique, fichiers)
+    importGeo.ts     lecture des fichiers KMZ, KML, GPX, GeoJSON
   db.ts              mémoire locale du navigateur
   ui/panel.ts        panneau de gauche
   ui/viewSection.ts  réglages de vue (3D, angle, ambiance, cadrages)
+  ui/styleSection.ts thèmes et ombrage du relief
+  ui/importDialog.ts fenêtre d'import d'un fichier
 tests/               tests automatiques
 ```

@@ -14,6 +14,7 @@ export interface PanelCallbacks {
   onExport(): void;
   onSaveFile(): void;
   onOpenFile(file: File): void;
+  onImportFile(file: File): void;
   onResetProject(): void;
 }
 
@@ -91,6 +92,18 @@ export class Panel {
     });
     const openBtn = el('button', { type: 'button', title: 'Ouvrir un projet enregistré' }, '📂 Ouvrir');
     openBtn.addEventListener('click', () => fileInput.click());
+    const importInput = el('input', { type: 'file', accept: '.kmz,.kml,.gpx,.geojson,.json', hidden: '' });
+    importInput.addEventListener('change', () => {
+      const file = importInput.files?.[0];
+      if (file) cb.onImportFile(file);
+      importInput.value = '';
+    });
+    const importBtn = el(
+      'button',
+      { type: 'button', title: 'Ajouter au plan les objets d’un fichier KMZ, KML (Google Earth), GPX ou GeoJSON' },
+      '📥 Importer KMZ…',
+    );
+    importBtn.addEventListener('click', () => importInput.click());
     const resetBtn = el('button', { type: 'button', title: 'Effacer les modifications et repartir des données OpenStreetMap' }, '⟲ Repartir de zéro');
     resetBtn.addEventListener('click', cb.onResetProject);
     this.projectStatus = el('p', { class: 'status' }, '');
@@ -98,8 +111,9 @@ export class Panel {
       'section',
       {},
       el('h2', {}, 'Projet'),
-      el('div', { class: 'buttons' }, saveBtn, openBtn, resetBtn),
+      el('div', { class: 'buttons' }, saveBtn, openBtn, importBtn, resetBtn),
       fileInput,
+      importInput,
       this.projectStatus,
     );
 
@@ -113,6 +127,12 @@ export class Panel {
     }
     const opacity = el('input', { type: 'range', min: '0', max: '1', step: '0.05', value: '1' });
     opacity.addEventListener('input', () => planMap.setBasemapOpacity(Number(opacity.value)));
+    // Un thème peut changer le fond de carte : on met les boutons à jour.
+    planMap.onBasemapChange((id, value) => {
+      const radio = basemapList.querySelector<HTMLInputElement>(`input[value="${id}"]`);
+      if (radio) radio.checked = true;
+      opacity.value = String(value);
+    });
     const basemapSection = el(
       'section',
       {},
@@ -167,6 +187,9 @@ export class Panel {
         'aria-label': `Intensité : ${c.label}`,
       });
       range.addEventListener('input', () => this.planMap.setIntensity(c.id, Number(range.value)));
+      this.planMap.onIntensityChange((id, value) => {
+        if (id === c.id) range.value = String(value);
+      });
       return el('div', { class: 'calque-row' }, head, el('label', { class: 'slider item-slider' }, 'Intensité', range));
     }
     if (!c.items) return el('div', { class: 'calque-row' }, head);

@@ -10,6 +10,8 @@ import { Editor } from './editor/editor';
 import { Toolbar } from './editor/toolbar';
 import { Inspector } from './editor/inspector';
 import { ViewSection } from './ui/viewSection';
+import { StyleSection } from './ui/styleSection';
+import { askImport } from './ui/importDialog';
 import { forgetProject, loadSavedProject, makeProject, parseProject, saveProject } from './editor/project';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
@@ -26,7 +28,7 @@ let loading = false;
 async function saveNow(): Promise<void> {
   window.clearTimeout(saveTimer);
   saveTimer = undefined;
-  const ok = await saveProject(makeProject(station.id, store.serialize(), viewSection.current));
+  const ok = await saveProject(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current));
   panel.setProjectStatus(
     ok ? `Enregistré automatiquement à ${new Date().toLocaleTimeString('fr-FR')}` : 'Enregistrement automatique impossible',
   );
@@ -66,6 +68,7 @@ async function openStation(s: Station): Promise<void> {
     editor.select(undefined);
     const saved = await loadSavedProject(s.id);
     viewSection.apply(saved?.settings);
+    styleSection.apply(saved?.style);
     if (saved) {
       store.reset(saved.features, saved.deletedOsm);
       panel.setStatus(`${saved.features.length} objets`);
@@ -112,7 +115,7 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
     const date = new Date().toISOString().slice(0, 10);
     download(
       `projet-${station.id}-${date}.json`,
-      JSON.stringify(makeProject(station.id, store.serialize(), viewSection.current)),
+      JSON.stringify(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current)),
       'application/json',
     );
   },
@@ -129,8 +132,24 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
       editor.select(undefined);
       store.reset(project.features, project.deletedOsm);
       viewSection.apply(project.settings);
+      styleSection.apply(project.style);
       await saveNow();
       panel.setProjectStatus(`Projet « ${file.name} » ouvert`);
+    } catch (err) {
+      panel.setProjectStatus(err instanceof Error ? err.message : String(err));
+    }
+  },
+  async onImportFile(file) {
+    try {
+      const features = await askImport(file);
+      if (!features) return;
+      editor.select(undefined);
+      store.addMany(features);
+      fitTo(features);
+      await saveNow();
+      panel.setProjectStatus(
+        `${features.length} objet${features.length > 1 ? 's' : ''} importé${features.length > 1 ? 's' : ''} depuis « ${file.name} » (Ctrl+Z pour annuler).`,
+      );
     } catch (err) {
       panel.setProjectStatus(err instanceof Error ? err.message : String(err));
     }
@@ -143,9 +162,10 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
   },
 });
 
-// Section « Vue et ambiance », placée après « Projet ».
+// Sections « Style du plan » et « Vue et ambiance », placées après « Projet ».
 const viewSection = new ViewSection(planMap, () => scheduleSave());
-document.querySelector('#panel section:nth-of-type(2)')?.after(viewSection.root);
+const styleSection = new StyleSection(planMap, () => scheduleSave());
+document.querySelector('#panel section:nth-of-type(2)')?.after(styleSection.root, viewSection.root);
 planMap.trees.onStatus = (msg) => panel.setViewStatus(msg);
 
 const toolbar = new Toolbar(mapEl, {
@@ -166,6 +186,22 @@ const editor = new Editor(planMap, store, {
 const inspector = new Inspector(mapEl, store, editor);
 toolbar.setTool(editor.tool);
 toolbar.setHistory(false, false);
+
+/** Cadre la carte sur des objets importés. */
+function fitTo(features: { geometry: import('geojson').Geometry }[]): void {
+  let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
+  const visit = (c: unknown): void => {
+    if (Array.isArray(c) && typeof c[0] === 'number') {
+      w = Math.min(w, c[0] as number);
+      e = Math.max(e, c[0] as number);
+      s = Math.min(s, c[1] as number);
+      n = Math.max(n, c[1] as number);
+    } else if (Array.isArray(c)) c.forEach(visit);
+  };
+  for (const f of features) if ('coordinates' in f.geometry) visit(f.geometry.coordinates);
+  if (!Number.isFinite(w)) return;
+  planMap.map.fitBounds([w, s, e, n], { padding: 60, maxZoom: 16, freezeElevation: true });
+}
 
 function download(name: string, content: string, type: string): void {
   const a = document.createElement('a');

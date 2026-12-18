@@ -17,8 +17,9 @@ import {
 } from '../osm/categories';
 import type { PlanLayerId } from '../osm/convert';
 import { LIDAR_ATTRIBUTION, LIDAR_CLASS_TILES, lidarTiles } from './lidar';
+import { DEFAULT_SHADING, hillshadePaint } from './shading';
 
-export type CalqueId = PlanLayerId | 'hillshade' | 'lidarRelief' | 'lidarTrees' | 'lidarClass' | 'trees3d' | 'labels';
+export type CalqueId = PlanLayerId | 'shading' | 'hillshade' | 'lidarRelief' | 'lidarTrees' | 'lidarClass' | 'trees3d' | 'labels';
 
 export interface LegendItem {
   kind: string;
@@ -44,10 +45,12 @@ export interface Calque {
 
 export const SOURCE_ID = 'plan';
 export const TERRAIN_SOURCE_ID = 'terrain-dem';
+/** Altitudes LiDAR utilisées pour calculer l'ombrage (source distincte de celle du relief 3D). */
+export const SHADE_DEM_SOURCE_ID = 'ign-dem-shade';
 
 /** Sources d'images LiDAR de l'IGN (relief, arbres, classes). */
 export const LIDAR_SOURCES: Record<string, SourceSpecification> = {
-  'lidar-relief': { type: 'raster', tiles: lidarTiles('relief'), tileSize: 256, maxzoom: 18, attribution: LIDAR_ATTRIBUTION },
+  'lidar-relief': { type: 'raster', tiles: lidarTiles('relief', DEFAULT_SHADING.color), tileSize: 256, maxzoom: 18, attribution: LIDAR_ATTRIBUTION },
   'lidar-trees': { type: 'raster', tiles: lidarTiles('trees'), tileSize: 256, maxzoom: 18, attribution: LIDAR_ATTRIBUTION },
   'lidar-class': { type: 'raster', tiles: LIDAR_CLASS_TILES, tileSize: 256, maxzoom: 18, attribution: LIDAR_ATTRIBUTION },
 };
@@ -71,7 +74,7 @@ const draggedLifts = Object.entries(LIFT_TYPES)
   .filter(([, v]) => v.dashed)
   .map(([k]) => k);
 
-const zoomWidth = (a: number, b: number): ExpressionSpecification => [
+export const zoomWidth = (a: number, b: number): ExpressionSpecification => [
   'interpolate',
   ['exponential', 1.6],
   ['zoom'],
@@ -85,13 +88,21 @@ const textHalo = { 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 };
 
 export const CALQUES: Calque[] = [
   {
+    // Réglages (couleur, force, lumière) dans la section « Style du plan ».
+    id: 'shading',
+    label: 'Ombrage du relief',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: DEFAULT_SHADING.color,
+    layers: [{ id: 'shading', type: 'hillshade', source: SHADE_DEM_SOURCE_ID, paint: hillshadePaint(DEFAULT_SHADING) }],
+  },
+  {
     id: 'lidarRelief',
-    label: 'Relief LiDAR HD (IGN)',
+    label: 'Détails fins du relief (LiDAR HD)',
     group: 'Terrain',
     defaultVisible: true,
     swatch: '#7a7a7a',
-    intensity: 0.85,
-    layers: [{ id: 'lidar-relief', type: 'raster', source: 'lidar-relief', paint: { 'raster-opacity': 0.85 } }],
+    layers: [{ id: 'lidar-relief', type: 'raster', source: 'lidar-relief', paint: { 'raster-opacity': DEFAULT_SHADING.fine } }],
   },
   {
     id: 'lidarClass',
@@ -151,8 +162,8 @@ export const CALQUES: Calque[] = [
     group: 'Terrain',
     defaultVisible: true,
     swatch: '#3e6b2f',
-    intensity: 0.9,
-    layers: [{ id: 'lidar-trees', type: 'raster', source: 'lidar-trees', paint: { 'raster-opacity': 0.9 } }],
+    intensity: 0.85,
+    layers: [{ id: 'lidar-trees', type: 'raster', source: 'lidar-trees', paint: { 'raster-opacity': 0.85 } }],
   },
   {
     // Dessinés par une couche three.js à part (voir trees3d.ts), seulement en vue 3D.
@@ -270,6 +281,21 @@ export const CALQUES: Calque[] = [
         source: SOURCE_ID,
         filter: isLayer('buildings'),
         paint: { 'fill-color': '#c4b3a3', 'fill-outline-color': '#8a7766' },
+      },
+      {
+        // Bâtiments en volume, seulement en vue 3D (hauteur OSM, sinon 8 m).
+        id: 'buildings-3d',
+        type: 'fill-extrusion',
+        source: SOURCE_ID,
+        filter: all(isLayer('buildings'), areaOnly),
+        minzoom: 13,
+        paint: {
+          'fill-extrusion-color': '#d8cbbd',
+          'fill-extrusion-height': ['coalesce', ['get', 'height'], 8] as ExpressionSpecification,
+          'fill-extrusion-base': 0,
+          'fill-extrusion-opacity': 0.95,
+          'fill-extrusion-vertical-gradient': true,
+        },
       },
     ],
   },
@@ -559,6 +585,11 @@ export const CALQUES: Calque[] = [
     layers: [],
   },
 ];
+
+/** Couches dessinées seulement en vue 3D. */
+export const ONLY_3D_LAYERS = new Set(['buildings-3d']);
+/** Couches masquées en vue 3D (remplacées par un dessin en volume). */
+export const HIDDEN_IN_3D_LAYERS = new Set<string>(['equipment-pylons']);
 
 /** Vrai pour une couche qui affiche des noms (contrôlée aussi par le calque « Noms »). */
 export const isLabelLayer = (layerId: string): boolean => layerId.startsWith('labels:');

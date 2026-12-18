@@ -121,12 +121,87 @@ async function demTile(z: number, x: number, y: number, signal: AbortSignal): Pr
 }
 
 /** Enregistre le protocole `ign-dem://{z}/{x}/{y}` (relief en format Terrarium). */
+/** Tuiles de relief déjà fabriquées (le relief 3D et l'ombrage utilisent les mêmes). */
+const demCache = new Map<string, Promise<ArrayBuffer>>();
+const DEM_CACHE_SIZE = 400;
+
 export function registerDemProtocol(): void {
-  maplibregl.addProtocol(DEM_PROTOCOL, async (params, abort) => {
+  maplibregl.addProtocol(DEM_PROTOCOL, async (params) => {
     const m = /^ign-dem:\/\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
     if (!m) throw new Error(`Adresse de relief invalide : ${params.url}`);
-    return { data: await demTile(+m[1], +m[2], +m[3], abort.signal) };
+    const key = `${m[1]}/${m[2]}/${m[3]}`;
+    let tile = demCache.get(key);
+    if (!tile) {
+      // Pas d'annulation ici : la tuile peut servir à l'autre calque qui l'attend aussi.
+      tile = demTile(+m[1], +m[2], +m[3], new AbortController().signal);
+      demCache.set(key, tile);
+      tile.catch(() => demCache.delete(key));
+      if (demCache.size > DEM_CACHE_SIZE) demCache.delete(demCache.keys().next().value as string);
+    }
+    // MapLibre peut « transférer » les données à un autre fil : on lui donne une copie.
+    return { data: (await tile).slice(0) };
   });
 }
 
 export const DEM_TILES = [`${DEM_PROTOCOL}://{z}/{x}/{y}`];
+
+const EARTH_R = 6378137;
+const toMerc = (lng: number, lat: number): [number, number] => [
+  (lng * Math.PI * EARTH_R) / 180,
+  EARTH_R * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)),
+];
+
+/** Lecture des altitudes dans une grille : (longitude, latitude) → mètres. */
+export type GroundSampler = (lng: number, lat: number) => number;
+
+/**
+ * Lit une altitude dans une grille carrée (interpolation entre les 4 pixels voisins).
+ * `bbox` est en mètres Web Mercator (EPSG:3857), comme pour `fetchGrid`.
+ */
+export function samplerFromGrid(grid: Float32Array, size: number, bbox: [number, number, number, number]): GroundSampler {
+  const [x0, y0, x1, y1] = bbox;
+  return (lng, lat) => {
+    const [mx, my] = toMerc(lng, lat);
+    // Centre des pixels : le pixel (0, 0) couvre le coin nord-ouest.
+    const fx = Math.min(Math.max(((mx - x0) / (x1 - x0)) * size - 0.5, 0), size - 1);
+    const fy = Math.min(Math.max(((y1 - my) / (y1 - y0)) * size - 0.5, 0), size - 1);
+    const c0 = Math.floor(fx);
+    const r0 = Math.floor(fy);
+    const c1 = Math.min(c0 + 1, size - 1);
+    const r1 = Math.min(r0 + 1, size - 1);
+    const tx = fx - c0;
+    const ty = fy - r0;
+    const v = (r: number, c: number) => grid[r * size + c];
+    return (v(r0, c0) * (1 - tx) + v(r0, c1) * tx) * (1 - ty) + (v(r1, c0) * (1 - tx) + v(r1, c1) * tx) * ty;
+  };
+}
+
+/**
+ * Télécharge les altitudes du sol (LiDAR HD, sinon RGE ALTI) autour d'une zone
+ * donnée en longitude / latitude, avec une marge, à environ `metersPerPx` mètres par pixel.
+ */
+export async function fetchGroundSampler(
+  [w, s, e, n]: [number, number, number, number],
+  metersPerPx = 3,
+  margin = 40,
+): Promise<GroundSampler> {
+  const [ax, ay] = toMerc(w, s);
+  const [bx, by] = toMerc(e, n);
+  // Les mètres Mercator sont « gonflés » loin de l'équateur : on corrige la résolution.
+  const stretch = 1 / Math.cos((((s + n) / 2) * Math.PI) / 180);
+  const pad = margin * stretch;
+  const side = Math.max(bx - ax, by - ay) + 2 * pad;
+  const cx = (ax + bx) / 2;
+  const cy = (ay + by) / 2;
+  const bbox: [number, number, number, number] = [cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2];
+  const size = Math.min(512, Math.max(32, Math.ceil(side / (metersPerPx * stretch))));
+  const grid = await fetchGrid(ELEVATION_LAYERS.terrain, bbox, size);
+  if (grid.some(isNoData)) {
+    try {
+      fillNoData(grid, await fetchGrid(ELEVATION_LAYERS.fallback, bbox, size));
+    } catch {
+      fillNoData(grid, new Float32Array(grid.length));
+    }
+  }
+  return samplerFromGrid(grid, size, bbox);
+}
