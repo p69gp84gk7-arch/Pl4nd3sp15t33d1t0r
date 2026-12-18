@@ -6,6 +6,7 @@ import { AMBIANCES, type AmbianceId } from '../map/ambiance';
 import type { PlanMap } from '../map/planMap';
 import { openFlatDialog } from '../flatten/flatDialog';
 import type { ComposeSettings } from '../flatten/page';
+import type { LegendEntry } from '../flatten/compose';
 
 /** Un cadrage enregistré : où regarde la caméra. */
 export interface Cadrage {
@@ -72,6 +73,8 @@ export class ViewSection {
   beforeCapture?: () => void;
   /** Clé des photos de la composition dans le navigateur (une par station). */
   storeKey: () => string = () => 'plan';
+  /** Les éléments affichés sur le plan, pour la légende de la page composée. */
+  legendEntries: () => LegendEntry[] = () => [];
 
   constructor(
     private planMap: PlanMap,
@@ -175,6 +178,7 @@ export class ViewSection {
           storeKey: this.storeKey(),
           cadrages: this.settings.cadrages,
           beforeCapture: () => this.beforeCapture?.(),
+          legend: () => this.legendEntries(),
         });
         this.settings.flat = result;
         this.changed();

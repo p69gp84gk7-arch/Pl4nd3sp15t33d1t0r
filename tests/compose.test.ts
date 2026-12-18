@@ -60,3 +60,33 @@ describe('page composée', () => {
     expect([p.id, p.x, p.width, p.crop, p.cols, p.rows, p.offsets]).toEqual(['x', 0.5, 3, [0.45, 0, 0, 0], 7, 5, []]);
   });
 });
+
+describe('formats et encarts', () => {
+  it('gère les panneaux et le format sur mesure', async () => {
+    const { pageMillimetres, newInset, normalizeCompose } = await import('../src/flatten/page');
+    expect(pageMillimetres({ paper: 'P120', landscape: true })).toEqual([1200, 800]);
+    expect(pageMillimetres({ paper: 'custom', landscape: false, custom: [3000, 1000] })).toEqual([1000, 3000]);
+    const s = normalizeCompose({ version: 2, paper: 'custom', custom: [9000, 20], dpi: 123, legend: 'xx' });
+    expect([s.custom, s.dpi, s.legend]).toEqual([[5000, 100], 150, 'none']);
+    const inset = newInset('Front de neige', 0.6, 0.7, 2);
+    expect(inset.frame).toEqual({ shape: 'round', color: '#0d3b66', width: 0.004, label: 'Front de neige' });
+    expect(inset.x + inset.width / 2).toBeLessThanOrEqual(1);
+    const kept = normalizeCompose({ version: 2, pieces: [{ ...inset, frame: { shape: 'star', color: 'x', width: 1, label: 3 } }] });
+    expect(kept.pieces[0].frame).toEqual({ shape: 'round', color: '#0d3b66', width: 0.02, label: '' });
+  });
+});
+
+describe('légende sur la page', () => {
+  it('tient dans la page, même sur un panneau très allongé', async () => {
+    const { legendBox } = await import('../src/flatten/compose');
+    const a3 = legendBox(45, 1000, 707, 1);
+    expect(a3.cols * a3.rows).toBeGreaterThanOrEqual(45);
+    const panel = legendBox(45, 3000, 1000, 1);
+    expect(panel.h).toBeLessThanOrEqual(900);
+    expect(panel.w).toBeLessThanOrEqual(2700);
+    expect(panel.cols * panel.rows).toBeGreaterThanOrEqual(45);
+    const big = legendBox(45, 1000, 300, 3);
+    expect(big.h).toBeLessThanOrEqual(270);
+    expect(big.w).toBeLessThanOrEqual(900);
+  });
+});

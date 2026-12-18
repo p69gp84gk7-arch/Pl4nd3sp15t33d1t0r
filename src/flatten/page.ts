@@ -9,15 +9,54 @@
  */
 import { identityGrid, isValidGrid, presetGrid, type WarpGrid } from './warp';
 
-export type PaperId = 'A4' | 'A3' | 'A2' | 'A1' | 'A0';
-/** Dimensions des papiers en millimètres (portrait). */
-export const PAPERS: Record<PaperId, [number, number]> = {
+export type PaperId = 'A4' | 'A3' | 'A2' | 'A1' | 'A0' | 'P120' | 'P200' | 'P300' | 'custom';
+/** Dimensions des papiers et panneaux en millimètres (petit côté, grand côté). */
+export const PAPERS: Record<Exclude<PaperId, 'custom'>, [number, number]> = {
   A4: [210, 297],
   A3: [297, 420],
   A2: [420, 594],
   A1: [594, 841],
   A0: [841, 1189],
+  P120: [800, 1200],
+  P200: [1200, 2000],
+  P300: [2000, 3000],
 };
+export const PAPER_LABELS: Record<PaperId, string> = {
+  A4: 'A4 (21 × 29,7 cm)',
+  A3: 'A3 (29,7 × 42 cm)',
+  A2: 'A2 (42 × 59,4 cm)',
+  A1: 'A1 (59,4 × 84,1 cm)',
+  A0: 'A0 (84,1 × 118,9 cm)',
+  P120: 'Panneau 120 × 80 cm',
+  P200: 'Panneau 200 × 120 cm',
+  P300: 'Panneau 300 × 200 cm',
+  custom: 'Sur mesure…',
+};
+/** Limites d'un format sur mesure, en millimètres (le PDF ne va pas au-delà de 5 m). */
+export const CUSTOM_MIN = 100;
+export const CUSTOM_MAX = 5000;
+
+/** Où placer la légende sur la page. */
+export type LegendPlace = 'none' | 'tl' | 'tr' | 'bl' | 'br';
+export const LEGEND_PLACES: Record<LegendPlace, string> = {
+  none: 'Pas de légende',
+  tl: 'En haut à gauche',
+  tr: 'En haut à droite',
+  bl: 'En bas à gauche',
+  br: 'En bas à droite',
+};
+
+/** Cadre d'un encart (zoom sur un endroit du domaine). */
+export interface PieceFrame {
+  shape: 'rect' | 'round' | 'circle';
+  color: string;
+  /** Épaisseur du cadre, en fraction de la largeur de la page. */
+  width: number;
+  /** Étiquette écrite sous l'encart (facultative). */
+  label: string;
+}
+
+export const DEFAULT_FRAME: PieceFrame = { shape: 'round', color: '#0d3b66', width: 0.004, label: '' };
 
 export const GRIDS: [number, number][] = [
   [3, 3],
@@ -59,13 +98,22 @@ export interface Piece {
   offsets: [number, number][];
   /** Proportion de la photo (hauteur / largeur), connue après la photo. */
   aspect: number;
+  /** Encart : la vue est entourée d'un cadre (absent pour une vue ordinaire). */
+  frame?: PieceFrame;
 }
 
 /** Réglages de la composition, enregistrés avec le projet. */
 export interface ComposeSettings {
   version: 2;
   paper: PaperId;
+  /** Format sur mesure, en millimètres (largeur, hauteur avant orientation). */
+  custom: [number, number];
   landscape: boolean;
+  /** Légende dessinée sur la page, et sa taille (1 = normale). */
+  legend: LegendPlace;
+  legendScale: number;
+  /** Finesse du PDF, en points par pouce. */
+  dpi: number;
   title: string;
   background: string;
   /** Finesse des photos (1 = comme l'écran, 2 = deux fois plus fin…). */
@@ -77,7 +125,11 @@ export interface ComposeSettings {
 export const DEFAULT_COMPOSE: ComposeSettings = {
   version: 2,
   paper: 'A3',
+  custom: [1000, 700],
   landscape: true,
+  legend: 'none',
+  legendScale: 1,
+  dpi: 150,
   title: '',
   background: '#ffffff',
   quality: 2,
@@ -89,16 +141,20 @@ const num = (v: unknown, def: number, min: number, max: number): number => {
   return Math.min(max, Math.max(min, n));
 };
 
-/** Hauteur de la page quand sa largeur vaut 1. */
-export function pageAspect(s: Pick<ComposeSettings, 'paper' | 'landscape'>): number {
-  const [w, h] = PAPERS[s.paper];
-  return s.landscape ? w / h : h / w;
+type PageFormat = Pick<ComposeSettings, 'paper' | 'landscape'> & { custom?: [number, number] };
+
+/** Dimensions de la page en millimètres, dans le bon sens (paysage : le grand côté en largeur). */
+export function pageMillimetres(s: PageFormat): [number, number] {
+  const [a, b] = s.paper === 'custom' ? (s.custom ?? DEFAULT_COMPOSE.custom) : PAPERS[s.paper];
+  const short = Math.min(a, b);
+  const long = Math.max(a, b);
+  return s.landscape ? [long, short] : [short, long];
 }
 
-/** Dimensions de la page en millimètres, dans le bon sens. */
-export function pageMillimetres(s: Pick<ComposeSettings, 'paper' | 'landscape'>): [number, number] {
-  const [w, h] = PAPERS[s.paper];
-  return s.landscape ? [h, w] : [w, h];
+/** Hauteur de la page quand sa largeur vaut 1. */
+export function pageAspect(s: PageFormat): number {
+  const [w, h] = pageMillimetres(s);
+  return h / w;
 }
 
 let counter = 0;
@@ -148,7 +204,29 @@ function normalizePiece(raw: Partial<Piece>, i: number): Piece {
     rows: grid[1],
     offsets: offsets.map((o) => [num(o?.[0], 0, -2, 2), num(o?.[1], 0, -2, 2)]),
     aspect: num(raw.aspect, 0.75, 0.1, 10),
+    ...(raw.frame && typeof raw.frame === 'object' ? { frame: normalizeFrame(raw.frame) } : {}),
   };
+}
+
+function normalizeFrame(f: Partial<PieceFrame>): PieceFrame {
+  return {
+    shape: f.shape === 'rect' || f.shape === 'circle' ? f.shape : 'round',
+    color: typeof f.color === 'string' && /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : DEFAULT_FRAME.color,
+    width: num(f.width, DEFAULT_FRAME.width, 0, 0.02),
+    label: typeof f.label === 'string' ? f.label.slice(0, 120) : '',
+  };
+}
+
+/** Un encart : une petite vue encadrée, posée dans un coin de la page. */
+export function newInset(name: string, aspect: number, pageH: number, index: number, camera?: PieceCamera): Piece {
+  const p = newPiece(name, aspect, pageH, index, camera);
+  p.width = 0.28;
+  p.x = 0.97 - p.width / 2;
+  p.y = Math.max(pageH - 0.05 - pieceHeight(p) / 2 - (index % 3) * 0.02, pieceHeight(p) / 2 + 0.02);
+  p.feather = 0;
+  p.perspective = 0;
+  p.frame = { ...DEFAULT_FRAME, label: name };
+  return p;
 }
 
 /**
@@ -157,11 +235,19 @@ function normalizePiece(raw: Partial<Piece>, i: number): Piece {
  */
 export function normalizeCompose(raw: unknown): ComposeSettings {
   const r = (raw ?? {}) as Record<string, unknown>;
-  const paper = (typeof r.paper === 'string' && r.paper in PAPERS ? r.paper : DEFAULT_COMPOSE.paper) as PaperId;
+  const paper = (typeof r.paper === 'string' && r.paper in PAPER_LABELS ? r.paper : DEFAULT_COMPOSE.paper) as PaperId;
+  const customIn = Array.isArray(r.custom) ? r.custom : [];
   const base: ComposeSettings = {
     version: 2,
     paper,
+    custom: [
+      Math.round(num(customIn[0], DEFAULT_COMPOSE.custom[0], CUSTOM_MIN, CUSTOM_MAX)),
+      Math.round(num(customIn[1], DEFAULT_COMPOSE.custom[1], CUSTOM_MIN, CUSTOM_MAX)),
+    ],
     landscape: typeof r.landscape === 'boolean' ? r.landscape : DEFAULT_COMPOSE.landscape,
+    legend: typeof r.legend === 'string' && r.legend in LEGEND_PLACES ? (r.legend as LegendPlace) : 'none',
+    legendScale: num(r.legendScale, 1, 0.5, 3),
+    dpi: [72, 100, 150, 200, 300].includes(r.dpi as number) ? (r.dpi as number) : DEFAULT_COMPOSE.dpi,
     title: typeof r.title === 'string' ? r.title : '',
     background: typeof r.background === 'string' && /^#[0-9a-f]{6}$/i.test(r.background) ? r.background : '#ffffff',
     quality: num(r.quality, 2, 1, 4),
@@ -229,7 +315,7 @@ export function pieceAt(pieces: Piece[], x: number, y: number): number {
  * Taille en pixels de l'image finale de la page, pour une finesse donnée
  * (points par pouce), sans dépasser ce que la tablette accepte.
  */
-export function pagePixels(s: Pick<ComposeSettings, 'paper' | 'landscape'>, dpi: number, maxPixels = 16_000_000): [number, number] {
+export function pagePixels(s: PageFormat, dpi: number, maxPixels = 16_000_000): [number, number] {
   const [wmm, hmm] = pageMillimetres(s);
   let w = (wmm / 25.4) * dpi;
   let h = (hmm / 25.4) * dpi;

@@ -7,19 +7,27 @@
  */
 import { dbDelete, dbGet, dbPut } from '../db';
 import type { PlanMap } from '../map/planMap';
-import { drawPage } from './compose';
+import { drawPage, type LegendEntry } from './compose';
+import { buildPdf, MM_TO_PT, pdfPixels, safeDpi, tiles, type PdfImage } from './pdf';
 import {
+  CUSTOM_MAX,
+  CUSTOM_MIN,
+  DEFAULT_FRAME,
   GRIDS,
+  LEGEND_PLACES,
+  newInset,
   newPiece,
   normalizeCompose,
-  PAPERS,
+  PAPER_LABELS,
   pageAspect,
+  pageMillimetres,
   pagePixels,
   pageToPiece,
   pieceAt,
   pieceGrid,
   pieceToPage,
   type ComposeSettings,
+  type LegendPlace,
   type PaperId,
   type Piece,
   type PieceCamera,
@@ -41,6 +49,8 @@ export interface ComposeOptions {
   cadrages: NamedCamera[];
   /** Appelé avant chaque photo (ex. pour enlever la sélection de l'éditeur). */
   beforeCapture?: () => void;
+  /** Les éléments affichés sur le plan, pour la légende de la page. */
+  legend?: () => LegendEntry[];
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: (Node | string)[]) {
@@ -104,9 +114,10 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   const storeImage = (p: Piece, canvas: HTMLCanvasElement) =>
     canvas.toBlob((b) => b && void dbPut('images', imageKey(p), b), 'image/jpeg', 0.92);
 
-  /** Ajoute une vue à partir d'une photo. */
-  const addPiece = (name: string, shot: { canvas: HTMLCanvasElement; camera: PieceCamera }) => {
-    const p = newPiece(name, shot.canvas.height / shot.canvas.width, pageAspect(s), s.pieces.length, shot.camera);
+  /** Ajoute une vue (ou un encart) à partir d'une photo. */
+  const addPiece = (name: string, shot: { canvas: HTMLCanvasElement; camera: PieceCamera }, inset = false) => {
+    const make = inset ? newInset : newPiece;
+    const p = make(name, shot.canvas.height / shot.canvas.width, pageAspect(s), s.pieces.length, shot.camera);
     useImage(p, shot.canvas);
     storeImage(p, shot.canvas);
     s.pieces.push(p);
@@ -152,8 +163,15 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   wait.remove();
 
   // ---------- Commandes : la page ----------
+  const row = (label: string, ...controls: HTMLElement[]) => el('label', { class: 'flat-row' }, el('span', {}, label), ...controls);
   const paper = el('select', { 'aria-label': 'Papier' });
-  for (const id of Object.keys(PAPERS)) paper.append(new Option(id, id));
+  for (const [id, label] of Object.entries(PAPER_LABELS)) paper.append(new Option(label, id));
+  const customW = el('input', { type: 'number', min: String(CUSTOM_MIN), max: String(CUSTOM_MAX), step: '10', 'aria-label': 'Largeur en millimètres' });
+  const customH = el('input', { type: 'number', min: String(CUSTOM_MIN), max: String(CUSTOM_MAX), step: '10', 'aria-label': 'Hauteur en millimètres' });
+  const customRow = el('div', { class: 'compose-custom' }, customW, el('span', {}, '×'), customH, el('span', {}, 'mm'));
+  const legendPlace = el('select', { 'aria-label': 'Légende' });
+  for (const [id, label] of Object.entries(LEGEND_PLACES)) legendPlace.append(new Option(label, id));
+  const legendScale = range(0.5, 3, 0.05, 'Taille de la légende');
   const portrait = el('input', { type: 'radio', name: 'compose-orient', value: 'portrait' });
   const landscape = el('input', { type: 'radio', name: 'compose-orient', value: 'landscape' });
   const background = el('input', { type: 'color', 'aria-label': 'Couleur du fond' });
@@ -162,6 +180,9 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   // ---------- Commandes : les vues ----------
   const pieceList = el('div', { class: 'compose-pieces' });
   const addBtn = el('button', { type: 'button' }, '＋ Ajouter une vue (secteur)');
+  const addInsetBtn = el('button', { type: 'button' }, '＋ Ajouter un encart (zoom)');
+  /** Ce que le menu d'ajout va créer : une vue ordinaire ou un encart. */
+  let adding: 'view' | 'inset' = 'view';
   const addMenu = el('div', { class: 'compose-add', hidden: '' });
 
   // ---------- Commandes : la vue choisie ----------
@@ -181,12 +202,49 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   const back = el('button', { type: 'button', title: 'Passer derrière les autres vues' }, '⬇ Derrière');
   const reshoot = el('button', { type: 'button', title: 'Reprendre la photo avec le même cadrage (après des modifications du plan)' }, '🔄 Nouvelle photo');
   const remove = el('button', { type: 'button' }, '🗑 Retirer');
+  const framed = el('input', { type: 'checkbox' });
+  const frameShape = el('select', { 'aria-label': 'Forme de l’encart' });
+  for (const [id, label] of [
+    ['round', 'Coins arrondis'],
+    ['rect', 'Rectangle'],
+    ['circle', 'Rond (médaillon)'],
+  ])
+    frameShape.append(new Option(label, id));
+  const frameColor = el('input', { type: 'color', 'aria-label': 'Couleur du cadre' });
+  const frameWidth = range(0, 0.012, 0.0005, 'Épaisseur du cadre');
+  const frameLabel = el('input', { type: 'text', placeholder: 'Étiquette (ex. Front de neige)' });
+  const frameBox = el('div', { class: 'compose-frame' }, row('Forme', frameShape), row('Couleur', frameColor), row('Épaisseur', frameWidth), row('Étiquette', frameLabel));
+  const frameDetails = el(
+    'details',
+    { class: 'compose-frame-details' },
+    el('summary', {}, 'Encart (cadre, forme, étiquette)'),
+    el('label', { class: 'flat-check' }, framed, ' Encadrer cette vue (encart)'),
+    frameBox,
+  );
 
+  const quality = el('select', { 'aria-label': 'Finesse des photos' });
+  for (const [v, label] of [
+    ['1', 'Normale (rapide)'],
+    ['2', 'Fine'],
+    ['3', 'Très fine (lent)'],
+    ['4', 'Maximale (très lent)'],
+  ])
+    quality.append(new Option(label, v));
+  const dpi = el('select', { 'aria-label': 'Finesse du PDF' });
+  for (const [v, label] of [
+    ['72', '72 ppp — brouillon, panneau vu de loin'],
+    ['100', '100 ppp — grand panneau'],
+    ['150', '150 ppp — affiche (conseillé)'],
+    ['200', '200 ppp — fin'],
+    ['300', '300 ppp — imprimerie'],
+  ])
+    dpi.append(new Option(label, v));
+  const pdfInfo = el('p', { class: 'hint' });
+  const pdf = el('button', { type: 'button', class: 'primary' }, '📄 PDF haute définition');
   const png = el('button', { type: 'button' }, '💾 Image (PNG)');
-  const print = el('button', { type: 'button', class: 'primary' }, '🖨 Imprimer…');
+  const print = el('button', { type: 'button' }, '🖨 Imprimer…');
   const close = el('button', { type: 'button' }, 'Fermer');
 
-  const row = (label: string, ...controls: HTMLElement[]) => el('label', { class: 'flat-row' }, el('span', {}, label), ...controls);
   const pieceBox = el(
     'div',
     { class: 'compose-piece' },
@@ -205,6 +263,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       el('label', { class: 'flat-check' }, deform, ' Tirer les points jaunes à la main'),
       flatten,
     ),
+    frameDetails,
     el('div', { class: 'flat-buttons' }, front, back),
     el('div', { class: 'flat-buttons' }, reshoot, remove),
   );
@@ -214,6 +273,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     { class: 'flat-side' },
     el('h2', {}, 'Page'),
     row('Papier', paper),
+    customRow,
     el(
       'div',
       { class: 'compose-orient', role: 'radiogroup', 'aria-label': 'Orientation' },
@@ -222,6 +282,8 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     ),
     row('Titre', title),
     row('Fond', background),
+    row('Légende', legendPlace),
+    row('Taille de la légende', legendScale),
     el('h2', {}, 'Vues'),
     el(
       'p',
@@ -229,10 +291,14 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       'Une vue par secteur, chacune sous son meilleur angle. Touchez une vue pour la choisir, faites-la glisser pour la déplacer ; le rond bleu la tourne et l’agrandit (ou deux doigts).',
     ),
     pieceList,
-    addBtn,
+    el('div', { class: 'flat-buttons' }, addBtn, addInsetBtn),
     addMenu,
+    row('Finesse des prochaines photos', quality),
     pieceBox,
     el('h2', {}, 'Enregistrer'),
+    row('Finesse du PDF', dpi),
+    pdfInfo,
+    pdf,
     el('div', { class: 'flat-buttons' }, png, print),
     close,
   );
@@ -244,6 +310,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   document.body.append(dialog);
 
   // ---------- Affichage ----------
+  const legendEntries = opts.legend?.() ?? [];
   let selected: Piece | undefined = s.pieces[s.pieces.length - 1];
   let view = { w: 0, h: 0, k: 0 };
 
@@ -282,7 +349,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     const dpr = window.devicePixelRatio || 1;
     const ctx = pageCanvas.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawPage(ctx, s, { scale: view.k, imageOf: previewOf });
+    drawPage(ctx, s, { scale: view.k, imageOf: previewOf, legend: legendEntries });
     drawOverlay();
   };
 
@@ -352,7 +419,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   const renderList = () => {
     pieceList.replaceChildren(
       ...[...s.pieces].reverse().map((p) => {
-        const b = el('button', { type: 'button', class: p === selected ? 'active' : '' }, p.name);
+        const b = el('button', { type: 'button', class: p === selected ? 'active' : '' }, `${p.frame ? '🔍 ' : ''}${p.name}`);
         b.addEventListener('click', () => select(p));
         return b;
       }),
@@ -364,7 +431,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     for (const c of opts.cadrages) {
       const b = el('button', { type: 'button' }, `${c.view3d ? '⛰' : '🗺'} ${c.name}`);
       b.title = 'Photographier ce cadrage enregistré';
-      b.addEventListener('click', () => void addFromCamera(c.name, c));
+      b.addEventListener('click', () => void addFromCamera(c.name, c, adding === 'inset'));
       addMenu.append(b);
     }
     if (opts.cadrages.length === 0) {
@@ -374,10 +441,30 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
 
   const syncPage = () => {
     paper.value = s.paper;
+    customRow.hidden = s.paper !== 'custom';
+    [customW.value, customH.value] = pageMillimetres(s).map(String);
     portrait.checked = !s.landscape;
     landscape.checked = s.landscape;
     background.value = s.background;
     title.value = s.title;
+    legendPlace.value = s.legend;
+    legendScale.value = String(s.legendScale);
+    quality.value = String(Math.round(s.quality));
+    dpi.value = String(s.dpi);
+    renderPdfInfo();
+  };
+
+  /** Taille du PDF annoncée avant de le fabriquer. */
+  const renderPdfInfo = () => {
+    const mm = pageMillimetres(s);
+    const d = safeDpi(mm, s.dpi);
+    const [w, h] = pdfPixels(mm, d);
+    const mp = (w * h) / 1e6;
+    const cm = mm.map((v) => (v / 10).toLocaleString('fr-FR', { maximumFractionDigits: 1 })).join(' × ');
+    pdfInfo.textContent =
+      `Page de ${cm} cm, ${w} × ${h} pixels (${Math.round(mp)} millions)` +
+      (d < s.dpi ? ` : finesse réduite à ${d} ppp pour rester raisonnable.` : '.') +
+      (mp > 120 ? ' Gros fichier : comptez une à plusieurs minutes.' : '');
   };
 
   const syncPiece = () => {
@@ -393,9 +480,18 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     persp.value = String(p.perspective);
     curve.value = String(p.curve);
     gridSel.value = `${p.cols}x${p.rows}`;
+    framed.checked = !!p.frame;
+    frameBox.hidden = !p.frame;
+    const f = p.frame ?? DEFAULT_FRAME;
+    frameShape.value = f.shape;
+    frameColor.value = f.color;
+    frameWidth.value = String(f.width);
+    frameLabel.value = f.label;
   };
 
   const select = (p: Piece | undefined) => {
+    // Pour un encart, ses réglages (forme, étiquette) sont montrés d'office.
+    if (p !== selected) frameDetails.open = !!p?.frame;
     selected = p;
     renderList();
     syncPiece();
@@ -409,18 +505,61 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     redraw();
   };
 
-  paper.addEventListener('change', () => {
-    s.paper = paper.value as PaperId;
-    layout();
-  });
-  const onOrient = () => {
+  /** La page change de forme : les vues gardent leur place relative. */
+  const reshape = (change: () => void) => {
     const before = pageAspect(s);
-    s.landscape = landscape.checked;
-    // Les vues gardent leur place relative sur la page.
+    change();
     const k = pageAspect(s) / before;
     for (const p of s.pieces) p.y *= k;
+    syncPage();
     layout();
   };
+  paper.addEventListener('change', () =>
+    reshape(() => {
+      // Le format sur mesure part du format affiché jusqu'ici.
+      if (paper.value === 'custom' && s.paper !== 'custom') s.custom = pageMillimetres(s);
+      s.paper = paper.value as PaperId;
+    }),
+  );
+  const onCustom = () => {
+    const clamp = (v: string) => Math.round(Math.min(CUSTOM_MAX, Math.max(CUSTOM_MIN, Number(v) || CUSTOM_MIN)));
+    reshape(() => {
+      const w = clamp(customW.value);
+      const h = clamp(customH.value);
+      s.custom = [w, h];
+      s.landscape = w >= h;
+    });
+  };
+  customW.addEventListener('change', onCustom);
+  customH.addEventListener('change', onCustom);
+  legendPlace.addEventListener('change', () => {
+    s.legend = legendPlace.value as LegendPlace;
+    redraw();
+  });
+  legendScale.addEventListener('input', () => {
+    s.legendScale = Number(legendScale.value);
+    redraw();
+  });
+  quality.addEventListener('change', () => (s.quality = Number(quality.value)));
+  dpi.addEventListener('change', () => {
+    s.dpi = Number(dpi.value);
+    renderPdfInfo();
+  });
+  framed.addEventListener('change', () => {
+    edit((p) => {
+      if (framed.checked) {
+        p.frame = { ...DEFAULT_FRAME, label: p.name };
+        p.feather = 0;
+      } else delete p.frame;
+    });
+    syncPiece();
+    renderList();
+  });
+  frameShape.addEventListener('change', () => edit((p) => p.frame && (p.frame.shape = frameShape.value as typeof p.frame.shape)));
+  frameColor.addEventListener('input', () => edit((p) => p.frame && (p.frame.color = frameColor.value)));
+  frameWidth.addEventListener('input', () => edit((p) => p.frame && (p.frame.width = Number(frameWidth.value))));
+  frameLabel.addEventListener('input', () => edit((p) => p.frame && (p.frame.label = frameLabel.value)));
+  const onOrient = () => reshape(() => (s.landscape = landscape.checked));
   portrait.addEventListener('change', onOrient);
   landscape.addEventListener('change', onOrient);
   background.addEventListener('input', () => {
@@ -500,14 +639,20 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     }
     redraw();
   });
-  addBtn.addEventListener('click', () => (addMenu.hidden = !addMenu.hidden));
+  const toggleMenu = (kind: 'view' | 'inset') => {
+    addMenu.hidden = !addMenu.hidden && adding === kind;
+    adding = kind;
+    addMenu.dataset.kind = kind;
+  };
+  addBtn.addEventListener('click', () => toggleMenu('view'));
+  addInsetBtn.addEventListener('click', () => toggleMenu('inset'));
 
   /** Photographie un cadrage enregistré et l'ajoute à la page. */
-  const addFromCamera = async (label: string, camera: PieceCamera) => {
+  const addFromCamera = async (label: string, camera: PieceCamera, inset = false) => {
     addMenu.hidden = true;
     document.body.append(wait);
     try {
-      select(addPiece(label, await photograph(camera)));
+      select(addPiece(label, await photograph(camera), inset));
     } catch {
       alert('Impossible de photographier ce cadrage.');
     } finally {
@@ -518,6 +663,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
 
   /** On cache la fenêtre le temps de régler la carte, puis on photographie. */
   const addFromMap = async () => {
+    const inset = adding === 'inset';
     addMenu.hidden = true;
     dialog.hidden = true;
     const shootBtn = el('button', { type: 'button', class: 'primary' }, '📸 Photographier');
@@ -525,7 +671,13 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     const bar = el(
       'div',
       { class: 'compose-bar' },
-      el('span', {}, 'Réglez la carte sur le secteur (déplacer, tourner, incliner), puis :'),
+      el(
+        'span',
+        {},
+        inset
+          ? 'Zoomez sur l’endroit à montrer en encart (front de neige, snowpark…), puis :'
+          : 'Réglez la carte sur le secteur (déplacer, tourner, incliner), puis :',
+      ),
       shootBtn,
       cancel,
     );
@@ -538,7 +690,8 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     if (go) {
       document.body.append(wait);
       try {
-        select(addPiece(`Vue ${s.pieces.length + 1}`, await photograph()));
+        const label = inset ? `Encart ${s.pieces.filter((p) => p.frame).length + 1}` : `Vue ${s.pieces.length + 1}`;
+        select(addPiece(label, await photograph(), inset));
       } catch {
         alert('Impossible de photographier la vue.');
       } finally {
@@ -665,7 +818,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       }
       return full.get(p.id);
     };
-    drawPage(canvas.getContext('2d')!, s, { scale: w, imageOf });
+    drawPage(canvas.getContext('2d')!, s, { scale: w, imageOf, legend: legendEntries });
     return canvas;
   };
   const toBlob = (c: HTMLCanvasElement) =>
@@ -681,8 +834,81 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   });
   print.addEventListener('click', async () => {
     const blob = await toBlob(fullPage());
-    printImage(URL.createObjectURL(blob), s.paper, s.landscape, s.title);
+    printImage(URL.createObjectURL(blob), pageMillimetres(s), s.title);
   });
+
+  // ---------- PDF haute définition ----------
+  pdf.addEventListener('click', async () => {
+    document.body.append(wait);
+    try {
+      const blob = await makePdf((msg) => say(msg));
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      const fmt = s.paper === 'custom' ? `${pageMillimetres(s).join('x')}mm` : s.paper;
+      a.download = `plan-des-pistes-${fmt}-${new Date().toISOString().slice(0, 10)}.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    } catch (err) {
+      alert(`Le PDF n’a pas pu être fabriqué : ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      wait.remove();
+    }
+  });
+
+  /**
+   * Dessine la page morceau par morceau à la finesse choisie, compresse chaque
+   * morceau en JPEG et assemble le PDF.
+   */
+  const makePdf = async (progress: (msg: string) => void): Promise<Blob> => {
+    const mm = pageMillimetres(s);
+    const d = safeDpi(mm, s.dpi);
+    const [W, H] = pdfPixels(mm, d);
+    // Les vues en pleine définition (jamais plus fines que leur photo).
+    const full = new Map<string, HTMLCanvasElement | null>();
+    const imageOf = (p: Piece) => {
+      if (!full.has(p.id)) {
+        const [iw] = sizes.get(p.id) ?? [1, 1];
+        const pw = Math.min(iw, renderer.maxSize, Math.ceil(p.width * W));
+        full.set(p.id, renderer.render(p, pw, pw * p.aspect));
+      }
+      return full.get(p.id);
+    };
+    const parts = tiles(W, H);
+    const tile = document.createElement('canvas');
+    const ctx = tile.getContext('2d')!;
+    const images: PdfImage[] = [];
+    const ptW = mm[0] * MM_TO_PT;
+    const ptH = mm[1] * MM_TO_PT;
+    const date = new Date();
+    for (const [i, t] of parts.entries()) {
+      progress(`PDF : morceau ${i + 1} sur ${parts.length}…`);
+      // Laisse l'écran respirer entre deux morceaux.
+      await new Promise((r) => setTimeout(r, 0));
+      // Un pixel de plus à droite et en bas : pas de fine ligne blanche entre deux morceaux.
+      const tw = Math.min(t.w + 1, W - t.x);
+      const th = Math.min(t.h + 1, H - t.y);
+      tile.width = tw;
+      tile.height = th;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      drawPage(ctx, s, { scale: W, offsetX: t.x, offsetY: t.y, imageOf, legend: legendEntries, date });
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        tile.toBlob((b) => (b ? resolve(b) : reject(new Error('mémoire insuffisante'))), 'image/jpeg', 0.9),
+      );
+      images.push({
+        jpeg: new Uint8Array(await blob.arrayBuffer()),
+        width: tw,
+        height: th,
+        x: (t.x / W) * ptW,
+        y: (t.y / H) * ptH,
+        w: (tw / W) * ptW,
+        h: (th / H) * ptH,
+      });
+    }
+    progress('PDF : assemblage…');
+    await new Promise((r) => setTimeout(r, 0));
+    const bytes = buildPdf(ptW, ptH, images, { title: s.title || 'Plan des pistes', date });
+    return new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  };
 
   syncPage();
   renderList();
@@ -705,9 +931,8 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
 const normalizeAngle = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
 
 /** Imprime l'image de la page sur le papier choisi (le navigateur propose aussi « Enregistrer en PDF »). */
-export function printImage(url: string, paperId: PaperId, landscape: boolean, alt: string): void {
-  const [w, h] = PAPERS[paperId];
-  const [pw, ph] = landscape ? [h, w] : [w, h];
+export function printImage(url: string, mm: [number, number], alt: string): void {
+  const [pw, ph] = mm;
   const style = el('style', {}, `@page { size: ${pw}mm ${ph}mm; margin: 5mm; }`);
   const img = el('img', { src: url, alt: alt || 'Plan des pistes' });
   const sheet = el('div', { id: 'print-sheet' }, img);

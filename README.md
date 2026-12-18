@@ -54,6 +54,28 @@ La composition est enregistrée avec le projet, et les photos dans la mémoire d
 navigateur. Chaque vue garde la position de sa caméra : le plan reste relié aux vraies
 coordonnées GPS. Les mises à plat de l'étape 5 deviennent une composition d'une vue.
 
+## PDF haute définition, panneaux et encarts (étape 6)
+
+Dans la fenêtre **Composer le plan** :
+
+- **Papier** : A4 à A0, panneaux 120 × 80 cm, 200 × 120 cm, 300 × 200 cm, ou **sur
+  mesure** (de 10 cm à 5 m de côté), en portrait ou en paysage ;
+- **Ajouter un encart (zoom)** : on zoome sur un endroit (front de neige, snowpark…) puis
+  on le photographie ; l'encart arrive encadré dans un coin de la page. Sa forme
+  (rectangle, coins arrondis, rond façon médaillon), la couleur et l'épaisseur du cadre et
+  son **étiquette** se règlent dans « Encart ». N'importe quelle vue peut devenir un encart ;
+- **Légende** sur la page (dans un coin, taille réglable) : seulement les éléments
+  affichés qui existent vraiment sur le plan, avec leur couleur ou leur pictogramme ;
+- **Finesse des prochaines photos** : plus fine = plus de détails dans les grands formats,
+  mais plus lent ;
+- **PDF haute définition** : finesse de 72 à 300 points par pouce (150 conseillé pour une
+  affiche, 72 à 100 pour un grand panneau vu de loin). La taille en pixels est annoncée
+  avant ; au-delà de 400 millions de pixels, la finesse est baissée d'elle-même. La page
+  est fabriquée morceau par morceau pour ne pas saturer la mémoire d'une tablette.
+
+Le PDF fait exactement la taille du papier ou du panneau choisi, avec le titre, la
+légende, les encarts et les mentions obligatoires.
+
 ## Légende : réglages élément par élément
 
 Dans **Calques**, ouvrez **Détail** : à côté de chaque élément (canon, WC, piste bleue…),
@@ -249,8 +271,8 @@ Chaque étape fait l'objet d'une *pull request* séparée.
    (canons, réseaux) ; puis composition de plusieurs secteurs sur une page portrait ou
    paysage, taille et nom de chaque élément de la légende ; les cadres de zoom (encarts)
    viendront avec l'export PDF
-6. Export PDF en haute résolution, en plusieurs tailles : A4, A3, A2, A1, A0, et
-   formats personnalisés pour les panneaux
+6. ✅ Export PDF en haute résolution, en plusieurs tailles : A4, A3, A2, A1, A0, et
+   formats personnalisés pour les panneaux ; encarts (zooms) et légende sur la page
 7. Sur le terrain : le plan sur téléphone, même sans réseau, avec la position GPS du
    skieur et le suivi de ses descentes (tracking)
 
@@ -308,7 +330,8 @@ src/
     page.ts          la page et les vues posées dessus (papier, orientation, positions)
     warp.ts          déformation par grille de points
     pieceRenderer.ts dessin d'une vue déformée, recadrée, aux bords fondus
-    compose.ts       dessin de la page entière (vues, titre, mentions)
+    compose.ts       dessin de la page entière (vues, encarts, légende, titre, mentions)
+    pdf.ts           fabrication du PDF, morceau par morceau
     flatDialog.ts    fenêtre « Composer le plan », image et impression
   db.ts              mémoire locale du navigateur
   ui/panel.ts        panneau de gauche

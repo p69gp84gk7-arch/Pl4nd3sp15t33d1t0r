@@ -913,6 +913,27 @@ button.mini {
   color: #fff;
 }
 
+.compose-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+.compose-custom input {
+  width: 0;
+  flex: 1;
+  padding: 7px;
+  font: inherit;
+}
+.compose-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.compose-add[data-kind='inset'] {
+  border-color: #0d3b66;
+}
+
 /* Impression : seule la feuille préparée est imprimée */
 #print-sheet {
   display: none;
