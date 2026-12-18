@@ -3,8 +3,9 @@
  * et projets en cours. Si elle est indisponible, l'app continue sans elle.
  */
 const DB_NAME = 'plan-des-pistes';
-const DB_VERSION = 2;
-export type StoreName = 'osm-cache' | 'projects';
+const DB_VERSION = 3;
+/** « images » : les photos des vues de la composition (trop lourdes pour le projet lui-même). */
+export type StoreName = 'osm-cache' | 'projects' | 'images';
 
 let dbPromise: Promise<IDBDatabase> | undefined;
 
@@ -12,7 +13,7 @@ function openDb(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
-      for (const name of ['osm-cache', 'projects']) {
+      for (const name of ['osm-cache', 'projects', 'images']) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);
       }
     };

@@ -4,6 +4,7 @@
 import { BASEMAPS } from '../map/basemaps';
 import { CALQUES, type Calque, type LegendItem } from '../map/calques';
 import type { PlanMap } from '../map/planMap';
+import { SIZE_MAX, SIZE_MIN } from '../map/legend';
 import type { PlanCollection } from '../osm/convert';
 import { STATIONS } from '../stations';
 
@@ -48,6 +49,7 @@ export class Panel {
   private projectStatus: HTMLElement;
   private viewStatus: HTMLElement;
   private counts = new Map<string, HTMLElement>();
+  private legendSync: (() => void)[] = [];
 
   constructor(
     root: HTMLElement,
@@ -164,6 +166,9 @@ export class Panel {
       calqueSection,
     );
 
+    // La légende a changé (réglage, ouverture d'un projet) : on met les boutons à jour.
+    planMap.onLegendChange(() => this.legendSync.forEach((fn) => fn()));
+
     // Si un calque est affiché par l'éditeur, on coche sa case.
     planMap.onVisibilityChange((id, on) => {
       const box = root.querySelector<HTMLInputElement>(`input[data-calque="${id}"]:not([data-kind])`);
@@ -208,7 +213,55 @@ export class Panel {
     check.addEventListener('change', () => this.planMap.setKindVisible(c.id, item.kind, check.checked));
     const count = el('span', { class: 'count' });
     this.counts.set(`${c.id}/${item.kind}`, count);
-    return el('label', { class: 'item' }, check, swatch(item), el('span', { class: 'name' }, item.label), count);
+    const label = el('label', { class: 'item' }, check, swatch(item), el('span', { class: 'name' }, item.label), count);
+
+    const symbols = c.layers.filter((l) => l.type === 'symbol');
+    const hasText = symbols.some((l) => 'layout' in l && l.layout && 'text-field' in l.layout);
+    if (symbols.length === 0) {
+      this.legendSync.push(() => (check.checked = this.planMap.isKindVisible(c.id, item.kind)));
+      return label;
+    }
+
+    // Nom (ou numéro) affiché ou masqué : par exemple les numéros des canons.
+    const nameBtn = el('button', { type: 'button', class: 'item-btn', title: 'Afficher ou masquer le nom (ou le numéro)' }, '🏷');
+    nameBtn.addEventListener('click', () => {
+      this.planMap.setKindLabelVisible(c.id, item.kind, !this.planMap.isKindLabelVisible(c.id, item.kind));
+    });
+    if (!hasText) nameBtn.hidden = true;
+
+    // Taille de l'icône et du nom de cet élément.
+    const sizeBtn = el('button', { type: 'button', class: 'item-btn', title: 'Taille de l’icône et du nom' }, '↕');
+    const range = el('input', {
+      type: 'range',
+      min: String(SIZE_MIN),
+      max: String(SIZE_MAX),
+      step: '0.05',
+      'aria-label': `Taille : ${item.label}`,
+    });
+    const out = el('output');
+    const resetBtn = el('button', { type: 'button', class: 'item-btn', title: 'Taille normale' }, '↺');
+    const sizeRow = el('div', { class: 'item-size', hidden: '' }, el('span', {}, 'Taille'), range, out, resetBtn);
+    sizeBtn.addEventListener('click', () => {
+      sizeRow.hidden = !sizeRow.hidden;
+      sizeBtn.setAttribute('aria-expanded', String(!sizeRow.hidden));
+    });
+    range.addEventListener('input', () => this.planMap.setKindSize(c.id, item.kind, Number(range.value)));
+    resetBtn.addEventListener('click', () => this.planMap.setKindSize(c.id, item.kind, 1));
+
+    const sync = () => {
+      check.checked = this.planMap.isKindVisible(c.id, item.kind);
+      const shown = this.planMap.isKindLabelVisible(c.id, item.kind);
+      nameBtn.classList.toggle('off', !shown);
+      nameBtn.setAttribute('aria-pressed', String(shown));
+      nameBtn.title = shown ? 'Nom affiché — toucher pour le masquer' : 'Nom masqué — toucher pour l’afficher';
+      const size = this.planMap.kindSize(c.id, item.kind);
+      range.value = String(size);
+      out.textContent = `${Math.round(size * 100)} %`;
+      sizeBtn.classList.toggle('changed', Math.abs(size - 1) > 0.001);
+    };
+    sync();
+    this.legendSync.push(sync);
+    return el('div', { class: 'item-row' }, el('div', { class: 'item-line' }, label, nameBtn, sizeBtn), sizeRow);
   }
 
   /** Message lié à la vue (chargement des arbres 3D…), affiché sous la station. */

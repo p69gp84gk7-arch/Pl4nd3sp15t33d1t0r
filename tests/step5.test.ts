@@ -7,7 +7,7 @@ import { applyClearings } from '../src/map/clearings';
 import { detectFormat, guessTarget, splitGeometry, toPlanFeatures, type ImportedItem } from '../src/editor/importGeo';
 import { scaleSize } from '../src/map/planMap';
 import { pointsAlong } from '../src/map/lifts3d';
-import { gridOf, normalizeFlat } from '../src/flatten/flatDialog';
+import { normalizeCompose, pieceGrid } from '../src/flatten/page';
 import { PlanStore } from '../src/editor/store';
 import type { PlanCollection } from '../src/osm/convert';
 
@@ -99,10 +99,14 @@ describe('mise à plat', () => {
     expect(isValidGrid({ cols: 2, rows: 2, points: [[0, 0]] })).toBe(false);
   });
 
-  it('répare des réglages enregistrés incomplets', () => {
-    const s = normalizeFlat({ cols: 9, rows: 9, paper: 'B5' as never, offsets: [[0, 0]] });
-    expect([s.cols, s.rows, s.paper, s.offsets]).toEqual([5, 4, 'A3', []]);
-    expect(gridOf(s).points).toHaveLength(20);
+  it('reprend une mise à plat de l’étape 5 comme une composition d’une vue', () => {
+    const camera = { center: [0.5, 42.8] as [number, number], zoom: 15, bearing: 20, pitch: 60, view3d: true };
+    const s = normalizeCompose({ cols: 9, rows: 9, paper: 'B5', offsets: [[0, 0]], perspective: 0.4, camera });
+    expect([s.version, s.paper, s.landscape, s.pieces.length]).toEqual([2, 'A3', true, 1]);
+    const p = s.pieces[0];
+    expect([p.cols, p.rows, p.offsets, p.perspective, p.camera]).toEqual([5, 4, [], 0.4, camera]);
+    expect(pieceGrid(p).points).toHaveLength(20);
+    expect(normalizeCompose({ title: 'x' }).pieces).toEqual([]);
   });
 });
 

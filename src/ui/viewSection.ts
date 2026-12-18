@@ -4,7 +4,9 @@
  */
 import { AMBIANCES, type AmbianceId } from '../map/ambiance';
 import type { PlanMap } from '../map/planMap';
-import { openFlatDialog, type FlatSettings } from '../flatten/flatDialog';
+import { openFlatDialog } from '../flatten/flatDialog';
+import type { ComposeSettings } from '../flatten/page';
+import type { LegendEntry } from '../flatten/compose';
 
 /** Un cadrage enregistré : où regarde la caméra. */
 export interface Cadrage {
@@ -22,8 +24,8 @@ export interface ViewSettings {
   view3d: boolean;
   exaggeration: number;
   cadrages: Cadrage[];
-  /** Réglages de la dernière mise à plat (déformation, papier, titre). */
-  flat?: FlatSettings;
+  /** La page composée : papier, orientation, vues posées dessus (étape 5 : une seule vue). */
+  flat?: ComposeSettings;
 }
 
 export const DEFAULT_VIEW: ViewSettings = { ambiance: 'winter', view3d: false, exaggeration: 1.3, cadrages: [] };
@@ -69,6 +71,10 @@ export class ViewSection {
   private cadrageList: HTMLElement;
   /** Appelé juste avant de photographier la vue (ex. pour enlever la sélection). */
   beforeCapture?: () => void;
+  /** Clé des photos de la composition dans le navigateur (une par station). */
+  storeKey: () => string = () => 'plan';
+  /** Les éléments affichés sur le plan, pour la légende de la page composée. */
+  legendEntries: () => LegendEntry[] = () => [];
 
   constructor(
     private planMap: PlanMap,
@@ -153,26 +159,29 @@ export class ViewSection {
     buttons.className = 'buttons';
     buttons.append(saveCadrage);
 
-    // Mise à plat et impression
+    // Composer le plan (mise à plat) et l'imprimer
     const h3flat = document.createElement('h3');
-    h3flat.textContent = 'Mise à plat et impression';
+    h3flat.textContent = 'Composer le plan et l’imprimer';
     const flatHint = document.createElement('p');
     flatHint.className = 'hint';
     flatHint.textContent =
-      'Réglez la vue (3D, angle, ambiance), puis transformez-la en plan à plat, déformé comme un plan des pistes peint, à imprimer.';
+      'Posez sur une page (portrait ou paysage) une vue par secteur, chacune orientée sous son meilleur angle, puis assemblez-les comme un plan des pistes peint.';
     const flatBtn = document.createElement('button');
     flatBtn.type = 'button';
     flatBtn.className = 'primary wide';
-    flatBtn.textContent = '🗺 Mettre à plat et imprimer…';
+    flatBtn.textContent = '🗺 Composer le plan et imprimer…';
     flatBtn.addEventListener('click', async () => {
       flatBtn.disabled = true;
       try {
         this.beforeCapture?.();
-        const result = await openFlatDialog(this.planMap, this.settings.flat);
-        if (result) {
-          this.settings.flat = result;
-          this.changed();
-        }
+        const result = await openFlatDialog(this.planMap, this.settings.flat, {
+          storeKey: this.storeKey(),
+          cadrages: this.settings.cadrages,
+          beforeCapture: () => this.beforeCapture?.(),
+          legend: () => this.legendEntries(),
+        });
+        this.settings.flat = result;
+        this.changed();
       } finally {
         flatBtn.disabled = false;
       }

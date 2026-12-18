@@ -1,6 +1,7 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { PlanMap } from './map/planMap';
+import { CALQUES } from './map/calques';
 import { Panel } from './ui/panel';
 import { loadArea } from './osm/fetch';
 import type { BBox } from './osm/query';
@@ -167,8 +168,19 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
 const viewSection = new ViewSection(planMap, () => scheduleSave());
 const styleSection = new StyleSection(planMap, () => scheduleSave());
 viewSection.beforeCapture = () => editor.select(undefined);
+viewSection.storeKey = () => `compose/${station.id}`;
+// Légende de la page composée : les éléments visibles qui existent vraiment sur le plan.
+viewSection.legendEntries = () => {
+  const present = new Set(store.toCollection().features.map((f) => `${f.properties.layer}/${f.properties.kind}`));
+  return CALQUES.filter((c) => c.group !== 'Affichage' && planMap.isVisible(c.id)).flatMap((c) =>
+    (c.items ?? [])
+      .filter((i) => i.kind !== 'clearing' && planMap.isKindVisible(c.id, i.kind) && present.has(`${c.id}/${i.kind}`))
+      .map((i) => ({ label: i.label, color: i.color, icon: i.icon, dashed: i.dashed })),
+  );
+};
 document.querySelector('#panel section:nth-of-type(2)')?.after(styleSection.root, viewSection.root);
 planMap.trees.onStatus = (msg) => panel.setViewStatus(msg);
+planMap.onLegendChange(() => scheduleSave());
 
 const toolbar = new Toolbar(mapEl, {
   onTool: (id) => editor.setTool(id),
