@@ -139,7 +139,7 @@ describe('schéma', () => {
 
   it('propose les bons types', () => {
     expect(kindsFor('lifts', 'point').map((k) => k.kind)).toEqual(['station']);
-    expect(kindsFor('equipment', 'line').map((k) => k.kind)).toEqual(['snowmaking_piste', 'net', 'snow_fence']);
+    expect(kindsFor('equipment', 'line').map((k) => k.kind)).toEqual(['snowmaking_piste', 'net', 'snow_fence', 'snow_pipe', 'power_line', 'com_line']);
     expect(kindsFor('pistes', 'line')[0].kind).toBe('verte');
   });
 

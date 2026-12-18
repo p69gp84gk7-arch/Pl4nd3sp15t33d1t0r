@@ -6,7 +6,7 @@
  * d'après sa couleur et son nom (une ligne verte devient une piste verte, une
  * ligne nommée « Télésiège… » une remontée…), et peut être imposée à l'import.
  */
-import { gpx, kml } from '@tmcw/togeojson';
+import { gpx, kml, kmlWithFolders, type Folder, type Root } from '@tmcw/togeojson';
 import { unzipSync, strFromU8 } from 'fflate';
 import type { Feature, FeatureCollection, Geometry, Position } from 'geojson';
 import type { PlanLayerId } from '../osm/convert';
@@ -20,27 +20,63 @@ export interface ImportedItem {
   name?: string;
   /** Couleur du trait ou du symbole dans le fichier (#rrggbb). */
   color?: string;
+  /** Description de l'objet dans le fichier. */
+  description?: string;
+  /** Dossiers qui contiennent l'objet (KML), du plus large au plus précis, et nom du document. */
+  folders?: string[];
 }
 
 // ---------- Lecture des fichiers ----------
 
+type Format = 'kmz' | 'kml' | 'gpx' | 'geojson';
+
+/**
+ * Reconnaît le format d'après le contenu (et non le nom) : sur tablette, le fichier
+ * reçu peut avoir perdu son extension ou en avoir une autre (.xml, .txt…).
+ */
+export function detectFormat(bytes: Uint8Array, fileName = ''): Format | null {
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return 'kmz'; // « PK » : fichier compressé (zip)
+  const head = strFromU8(bytes.subarray(0, 4000)).replace(/^\uFEFF/, '');
+  if (/<kml[\s>]/i.test(head)) return 'kml';
+  if (/<gpx[\s>]/i.test(head)) return 'gpx';
+  if (/^\s*[{[]/.test(head)) return 'geojson';
+  const ext = fileName.toLowerCase().split('.').pop();
+  return ext === 'kmz' || ext === 'kml' || ext === 'gpx' ? ext : ext === 'geojson' || ext === 'json' ? 'geojson' : null;
+}
+
 /** Lit un fichier KMZ, KML, GPX ou GeoJSON et renvoie ses objets. */
 export async function readGeoFile(file: File): Promise<ImportedItem[]> {
-  const name = file.name.toLowerCase();
-  let fc: FeatureCollection<Geometry | null>;
-  if (name.endsWith('.kmz')) {
-    fc = kml(parseXml(kmlFromKmz(new Uint8Array(await file.arrayBuffer()))));
-  } else if (name.endsWith('.kml')) {
-    fc = kml(parseXml(await file.text()));
-  } else if (name.endsWith('.gpx')) {
-    fc = gpx(parseXml(await file.text()));
-  } else if (name.endsWith('.geojson') || name.endsWith('.json')) {
-    fc = JSON.parse(await file.text()) as FeatureCollection<Geometry | null>;
-    if (fc?.type !== 'FeatureCollection' || !Array.isArray(fc.features)) throw new Error("Ce fichier n'est pas un GeoJSON lisible.");
-  } else {
-    throw new Error('Format non reconnu : choisissez un fichier .kmz, .kml, .gpx ou .geojson.');
+  return readGeoBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+}
+
+export function readGeoBytes(bytes: Uint8Array, fileName = ''): ImportedItem[] {
+  const format = detectFormat(bytes, fileName);
+  let items: ImportedItem[];
+  switch (format) {
+    case 'kmz':
+      items = itemsFromKml(parseXml(kmlFromKmz(bytes)));
+      break;
+    case 'kml':
+      items = itemsFromKml(parseXml(strFromU8(bytes)));
+      break;
+    case 'gpx':
+      items = itemsFromFeatures(gpx(parseXml(strFromU8(bytes))).features);
+      break;
+    case 'geojson': {
+      let fc: FeatureCollection<Geometry | null>;
+      try {
+        fc = JSON.parse(strFromU8(bytes)) as FeatureCollection<Geometry | null>;
+      } catch {
+        throw new Error("Ce fichier n'est pas un GeoJSON lisible.");
+      }
+      if (fc?.type !== 'FeatureCollection' || !Array.isArray(fc.features)) throw new Error("Ce fichier n'est pas un GeoJSON lisible.");
+      items = itemsFromFeatures(fc.features);
+      break;
+    }
+    default:
+      throw new Error('Format non reconnu : choisissez un fichier .kmz, .kml, .gpx ou .geojson.');
   }
-  const items = itemsFromFeatures(fc.features);
+  items = dedupe(items);
   if (items.length === 0) throw new Error('Aucun objet (point, ligne ou zone) trouvé dans ce fichier.');
   return items;
 }
@@ -66,26 +102,63 @@ function parseXml(text: string): Document {
   return doc;
 }
 
+/** Objets d'un KML, avec le nom des dossiers qui les contiennent (Google Earth range souvent par secteur). */
+export function itemsFromKml(doc: Document): ItemsWithFolders {
+  const docName = doc.querySelector?.('Document > name')?.textContent?.trim();
+  let root: Root;
+  try {
+    root = kmlWithFolders(doc);
+  } catch {
+    return itemsFromFeatures(kml(doc).features, docName ? [docName] : []);
+  }
+  const out: ImportedItem[] = [];
+  const walk = (children: (Folder | Feature<Geometry | null>)[], path: string[]) => {
+    for (const c of children) {
+      if (c.type === 'folder') walk(c.children, [...path, String(c.meta?.name ?? '').trim()].filter(Boolean));
+      else out.push(...itemsFromFeatures([c], path));
+    }
+  };
+  walk(root.children, docName ? [docName] : []);
+  return out;
+}
+type ItemsWithFolders = ImportedItem[];
+
 const drop3d = (c: Position): Position => [c[0], c[1]];
 
-/** Découpe les géométries multiples et enlève l'altitude (le plan est en 2D). */
+/**
+ * Vrai pour une position utilisable. Google Earth laisse parfois un point à
+ * « 0, 0 » (au large de l'Afrique) dans un tracé : il faisait dézoomer la carte
+ * sur le monde entier après l'import. On l'écarte.
+ */
+export const isValidPosition = (c: Position): boolean =>
+  Number.isFinite(c[0]) &&
+  Number.isFinite(c[1]) &&
+  Math.abs(c[0]) <= 180 &&
+  Math.abs(c[1]) <= 90 &&
+  !(Math.abs(c[0]) < 1e-6 && Math.abs(c[1]) < 1e-6);
+
+const clean = (list: Position[]): Position[] => list.filter(isValidPosition).map(drop3d);
+
+/** Découpe les géométries multiples, enlève l'altitude (le plan est en 2D) et les points aberrants. */
 export function splitGeometry(g: Geometry | null): { shape: Shape; geometry: Geometry }[] {
   if (!g) return [];
   switch (g.type) {
     case 'Point':
-      return [{ shape: 'point', geometry: { type: 'Point', coordinates: drop3d(g.coordinates) } }];
+      return isValidPosition(g.coordinates) ? [{ shape: 'point', geometry: { type: 'Point', coordinates: drop3d(g.coordinates) } }] : [];
     case 'MultiPoint':
-      return g.coordinates.map((c) => ({ shape: 'point' as const, geometry: { type: 'Point', coordinates: drop3d(c) } }));
-    case 'LineString':
-      return g.coordinates.length >= 2
-        ? [{ shape: 'line', geometry: { type: 'LineString', coordinates: g.coordinates.map(drop3d) } }]
-        : [];
+      return g.coordinates.flatMap((c) => splitGeometry({ type: 'Point', coordinates: c }));
+    case 'LineString': {
+      const coords = clean(g.coordinates);
+      return coords.length >= 2 ? [{ shape: 'line', geometry: { type: 'LineString', coordinates: coords } }] : [];
+    }
     case 'MultiLineString':
       return g.coordinates.flatMap((l) => splitGeometry({ type: 'LineString', coordinates: l }));
-    case 'Polygon':
-      return g.coordinates[0]?.length >= 4
-        ? [{ shape: 'area', geometry: { type: 'Polygon', coordinates: g.coordinates.map((r) => r.map(drop3d)) } }]
+    case 'Polygon': {
+      const rings = g.coordinates.map(clean).filter((r) => r.length >= 4);
+      return rings.length && clean(g.coordinates[0]).length >= 4
+        ? [{ shape: 'area', geometry: { type: 'Polygon', coordinates: rings } }]
         : [];
+    }
     case 'MultiPolygon':
       return g.coordinates.flatMap((p) => splitGeometry({ type: 'Polygon', coordinates: p }));
     case 'GeometryCollection':
@@ -93,23 +166,54 @@ export function splitGeometry(g: Geometry | null): { shape: Shape; geometry: Geo
   }
 }
 
-function colorOf(props: Record<string, unknown>): string | undefined {
-  for (const key of ['stroke', 'marker-color', 'fill', 'color']) {
+function colorOf(props: Record<string, unknown>, shape: Shape): string | undefined {
+  // Pour un point, la couleur du symbole compte plus que celle (inutilisée) du trait.
+  const keys = shape === 'point' ? ['marker-color', 'icon-color', 'stroke', 'fill'] : ['stroke', 'fill', 'marker-color', 'color'];
+  for (const key of keys) {
     const v = props[key];
-    if (typeof v === 'string' && /^#?[0-9a-f]{6}$/i.test(v)) return v.startsWith('#') ? v : `#${v}`;
+    if (typeof v === 'string' && /^#?[0-9a-f]{6}$/i.test(v)) return (v.startsWith('#') ? v : `#${v}`).toLowerCase();
   }
   return undefined;
 }
 
-export function itemsFromFeatures(features: Feature<Geometry | null>[]): ImportedItem[] {
+function textOf(v: unknown): string | undefined {
+  if (typeof v === 'string') {
+    const t = v.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    return t || undefined;
+  }
+  if (v && typeof v === 'object' && 'value' in v) return textOf((v as { value: unknown }).value);
+  return undefined;
+}
+
+export function itemsFromFeatures(features: Feature<Geometry | null>[], folders: string[] = []): ImportedItem[] {
   const out: ImportedItem[] = [];
   for (const f of features) {
     const props = (f.properties ?? {}) as Record<string, unknown>;
-    const name = typeof props.name === 'string' && props.name.trim() ? props.name.trim() : undefined;
-    const color = colorOf(props);
-    for (const part of splitGeometry(f.geometry)) out.push({ ...part, ...(name ? { name } : {}), ...(color ? { color } : {}) });
+    const name = textOf(props.name);
+    const description = textOf(props.description) ?? textOf(props.desc);
+    for (const part of splitGeometry(f.geometry)) {
+      const color = colorOf(props, part.shape);
+      out.push({
+        ...part,
+        ...(name ? { name } : {}),
+        ...(color ? { color } : {}),
+        ...(description ? { description } : {}),
+        ...(folders.length ? { folders } : {}),
+      });
+    }
   }
   return out;
+}
+
+/** Enlève les objets en double (même forme, même nom, mêmes coordonnées), fréquents dans les KMZ fusionnés. */
+export function dedupe(items: ImportedItem[]): ImportedItem[] {
+  const seen = new Set<string>();
+  return items.filter((it) => {
+    const key = `${it.shape}|${it.name ?? ''}|${JSON.stringify((it.geometry as { coordinates: unknown }).coordinates)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 // ---------- Catégorie devinée ----------
@@ -167,18 +271,67 @@ const POI_WORDS: [RegExp, string][] = [
   [/chapelle|eglise/, 'worship'],
 ];
 
-/** Devine où ranger un objet importé, d'après sa forme, son nom et sa couleur. */
+const FUN_WORDS: [RegExp, string][] = [
+  [/snow ?park|freestyle|\bpark\b/, 'snowpark'],
+  [/boardercross|skicross|border ?cross|\bbx\b/, 'boardercross'],
+  [/luge/, 'luge'],
+  [/ludique|funslope|fun ?slope/, 'ludique'],
+  [/jardin des neiges|enfant|kids|piou/, 'kids'],
+  [/debutant/, 'beginner'],
+  [/\bzen\b|zone lente|slow/, 'zen'],
+  [/slalom|stade|chrono/, 'slalom'],
+  [/freeride/, 'freeride'],
+  [/airbag/, 'airbag'],
+];
+
+const isNumber = (s: string | undefined): boolean => !!s && /^\d+\s*[a-z]?$/i.test(s.trim());
+
+/**
+ * Équipements techniques de la neige de culture : canons, salles des machines,
+ * transformateurs, réseaux d'eau, câbles électriques et de commande.
+ * On s'aide du nom des dossiers du fichier (« canons », « transfo », « dialogue »…).
+ */
+function technicalTarget(item: ImportedItem): Target | null {
+  const n = norm(item.name);
+  const all = `${norm(item.folders?.join(' / '))} / ${n}`;
+  if (item.shape === 'point') {
+    if (/\bsdm\s*\d*\b|salle des machines|usine a neige|pompage/.test(n)) return { layer: 'equipment', kind: 'snow_plant' };
+    // « T1 », « T2 »… : dans un fichier de neige de culture, ce sont les transformateurs.
+    if (/transfo|poste de transformation|^t\s?\d{1,2}$/.test(n)) return { layer: 'equipment', kind: 'transformer' };
+    if (/perche|lance|tour\b/.test(n) && /canon|neige|enneig/.test(all)) return { layer: 'equipment', kind: 'snow_lance' };
+    if (/canon|enneig|nivoc/.test(all)) return { layer: 'equipment', kind: 'snow_cannon' };
+    if (/transfo/.test(all)) return { layer: 'equipment', kind: 'transformer' };
+    return null;
+  }
+  if (item.shape === 'line') {
+    if (/dialogue|fibre|communication|telecommande|\bcom\b/.test(n)) return { layer: 'equipment', kind: 'com_line' };
+    if (/transfo|alim|electri|\bhta\b|\bbt\b|\bbp\b|\btri\b/.test(n)) return { layer: 'equipment', kind: 'power_line' };
+    if (/reseau|canalisation|conduite|tuyau|eau\b/.test(n)) return { layer: 'equipment', kind: 'snow_pipe' };
+    if (/dialogue|fibre|communication|commande/.test(all)) return { layer: 'equipment', kind: 'com_line' };
+    if (/transfo|electri|\bhta\b/.test(all)) return { layer: 'equipment', kind: 'power_line' };
+    if (/canon|enneig|neige de culture|nivoc|reseau/.test(all)) return { layer: 'equipment', kind: 'snow_pipe' };
+  }
+  return null;
+}
+
+/** Devine où ranger un objet importé, d'après sa forme, son nom, ses dossiers et sa couleur. */
 export function guessTarget(item: ImportedItem): Target {
   const n = norm(item.name);
+  const tech = technicalTarget(item);
+  if (tech) return tech;
+  const fun = FUN_WORDS.find(([re]) => re.test(n));
   if (item.shape === 'point') {
     if (/sommet|pic\b|col\b|peak/.test(n)) return { layer: 'peaks', kind: /col\b/.test(n) ? 'saddle' : 'peak' };
-    if (/canon|enneigeur/.test(n)) return { layer: 'equipment', kind: 'snow_cannon' };
     if (/gare|depart|arrivee/.test(n)) return { layer: 'lifts', kind: 'station' };
+    if (/filet|pylone/.test(n)) return { layer: 'equipment', kind: /filet/.test(n) ? 'net' : 'pylon' };
+    if (fun) return { layer: 'fun', kind: fun[1] };
     const poi = POI_WORDS.find(([re]) => re.test(n));
     return { layer: 'pois', kind: poi ? poi[1] : 'info' };
   }
   if (item.shape === 'area') {
+    if (/coupe|clairiere|deboise/.test(n)) return { layer: 'forest', kind: 'clearing' };
     if (/foret|bois|sapin/.test(n)) return { layer: 'forest', kind: 'mixed' };
+    if (fun) return { layer: 'fun', kind: fun[1] };
     if (/batiment|chalet|hotel|immeuble/.test(n)) return { layer: 'buildings', kind: 'yes' };
     if (/lac|retenue|etang/.test(n)) return { layer: 'water', kind: 'lake' };
     if (/rocher|eboulis|falaise/.test(n)) return { layer: 'rock', kind: 'bare_rock' };
@@ -199,24 +352,32 @@ export function guessTarget(item: ImportedItem): Target {
 /** Choix proposés dans la fenêtre d'import, pour chaque forme. */
 export const IMPORT_CHOICES: Record<Shape, { value: string; label: string }[]> = {
   line: [
-    { value: 'guess', label: 'Deviner (couleur et nom : pistes, remontées, chemins…)' },
+    { value: 'guess', label: 'Deviner (couleur, nom et dossiers : pistes, remontées, réseaux…)' },
     { value: 'pistes', label: 'Pistes (couleur d’après le fichier)' },
+    { value: 'equipment:snow_pipe', label: 'Réseau neige (canalisations)' },
+    { value: 'equipment:power_line', label: 'Câbles électriques' },
+    { value: 'equipment:com_line', label: 'Câbles de dialogue (commande)' },
     { value: 'lifts:chair_lift', label: 'Remontées (télésièges)' },
     { value: 'lifts:drag_lift', label: 'Remontées (téléskis)' },
     { value: 'paths:path', label: 'Chemins et sentiers' },
+    { value: 'equipment:net', label: 'Filets de protection' },
     { value: 'activities:other', label: 'Autres activités (fond, raquettes, luge…)' },
     { value: 'skip', label: 'Ne pas importer les lignes' },
   ],
   point: [
-    { value: 'guess', label: 'Deviner (d’après le nom : restaurant, WC, parking…)' },
-    { value: 'pois:info', label: 'Services (à préciser ensuite)' },
+    { value: 'guess', label: 'Deviner (nom et dossiers : canons, restaurant, WC…)' },
     { value: 'equipment:snow_cannon', label: 'Canons à neige' },
+    { value: 'equipment:snow_lance', label: 'Perches à neige' },
+    { value: 'pois:info', label: 'Services (à préciser ensuite)' },
+    { value: 'fun:other', label: 'Pastilles d’espaces ludiques' },
     { value: 'peaks:peak', label: 'Sommets' },
     { value: 'skip', label: 'Ne pas importer les points' },
   ],
   area: [
     { value: 'guess', label: 'Deviner (d’après le nom et la couleur)' },
     { value: 'forest:mixed', label: 'Forêt' },
+    { value: 'forest:clearing', label: 'Forêt à effacer (coupes)' },
+    { value: 'fun:snowpark', label: 'Espaces ludiques (snowpark…)' },
     { value: 'pistes', label: 'Pistes en zone (couleur d’après le fichier)' },
     { value: 'skiArea:domain', label: 'Limite du domaine skiable' },
     { value: 'buildings:yes', label: 'Bâtiments' },
@@ -246,7 +407,16 @@ export function toPlanFeatures(items: ImportedItem[], choices: Record<Shape, str
       kind: t.kind,
       area: item.shape === 'area',
     };
-    if (item.name) props.name = item.name;
+    const equipment = t.layer === 'equipment';
+    // Un canon s'appelle souvent juste « 318 » : c'est son numéro.
+    if (item.name && equipment && isNumber(item.name)) props.ref = item.name.trim();
+    else if (item.name) props.name = item.name;
+    // Les réseaux gardent la couleur du fichier (souvent une couleur par secteur).
+    if (equipment && item.color && item.shape === 'line') props.color = item.color;
+    const sector = item.folders?.[item.folders.length - 1];
+    const note =
+      item.description ?? (equipment && item.shape === 'point' && sector && !/\.km[lz]$|^canons?$/i.test(sector) ? `Secteur : ${sector}` : undefined);
+    if (note) props.note = note;
     out.push({ type: 'Feature', geometry: item.geometry, properties: props });
   }
   return out;

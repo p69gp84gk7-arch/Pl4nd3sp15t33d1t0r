@@ -152,6 +152,21 @@ export class PlanStore {
     this.commit(features.map((f) => ({ id: f.properties.id, before: null, after: clone(f) })));
   }
 
+  /**
+   * Plusieurs changements en une seule étape d'historique (ex. couper une piste en deux :
+   * l'objet raccourci et le nouveau morceau). `after: null` supprime l'objet.
+   */
+  batch(list: { id: string; after: EditableFeature | null }[]): void {
+    const changes: Change[] = [];
+    for (const { id, after } of list) {
+      const before = this.features.get(id) ?? null;
+      const next = after ? clone(after) : null;
+      if (next && before?.properties.source === 'osm') next.properties.edited = true;
+      changes.push({ id, before: before ? clone(before) : null, after: next });
+    }
+    this.commit(changes);
+  }
+
   remove(id: string): void {
     const before = this.features.get(id);
     if (!before) return;

@@ -10,7 +10,9 @@ import type {
 } from 'maplibre-gl';
 import {
   EQUIPMENT,
+  FUN_ZONES,
   LIFT_TYPES,
+  NETWORK_KINDS,
   OTHER_ACTIVITIES,
   PISTE_DIFFICULTIES,
   POI_CATEGORIES,
@@ -61,6 +63,8 @@ const isLayer = (id: PlanLayerId): FilterSpecification => ['==', ['get', 'layer'
 const all = (...f: FilterSpecification[]): FilterSpecification => ['all', ...f] as FilterSpecification;
 const areaOnly: FilterSpecification = ['==', ['get', 'area'], true];
 const lineOnly: FilterSpecification = ['==', ['get', 'area'], false];
+const isClearing: FilterSpecification = ['==', ['get', 'kind'], 'clearing'];
+const notClearing: FilterSpecification = ['!=', ['get', 'kind'], 'clearing'];
 
 function matchColor(table: Record<string, { color: string }>, fallback: string): ExpressionSpecification {
   const pairs = Object.entries(table).flatMap(([k, v]) => [k, v.color]);
@@ -69,6 +73,7 @@ function matchColor(table: Record<string, { color: string }>, fallback: string):
 
 const equipmentColor = matchColor(EQUIPMENT, '#555555');
 const pisteColor = matchColor(PISTE_DIFFICULTIES, PISTE_DIFFICULTIES.inconnue.color);
+const funColor = matchColor(FUN_ZONES, FUN_ZONES.other.color);
 const activityColor = matchColor(OTHER_ACTIVITIES, OTHER_ACTIVITIES.other.color);
 const draggedLifts = Object.entries(LIFT_TYPES)
   .filter(([, v]) => v.dashed)
@@ -87,6 +92,65 @@ export const zoomWidth = (a: number, b: number): ExpressionSpecification => [
 const textHalo = { 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 };
 
 export const CALQUES: Calque[] = [
+  // Forêt et arbres d'abord : l'ombrage du relief se pose par-dessus (comme sur un plan peint).
+  {
+    id: 'forest',
+    label: 'Forêt',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#7fae6a',
+    layers: [
+      {
+        id: 'forest-fill',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: all(isLayer('forest'), areaOnly, notClearing),
+        paint: { 'fill-color': '#8fbc73', 'fill-opacity': 0.7 },
+      },
+      {
+        id: 'forest-outline',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('forest'), areaOnly, notClearing),
+        paint: { 'line-color': '#5e8c4a', 'line-width': 0.6, 'line-opacity': 0.6 },
+      },
+      {
+        // Zones où la forêt est effacée : invisibles, mais on peut les toucher pour les modifier.
+        id: 'forest-clearing',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: all(isLayer('forest'), isClearing),
+        paint: { 'fill-color': '#ffffff', 'fill-opacity': 0 },
+      },
+      {
+        id: 'forest-clearing-outline',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('forest'), isClearing),
+        minzoom: 14,
+        paint: { 'line-color': '#8d6e63', 'line-width': 1, 'line-dasharray': [2, 2], 'line-opacity': 0.45 },
+      },
+    ],
+  },
+  {
+    id: 'lidarTrees',
+    label: 'Arbres en relief (LiDAR HD)',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#3e6b2f',
+    intensity: 0.85,
+    layers: [
+      { id: 'lidar-trees', type: 'raster', source: 'lidar-trees', paint: { 'raster-opacity': 0.85 } },
+      {
+        // Efface les arbres de l'image LiDAR (et de la photo) dans les zones « forêt effacée ».
+        id: 'lidar-trees-clearing',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: all(isLayer('forest'), isClearing),
+        paint: { 'fill-color': '#f7f9fc', 'fill-opacity': 1, 'fill-antialias': false },
+      },
+    ],
+  },
   {
     // Réglages (couleur, force, lumière) dans la section « Style du plan ».
     id: 'shading',
@@ -132,38 +196,6 @@ export const CALQUES: Calque[] = [
         },
       },
     ],
-  },
-  {
-    id: 'forest',
-    label: 'Forêt',
-    group: 'Terrain',
-    defaultVisible: true,
-    swatch: '#7fae6a',
-    layers: [
-      {
-        id: 'forest-fill',
-        type: 'fill',
-        source: SOURCE_ID,
-        filter: all(isLayer('forest'), areaOnly),
-        paint: { 'fill-color': '#8fbc73', 'fill-opacity': 0.7 },
-      },
-      {
-        id: 'forest-outline',
-        type: 'line',
-        source: SOURCE_ID,
-        filter: all(isLayer('forest'), areaOnly),
-        paint: { 'line-color': '#5e8c4a', 'line-width': 0.6, 'line-opacity': 0.6 },
-      },
-    ],
-  },
-  {
-    id: 'lidarTrees',
-    label: 'Arbres en relief (LiDAR HD)',
-    group: 'Terrain',
-    defaultVisible: true,
-    swatch: '#3e6b2f',
-    intensity: 0.85,
-    layers: [{ id: 'lidar-trees', type: 'raster', source: 'lidar-trees', paint: { 'raster-opacity': 0.85 } }],
   },
   {
     // Dessinés par une couche three.js à part (voir trees3d.ts), seulement en vue 3D.
@@ -485,6 +517,46 @@ export const CALQUES: Calque[] = [
         paint: { 'line-color': equipmentColor, 'line-width': zoomWidth(1.5, 3.5), 'line-dasharray': [1, 0.6] },
       },
       {
+        // Réseaux techniques : canalisations de neige et câbles électriques (trait plein)…
+        id: 'equipment-networks',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('equipment'), lineOnly, ['in', ['get', 'kind'], ['literal', ['snow_pipe', 'power_line']]]),
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], equipmentColor] as ExpressionSpecification,
+          'line-width': zoomWidth(1.2, 3.2),
+        },
+      },
+      {
+        // … et câbles de dialogue (pointillés).
+        id: 'equipment-networks-com',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('equipment'), lineOnly, ['==', ['get', 'kind'], 'com_line']),
+        layout: { 'line-join': 'round' },
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], equipmentColor] as ExpressionSpecification,
+          'line-width': zoomWidth(1, 2.6),
+          'line-dasharray': [2, 1.5],
+        },
+      },
+      {
+        id: 'labels:equipment-networks',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('equipment'), lineOnly, ['in', ['get', 'kind'], ['literal', [...NETWORK_KINDS]]]),
+        minzoom: 15.5,
+        layout: {
+          'symbol-placement': 'line',
+          'text-field': ['coalesce', ['get', 'name'], ''],
+          'text-font': FONT_REGULAR,
+          'text-size': 10,
+          'text-offset': [0, -0.8],
+        },
+        paint: { 'text-color': ['coalesce', ['get', 'color'], equipmentColor] as ExpressionSpecification, ...textHalo },
+      },
+      {
         id: 'equipment-pylons',
         type: 'symbol',
         source: SOURCE_ID,
@@ -507,13 +579,24 @@ export const CALQUES: Calque[] = [
         id: 'equipment-points',
         type: 'symbol',
         source: SOURCE_ID,
-        filter: all(isLayer('equipment'), ['in', ['get', 'kind'], ['literal', ['snow_cannon', 'snow_lance']]]),
+        filter: all(
+          isLayer('equipment'),
+          ['in', ['get', 'kind'], ['literal', ['snow_cannon', 'snow_lance', 'snow_plant', 'transformer']]],
+        ),
         minzoom: 13.5,
         layout: {
           'icon-image': ['concat', 'equip-', ['get', 'kind']] as ExpressionSpecification,
           'icon-size': ['interpolate', ['linear'], ['zoom'], 13.5, 0.22, 17, 0.38] as ExpressionSpecification,
           'icon-allow-overlap': true,
+          // Numéro des canons (ou nom) quand on est assez près.
+          'text-field': ['step', ['zoom'], '', 16, ['coalesce', ['get', 'ref'], ['get', 'name'], '']] as ExpressionSpecification,
+          'text-font': FONT_REGULAR,
+          'text-size': 10,
+          'text-anchor': 'left',
+          'text-offset': [0.9, 0],
+          'text-optional': true,
         },
+        paint: { 'text-color': '#01579b', ...textHalo },
       },
     ],
   },
@@ -546,6 +629,56 @@ export const CALQUES: Calque[] = [
           'text-optional': true,
         },
         paint: { 'text-color': '#4e342e', ...textHalo },
+      },
+    ],
+  },
+  {
+    id: 'fun',
+    label: 'Espaces ludiques (snowpark, luge…)',
+    group: 'Domaine skiable',
+    defaultVisible: true,
+    items: Object.entries(FUN_ZONES).map(([kind, v]) => ({ kind, label: v.label, color: v.color, icon: v.icon })),
+    layers: [
+      {
+        id: 'fun-area',
+        type: 'fill',
+        source: SOURCE_ID,
+        filter: all(isLayer('fun'), areaOnly),
+        paint: { 'fill-color': funColor, 'fill-opacity': 0.18 },
+      },
+      {
+        id: 'fun-outline',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('fun'), areaOnly),
+        layout: { 'line-join': 'round' },
+        paint: { 'line-color': funColor, 'line-width': zoomWidth(1, 2.5), 'line-dasharray': [3, 1.5] },
+      },
+      {
+        // La pastille : rond coloré avec pictogramme, nom et petit texte d'information.
+        id: 'fun-badge',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: isLayer('fun'),
+        layout: {
+          'icon-image': ['concat', 'fun-', ['get', 'kind']] as ExpressionSpecification,
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.55, 17, 0.95] as ExpressionSpecification,
+          'icon-allow-overlap': true,
+          'text-field': [
+            'format',
+            ['coalesce', ['get', 'name'], ''],
+            { 'font-scale': 1 },
+            ['case', ['has', 'note'], ['concat', '\n', ['get', 'note']], ''],
+            { 'font-scale': 0.8, 'text-font': ['literal', FONT_REGULAR] },
+          ] as ExpressionSpecification,
+          'text-font': FONT_BOLD,
+          'text-size': 12,
+          'text-max-width': 12,
+          'text-anchor': 'top',
+          'text-offset': [0, 1.9],
+          'text-optional': true,
+        },
+        paint: { 'text-color': funColor, ...textHalo },
       },
     ],
   },

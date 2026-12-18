@@ -3,7 +3,7 @@
  * dans le navigateur, sans fichiers d'images à télécharger.
  */
 import type { Map as MlMap } from 'maplibre-gl';
-import { EQUIPMENT, POI_CATEGORIES } from '../osm/categories';
+import { EQUIPMENT, FUN_ZONES, POI_CATEGORIES } from '../osm/categories';
 
 const SIZE = 64;
 
@@ -34,6 +34,38 @@ export function drawPoiIcon(color: string, symbol: string): ImageData {
   ctx.textBaseline = 'middle';
   ctx.fillText(symbol, SIZE / 2, SIZE / 2 + 2);
   return ctx.getImageData(0, 0, SIZE, SIZE);
+}
+
+/**
+ * Pastille d'un espace ludique : grand rond coloré, liseré blanc et ombre
+ * légère, avec le pictogramme au centre (dessinée en haute définition).
+ */
+export function drawBadge(color: string, symbol: string): ImageData {
+  const S = 112;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D indisponible');
+  const r = S / 2 - 8;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 2;
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, r - 6, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.font = `${symbol.length > 2 ? 34 : 52}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Segoe UI Symbol", sans-serif`;
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(symbol, S / 2, S / 2 + 3);
+  return ctx.getImageData(0, 0, S, S);
 }
 
 function drawTriangle(fill: string, small: boolean): ImageData {
@@ -122,7 +154,7 @@ export function registerIcons(map: MlMap): void {
     const id = `pattern-forest-${season}`;
     if (!map.hasImage(id)) map.addImage(id, drawForestPattern(season), { pixelRatio: 2 });
   }
-  for (const kind of ['snow_cannon', 'snow_lance'] as const) {
+  for (const kind of ['snow_cannon', 'snow_lance', 'snow_plant', 'transformer'] as const) {
     const def = EQUIPMENT[kind];
     if (!map.hasImage(`equip-${kind}`)) map.addImage(`equip-${kind}`, drawPoiIcon(def.color, def.icon));
   }
@@ -130,6 +162,10 @@ export function registerIcons(map: MlMap): void {
   for (const [kind, def] of Object.entries(POI_CATEGORIES)) {
     const id = `poi-${kind}`;
     if (!map.hasImage(id)) map.addImage(id, drawPoiIcon(def.color, def.icon));
+  }
+  for (const [kind, def] of Object.entries(FUN_ZONES)) {
+    const id = `fun-${kind}`;
+    if (!map.hasImage(id)) map.addImage(id, drawBadge(def.color, def.icon), { pixelRatio: 2 });
   }
   if (!map.hasImage('icon-peak')) map.addImage('icon-peak', drawTriangle('#5d4037', false));
   if (!map.hasImage('icon-saddle')) map.addImage('icon-saddle', drawTriangle('#8d6e63', true));

@@ -32,6 +32,43 @@ Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source :
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
 
+## Mise à plat et impression (étape 5)
+
+Dans **Vue et ambiance**, le bouton **Mettre à plat et imprimer…** photographie la vue
+(en 3D ou en 2D) en haute définition et l'ouvre dans une fenêtre de déformation :
+
+- **Redresser la perspective** : le bas de la vue (le plus proche) se resserre et le haut
+  (le plus loin, écrasé par l'inclinaison) s'agrandit, comme sur un plan des pistes peint ;
+- **Arrondir l'horizon** : les sommets se dressent au centre ;
+- **la grille** : chaque point jaune se tire au doigt ou à la souris pour déformer le plan
+  à la main (grilles de 3 × 3 à 7 × 5 points) ;
+- **Image (PNG)** enregistre le plan déformé ; **Imprimer…** l'imprime sur du A4 à A0
+  (le navigateur propose aussi « Enregistrer en PDF »), avec un titre et les mentions
+  obligatoires.
+
+La déformation est enregistrée avec le projet, avec la position de la caméra : le plan
+garde le lien avec les vraies coordonnées GPS, pour y placer plus tard la position d'un
+skieur.
+
+## Nouveautés de l'éditeur (étape 5)
+
+- **Sur tablette** : pendant la modification d'une forme, toucher un point ouvre une
+  palette : **supprimer le point**, **ajouter un point**, **prolonger** le tracé depuis
+  un bout, **couper** la piste en deux.
+- **Effacer forêt** (barre d'outils) : entourez une zone ; la forêt, les arbres du LiDAR
+  et les arbres 3D y disparaissent. Supprimer la zone fait revenir la forêt.
+- **Espaces ludiques** : snowpark, luge, boardercross, piste ludique, espace enfants,
+  débutants, zone zen, stade de slalom, freeride, big airbag, point photo… Outil
+  **Espace ludique** (une zone avec sa pastille au milieu) ou **Pastille** (un point).
+  Le nom et la **remarque** de la fiche s'affichent sous la pastille
+  (ex. « Ouvert de 10 h à 16 h »).
+- **Taille des informations** (Style du plan) : un curseur pour les noms, un autre pour
+  les pictogrammes et pastilles.
+- **3D plus détaillée** : remontées avec deux câbles, sièges ou cabines, traverses en haut
+  des pylônes, gares avec un toit (enneigé en hiver) ; **canons à neige** et perches en
+  volume. Dans la fiche, **Hauteur en 3D** règle la hauteur d'un bâtiment, d'un canon,
+  ou des pylônes d'une remontée.
+
 ## Style du plan (étape 4)
 
 La section **Style du plan** du panneau de gauche change l'allure de toute la carte d'un clic :
@@ -78,7 +115,18 @@ chacun, où le ranger. Par défaut, l'application **devine** :
 - une ligne nommée « Télésiège… », « Téléski… », « Télécabine… » devient une remontée ;
 - « Sentier… », « Chemin… » devient un chemin ;
 - un point nommé « Restaurant… », « Parking… », « WC… » devient le service correspondant ;
-- une zone nommée « Forêt… » devient de la forêt.
+- une zone nommée « Forêt… » devient de la forêt ;
+- **neige de culture** : l'application s'aide aussi du nom des dossiers du fichier
+  (« canons », « transfo », « dialogue »…). Les points deviennent des **canons à neige**
+  (un nom comme « 318 » devient leur numéro, affiché de près), « SDM1 » une **salle des
+  machines**, « T1 » ou « transfo » un **poste de transformation** ; les lignes deviennent
+  le **réseau neige**, les **câbles électriques** ou les **câbles de dialogue**, chacune
+  avec sa couleur d'origine.
+
+Le format est reconnu d'après le contenu du fichier (et non son nom), et le bouton
+accepte tous les fichiers : sur iPad, les fichiers .kml / .kmz ne sont plus grisés.
+Les points aberrants (à « 0, 0 », que Google Earth laisse parfois dans un tracé) sont
+écartés : ils faisaient dézoomer la carte sur le monde entier.
 
 Les objets importés s'ajoutent au plan comme des objets dessinés : on peut ensuite changer
 leur type ou leur couleur en cliquant dessus. **Annuler** (Ctrl+Z) retire tout l'import
@@ -184,7 +232,9 @@ Chaque étape fait l'objet d'une *pull request* séparée.
 4. ✅ Thèmes graphiques (classique, dessiné, simplifié, réaliste, photo, mixte, contraste),
    ombrage du relief en bleu et réglable, bâtiments et remontées en 3D, import KMZ / KML /
    GPX
-5. Cadres de zoom (encarts) et mise à plat de la vue en 2D
+5. ✅ Mise à plat de la vue 3D avec déformation et impression, palette d'outils sur
+   tablette, effacer la forêt, espaces ludiques, objets 3D détaillés, neige de culture
+   (canons, réseaux) ; les cadres de zoom (encarts) viendront avec l'export PDF
 6. Export PDF en haute résolution, en plusieurs tailles : A4, A3, A2, A1, A0, et
    formats personnalisés pour les panneaux
 7. Sur le terrain : le plan sur téléphone, même sans réseau, avec la position GPS du
@@ -224,7 +274,8 @@ src/
     themes.ts        thèmes graphiques
     ignElevation.ts  altitudes IGN pour le relief 3D
     trees3d.ts       arbres en 3D
-    lifts3d.ts       remontées en 3D (pylônes, gares, câbles)
+    lifts3d.ts       remontées et canons à neige en 3D (pylônes, gares, câbles, sièges)
+    clearings.ts     forêt effacée
     threeShared.ts   outils communs aux objets 3D
     ambiance.ts      couleurs hiver / été
     planMap.ts       affichage, masquage, filtrage, vue 3D
@@ -236,6 +287,11 @@ src/
     inspector.ts     fiche d'un objet
     project.ts       projets (enregistrement automatique, fichiers)
     importGeo.ts     lecture des fichiers KMZ, KML, GPX, GeoJSON
+    vertexTools.ts   modifications point par point (supprimer, ajouter, couper…)
+    vertexPalette.ts palette d'outils sur un point (tablette)
+  flatten/           mise à plat
+    warp.ts          déformation par grille de points
+    flatDialog.ts    fenêtre de mise à plat, image et impression
   db.ts              mémoire locale du navigateur
   ui/panel.ts        panneau de gauche
   ui/viewSection.ts  réglages de vue (3D, angle, ambiance, cadrages)

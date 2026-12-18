@@ -18,12 +18,23 @@ export interface StyleSettings {
   shading: ShadingSettings;
   basemap: string;
   basemapOpacity: number;
+  /** Taille des noms (1 = normale). */
+  textScale: number;
+  /** Taille des pictogrammes et pastilles (1 = normale). */
+  iconScale: number;
 }
 
 /** Réglages complets d'un thème (tels qu'on les obtient en le choisissant). */
 export function themeDefaults(themeId: string): StyleSettings {
   const t = findTheme(themeId);
-  return { theme: t.id, shading: normalizeShading(t.shading), basemap: t.basemap, basemapOpacity: t.basemapOpacity };
+  return {
+    theme: t.id,
+    shading: normalizeShading(t.shading),
+    basemap: t.basemap,
+    basemapOpacity: t.basemapOpacity,
+    textScale: 1,
+    iconScale: 1,
+  };
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: (Node | string)[]) {
@@ -34,6 +45,12 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
   }
   e.append(...children);
   return e;
+}
+
+/** Taille enregistrée → nombre raisonnable (1 si absente : anciens projets). */
+function clampScale(v: unknown): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : 1;
+  return Math.min(2.5, Math.max(0.5, n));
 }
 
 const compass = (deg: number): string => {
@@ -54,6 +71,10 @@ export class StyleSection {
   private direction: HTMLInputElement;
   private directionOut: HTMLElement;
   private method: HTMLSelectElement;
+  private textScale: HTMLInputElement;
+  private textScaleOut: HTMLElement;
+  private iconScale: HTMLInputElement;
+  private iconScaleOut: HTMLElement;
   private applying = false;
 
   constructor(
@@ -98,6 +119,21 @@ export class StyleSection {
     for (const m of SHADING_METHODS) this.method.append(el('option', { value: m.id }, m.label));
     this.method.addEventListener('change', () => this.updateShading({ method: this.method.value as ShadingMethod }));
 
+    // --- Taille des informations ---
+    this.textScale = el('input', { type: 'range', min: '0.6', max: '2.2', step: '0.05', 'aria-label': 'Taille des noms' });
+    this.textScaleOut = el('output');
+    this.iconScale = el('input', { type: 'range', min: '0.5', max: '2.5', step: '0.05', 'aria-label': 'Taille des pictogrammes' });
+    this.iconScaleOut = el('output');
+    const onScale = () => {
+      this.settings.textScale = Number(this.textScale.value);
+      this.settings.iconScale = Number(this.iconScale.value);
+      this.planMap.setInfoScale(this.settings.textScale, this.settings.iconScale);
+      this.render();
+      this.changed();
+    };
+    this.textScale.addEventListener('input', onScale);
+    this.iconScale.addEventListener('input', onScale);
+
     const row = (label: string, control: HTMLElement, out?: HTMLElement) =>
       el('label', { class: 'slider view-row' }, el('span', { class: 'view-label' }, label), control, ...(out ? [out] : []));
 
@@ -113,6 +149,9 @@ export class StyleSection {
       row('Détails fins', this.fine, this.fineOut),
       row('Lumière du', this.direction, this.directionOut),
       el('label', { class: 'select-row' }, el('span', {}, 'Éclairage'), this.method),
+      el('h3', {}, 'Taille des informations'),
+      row('Noms', this.textScale, this.textScaleOut),
+      row('Pictos et pastilles', this.iconScale, this.iconScaleOut),
     );
 
     // Le fond de carte peut aussi être changé dans la section « Fond de carte ».
@@ -137,12 +176,16 @@ export class StyleSection {
       ...(settings ?? {}),
       theme: base.theme,
       shading: normalizeShading({ ...base.shading, ...(settings?.shading ?? {}) }),
+      textScale: clampScale(settings?.textScale),
+      iconScale: clampScale(settings?.iconScale),
     };
     this.push();
   }
 
   private chooseTheme(id: string): void {
-    this.settings = themeDefaults(id);
+    // Changer de thème garde la taille des informations choisie.
+    const { textScale, iconScale } = this.settings;
+    this.settings = { ...themeDefaults(id), textScale, iconScale };
     this.push();
     this.changed();
   }
@@ -162,6 +205,7 @@ export class StyleSection {
       this.planMap.setShading(this.settings.shading);
       this.planMap.setBasemapOpacity(this.settings.basemapOpacity);
       this.planMap.setBasemap(this.settings.basemap);
+      this.planMap.setInfoScale(this.settings.textScale, this.settings.iconScale);
     } finally {
       this.applying = false;
     }
@@ -185,5 +229,9 @@ export class StyleSection {
     this.direction.value = String(s.direction);
     this.directionOut.textContent = compass(s.direction);
     this.method.value = s.method;
+    this.textScale.value = String(this.settings.textScale);
+    this.textScaleOut.textContent = `${Math.round(this.settings.textScale * 100)} %`;
+    this.iconScale.value = String(this.settings.iconScale);
+    this.iconScaleOut.textContent = `${Math.round(this.settings.iconScale * 100)} %`;
   }
 }
