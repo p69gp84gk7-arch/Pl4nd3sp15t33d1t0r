@@ -9,6 +9,8 @@ export interface Station {
   center: [number, number];
   zoom: number;
   bbox: [number, number, number, number];
+  /** Domaine géré dans l'onglet « Ouverture des pistes ». */
+  ops?: boolean;
 }
 
 export const STATIONS: Station[] = [
@@ -18,6 +20,7 @@ export const STATIONS: Station[] = [
     center: [0.574, 42.758],
     zoom: 13.6,
     bbox: [0.535, 42.73, 0.615, 42.785],
+    ops: true,
   },
   {
     id: 'mourtis',
@@ -38,3 +41,6 @@ export const STATIONS: Station[] = [
 export function findStation(id: string): Station | undefined {
   return STATIONS.find((s) => s.id === id);
 }
+
+/** Domaines dont on gère l'ouverture des pistes (pour l'instant : Superbagnères). */
+export const OPS_STATIONS = STATIONS.filter((s) => s.ops);

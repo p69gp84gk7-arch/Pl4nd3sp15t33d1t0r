@@ -38,6 +38,13 @@ source brut, qu'il ne sait pas lire.)
 L'application a maintenant **deux onglets**, en haut du panneau de gauche :
 **🛠 Éditeur** (le plan, comme avant) et **🚦 Ouverture des pistes**.
 
+### Le domaine
+
+On gère l'ouverture **d'un seul domaine à la fois**, choisi en haut du bandeau (« Domaine »).
+Pour l'instant, seul **Superbagnères** est proposé : en ouvrant l'onglet depuis une autre
+station, l'application passe d'elle-même sur Superbagnères. D'autres domaines pourront
+être ajoutés plus tard (réglage `ops: true` dans `src/stations.ts`).
+
 ### La liste et les bulles
 
 - Le bandeau latéral liste les **pistes de ski**, les **pistes de luge**, les **snowparks** et
@@ -59,8 +66,16 @@ L'application a maintenant **deux onglets**, en haut du panneau de gauche :
 Chaque ouverture, fermeture, remarque, **et chaque modification d'une piste dans l'éditeur**
 (tracé, nom, couleur, ajout, suppression) est notée avec la date, l'heure et le nom de
 l'opérateur (à saisir en haut de la liste). Le registre est gardé dans le navigateur, même
-sans Internet, et se télécharge en **fichier CSV** (s'ouvre directement dans Excel) : pour
-une journée ou en entier.
+sans Internet.
+
+Le bandeau n'affiche que les derniers événements du jour. Le bouton **📒 Ouvrir le
+registre** l'ouvre **dans une autre page**, en grand tableau :
+- filtres par dates (du… au…), piste ou remarque, type d'événement (ouvertures et
+  fermetures, remarques, modifications du plan) et opérateur ;
+- téléchargement en **fichier CSV** (s'ouvre directement dans Excel) de ce qui est affiché
+  ou de tout le registre ;
+- impression ;
+- mise à jour automatique quand on change un statut dans l'onglet.
 
 ### Registre dans un tableur Google Sheet
 
@@ -371,7 +386,7 @@ endroit (étape 8).
 
 ```
 src/
-  main.ts            point d'entrée : l'application, ou un écran de diffusion
+  main.ts            point d'entrée : l'application, un écran de diffusion ou le registre
   app.ts             l'application et ses deux onglets
   stations.ts        stations préréglées (centre, zone à télécharger)
   osm/               récupération et tri des données OpenStreetMap
@@ -421,6 +436,7 @@ src/
     sheet.ts         liaison avec le tableur Google Sheet
     screenUrl.ts     adresse d'un écran de diffusion
     screen.ts        écran de diffusion
+    registerPage.ts  page du registre (tableau, filtres, CSV, impression)
   db.ts              mémoire locale du navigateur
   ui/dom.ts          petits outils pour créer la page
   ui/panel.ts        panneau de gauche
