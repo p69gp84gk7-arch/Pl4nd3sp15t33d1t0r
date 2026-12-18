@@ -9,6 +9,7 @@ import { PlanStore, withOsmIds } from './editor/store';
 import { Editor } from './editor/editor';
 import { Toolbar } from './editor/toolbar';
 import { Inspector } from './editor/inspector';
+import { ViewSection } from './ui/viewSection';
 import { forgetProject, loadSavedProject, makeProject, parseProject, saveProject } from './editor/project';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
@@ -25,19 +26,23 @@ let loading = false;
 async function saveNow(): Promise<void> {
   window.clearTimeout(saveTimer);
   saveTimer = undefined;
-  const ok = await saveProject(makeProject(station.id, store.serialize()));
+  const ok = await saveProject(makeProject(station.id, store.serialize(), viewSection.current));
   panel.setProjectStatus(
     ok ? `Enregistré automatiquement à ${new Date().toLocaleTimeString('fr-FR')}` : 'Enregistrement automatique impossible',
   );
+}
+
+function scheduleSave(): void {
+  if (loading) return;
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => void saveNow(), 600);
 }
 
 store.onChange(() => {
   panel.updateCounts(store.toCollection());
   toolbar.setHistory(store.canUndo(), store.canRedo());
   inspector.render();
-  if (loading) return;
-  window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => void saveNow(), 600);
+  scheduleSave();
 });
 
 // ---------- Chargement des données ----------
@@ -60,6 +65,7 @@ async function openStation(s: Station): Promise<void> {
     await planMap.whenReady();
     editor.select(undefined);
     const saved = await loadSavedProject(s.id);
+    viewSection.apply(saved?.settings);
     if (saved) {
       store.reset(saved.features, saved.deletedOsm);
       panel.setStatus(`${saved.features.length} objets`);
@@ -106,7 +112,7 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
     const date = new Date().toISOString().slice(0, 10);
     download(
       `projet-${station.id}-${date}.json`,
-      JSON.stringify(makeProject(station.id, store.serialize())),
+      JSON.stringify(makeProject(station.id, store.serialize(), viewSection.current)),
       'application/json',
     );
   },
@@ -122,6 +128,7 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
       }
       editor.select(undefined);
       store.reset(project.features, project.deletedOsm);
+      viewSection.apply(project.settings);
       await saveNow();
       panel.setProjectStatus(`Projet « ${file.name} » ouvert`);
     } catch (err) {
@@ -135,6 +142,11 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
     await openStation(station);
   },
 });
+
+// Section « Vue et ambiance », placée après « Projet ».
+const viewSection = new ViewSection(planMap, () => scheduleSave());
+document.querySelector('#panel section:nth-of-type(2)')?.after(viewSection.root);
+planMap.trees.onStatus = (msg) => panel.setViewStatus(msg);
 
 const toolbar = new Toolbar(mapEl, {
   onTool: (id) => editor.setTool(id),

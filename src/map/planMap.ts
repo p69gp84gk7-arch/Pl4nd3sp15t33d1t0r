@@ -14,11 +14,16 @@ import maplibregl, {
 import { BASEMAPS, TERRAIN_SOURCE } from './basemaps';
 import { CALQUES, type CalqueId, isLabelLayer, LIDAR_SOURCES, SOURCE_ID, TERRAIN_SOURCE_ID } from './calques';
 import { registerLidarProtocol } from './lidar';
+import { DEM_TILES, registerDemProtocol } from './ignElevation';
+import { Trees3DLayer } from './trees3d';
+import { AMBIANCES, type AmbianceId } from './ambiance';
 import { registerIcons } from './icons';
 import type { PlanCollection } from '../osm/convert';
 import type { Station } from '../stations';
 
-const BACKGROUND = '#f4f6f8';
+const BACKGROUND = AMBIANCES.winter.ground;
+/** Source du relief 3D (altitudes LiDAR HD de l'IGN). */
+export const DEM_SOURCE_ID = 'ign-dem';
 const EMPTY: PlanCollection = { type: 'FeatureCollection', features: [] };
 
 /** Filtre d'origine de chaque couche, avant ajout des sous-catégories masquées. */
@@ -28,6 +33,15 @@ for (const c of CALQUES) for (const l of c.layers) baseFilters.set(l.id, 'filter
 function buildStyle(): StyleSpecification {
   const sources: StyleSpecification['sources'] = {
     [TERRAIN_SOURCE_ID]: TERRAIN_SOURCE,
+    [DEM_SOURCE_ID]: {
+      type: 'raster-dem',
+      tiles: DEM_TILES,
+      encoding: 'terrarium',
+      tileSize: 256,
+      minzoom: 8,
+      maxzoom: 16,
+      attribution: '<a href="https://geoservices.ign.fr/lidarhd" target="_blank">Relief LiDAR HD © IGN</a>',
+    },
     ...LIDAR_SOURCES,
     [SOURCE_ID]: {
       type: 'geojson',
@@ -87,6 +101,7 @@ function buildStyle(): StyleSpecification {
     glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
     sources,
     layers,
+    sky: AMBIANCES.winter.sky,
   };
 }
 
@@ -98,9 +113,14 @@ export class PlanMap {
   private basemapOpacity = 1;
   private ready: Promise<void>;
   private visibilityListeners = new Set<(id: CalqueId, on: boolean) => void>();
+  readonly trees = new Trees3DLayer();
+  private view3d = false;
+  private exaggeration = 1.3;
+  private ambiance: AmbianceId = 'winter';
 
   constructor(container: HTMLElement, station: Station) {
     registerLidarProtocol();
+    registerDemProtocol();
     for (const c of CALQUES) this.visible.set(c.id, c.defaultVisible);
     this.map = new maplibregl.Map({
       container,
@@ -108,6 +128,7 @@ export class PlanMap {
       center: station.center,
       zoom: station.zoom,
       hash: true,
+      maxPitch: 85,
       attributionControl: { compact: false },
       // Nécessaire pour pouvoir exporter l'image de la carte plus tard.
       canvasContextAttributes: { preserveDrawingBuffer: true },
@@ -118,7 +139,13 @@ export class PlanMap {
     // On n'attend que la structure de la carte, pas toutes les images (les tuiles LiDAR
     // peuvent mettre plusieurs secondes) : les données s'affichent ainsi plus vite.
     this.ready = new Promise((resolve) => this.map.once('style.load', () => resolve()));
-    void this.ready.then(() => registerIcons(this.map));
+    void this.ready.then(() => {
+      registerIcons(this.map);
+      // Les arbres 3D se dessinent sous les noms et pictogrammes.
+      this.map.addLayer(this.trees, 'labels:pistes');
+      this.trees.setExaggeration(this.exaggeration);
+      this.refreshVisibility();
+    });
   }
 
   /** Résolu dès que la carte est prête à recevoir des données. */
@@ -131,7 +158,7 @@ export class PlanMap {
   }
 
   flyTo(station: Station): void {
-    this.map.flyTo({ center: station.center, zoom: station.zoom, bearing: 0, pitch: 0 });
+    this.map.flyTo({ center: station.center, zoom: station.zoom, bearing: 0, pitch: 0, freezeElevation: true });
   }
 
   setBasemap(id: string): void {
@@ -212,7 +239,54 @@ export class PlanMap {
     }
   }
 
+  // ---------- Vue 3D ----------
+
+  get is3D(): boolean {
+    return this.view3d;
+  }
+
+  get reliefExaggeration(): number {
+    return this.exaggeration;
+  }
+
+  /** Active ou coupe le relief 3D. En 3D, la carte s'incline pour montrer les montagnes. */
+  setView3D(on: boolean, animate = true): void {
+    this.view3d = on;
+    this.map.setTerrain(on ? { source: DEM_SOURCE_ID, exaggeration: this.exaggeration } : null);
+    const pitch = this.map.getPitch();
+    if (animate && on && pitch < 20) this.map.easeTo({ pitch: 60, duration: 800, freezeElevation: true });
+    if (animate && !on && pitch > 0) this.map.easeTo({ pitch: 0, duration: 600, freezeElevation: true });
+    this.refreshVisibility();
+  }
+
+  /** Exagération du relief (1 = réel ; 1,5 = montagnes 50 % plus hautes). */
+  setExaggeration(value: number): void {
+    this.exaggeration = value;
+    if (this.view3d) this.map.setTerrain({ source: DEM_SOURCE_ID, exaggeration: value });
+    this.trees.setExaggeration(value);
+  }
+
+  get currentAmbiance(): AmbianceId {
+    return this.ambiance;
+  }
+
+  /** Applique une ambiance (hiver enneigé ou été). */
+  setAmbiance(id: AmbianceId): void {
+    const a = AMBIANCES[id];
+    this.ambiance = id;
+    this.map.setPaintProperty('background', 'background-color', a.ground);
+    this.map.setPaintProperty('forest-fill', 'fill-color', a.forest);
+    this.map.setPaintProperty('forest-fill', 'fill-opacity', a.forestOpacity);
+    this.map.setPaintProperty('forest-outline', 'line-color', a.forestOutline);
+    this.map.setPaintProperty('rock-fill', 'fill-color', a.rock);
+    this.map.setPaintProperty('water-fill', 'fill-color', a.water);
+    this.map.setPaintProperty('water-line', 'line-color', a.stream);
+    this.map.setSky(a.sky);
+    this.trees.setSeason(id);
+  }
+
   private refreshVisibility(): void {
+    this.trees.setEnabled(this.isVisible('trees3d') && this.view3d);
     const labelsOn = this.isVisible('labels');
     for (const c of CALQUES) {
       for (const l of c.layers) {

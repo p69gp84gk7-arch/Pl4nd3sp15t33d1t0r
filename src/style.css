@@ -468,3 +468,54 @@ body.panel-hidden .panel-toggle {
     padding: 10px 8px;
   }
 }
+
+/* ---------- Vue et ambiance ---------- */
+.view-row .view-label {
+  width: 92px;
+  flex: none;
+}
+
+.view-row output {
+  width: 58px;
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+button.mini {
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.radio-list.ambiance {
+  grid-template-columns: 1fr 1fr;
+  margin-top: 10px;
+}
+
+.cadrage {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.cadrage-go {
+  flex: 1;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.cadrage-go:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}

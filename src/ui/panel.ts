@@ -45,6 +45,7 @@ function swatch(item: { color?: string; icon?: string; dashed?: boolean }): HTML
 export class Panel {
   private status: HTMLElement;
   private projectStatus: HTMLElement;
+  private viewStatus: HTMLElement;
   private counts = new Map<string, HTMLElement>();
 
   constructor(
@@ -67,6 +68,7 @@ export class Panel {
     exportBtn.addEventListener('click', cb.onExport);
 
     this.status = el('p', { class: 'status', role: 'status' }, '');
+    this.viewStatus = el('p', { class: 'status' }, '');
 
     const stationSection = el(
       'section',
@@ -75,6 +77,7 @@ export class Panel {
       select,
       el('div', { class: 'buttons' }, reload, loadView, exportBtn),
       this.status,
+      this.viewStatus,
     );
 
     // --- Projet ---
@@ -181,6 +184,11 @@ export class Panel {
     const count = el('span', { class: 'count' });
     this.counts.set(`${c.id}/${item.kind}`, count);
     return el('label', { class: 'item' }, check, swatch(item), el('span', { class: 'name' }, item.label), count);
+  }
+
+  /** Message lié à la vue (chargement des arbres 3D…), affiché sous la station. */
+  setViewStatus(msg: string): void {
+    this.viewStatus.textContent = msg;
   }
 
   setProjectStatus(msg: string): void {

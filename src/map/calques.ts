@@ -18,7 +18,7 @@ import {
 import type { PlanLayerId } from '../osm/convert';
 import { LIDAR_ATTRIBUTION, LIDAR_CLASS_TILES, lidarTiles } from './lidar';
 
-export type CalqueId = PlanLayerId | 'hillshade' | 'lidarRelief' | 'lidarTrees' | 'lidarClass' | 'labels';
+export type CalqueId = PlanLayerId | 'hillshade' | 'lidarRelief' | 'lidarTrees' | 'lidarClass' | 'trees3d' | 'labels';
 
 export interface LegendItem {
   kind: string;
@@ -153,6 +153,15 @@ export const CALQUES: Calque[] = [
     swatch: '#3e6b2f',
     intensity: 0.9,
     layers: [{ id: 'lidar-trees', type: 'raster', source: 'lidar-trees', paint: { 'raster-opacity': 0.9 } }],
+  },
+  {
+    // Dessinés par une couche three.js à part (voir trees3d.ts), seulement en vue 3D.
+    id: 'trees3d',
+    label: 'Arbres 3D (en vue 3D)',
+    group: 'Terrain',
+    defaultVisible: true,
+    swatch: '#2f5a2a',
+    layers: [],
   },
   {
     id: 'rock',
