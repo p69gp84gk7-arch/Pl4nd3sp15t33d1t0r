@@ -8,7 +8,8 @@ import { button, el } from '../ui/dom';
 import { glyphNode, icon, type IconName } from '../ui/glyphs';
 import { SubTabs } from '../ui/subTabs';
 import { deleteSession, listSessions, Recorder, type StoredSession, type TrackSummary } from './recorder';
-import { formatDistance, formatDuration, toGpx, type TrackPlan, type TrackStats, trackStats } from './track';
+import { Replay } from './replay';
+import { formatDistance, formatDuration, timeline, toGpx, type TrackPlan, type TrackStats, trackStats } from './track';
 import type { TrackLayer } from './trackLayer';
 
 export interface TrackerDeps {
@@ -121,6 +122,8 @@ export class TrackerPanel {
   private lastLive = 0;
   /** Sortie passée affichée sur la carte. */
   private viewing: StoredSession | undefined;
+  /** Relecture de la sortie affichée (curseur, graphiques). */
+  private replay: Replay | undefined;
 
   constructor(
     readonly root: HTMLElement,
@@ -130,6 +133,7 @@ export class TrackerPanel {
     this.tabs.add({ id: 'sorties', label: 'Mes sorties', title: 'Les sorties enregistrées et leurs statistiques', icon: 'history' }, this.sessionsSection());
     this.tabs.onChange((id) => {
       if (id === 'sorties') void this.renderSessions();
+      else this.closeReplay();
       this.showOnMap();
     });
     root.append(this.tabs.root);
@@ -143,6 +147,7 @@ export class TrackerPanel {
   setActive(on: boolean): void {
     this.active = on;
     this.deps.layer.setVisible(on);
+    if (!on) this.closeReplay();
     if (on) {
       this.computeLive();
       if (this.tabs.current === 'sorties') void this.renderSessions();
@@ -295,9 +300,17 @@ export class TrackerPanel {
     }
   }
 
+  private closeReplay(): void {
+    this.replay?.destroy();
+    this.replay = undefined;
+  }
+
   private renderDetail(s: StoredSession): void {
-    const st = trackStats(s.points, this.deps.plan());
+    this.closeReplay();
+    const plan = this.deps.plan();
+    const st = trackStats(s.points, plan);
     const back = button('Toutes les sorties', 'Revenir à la liste des sorties', () => {
+      this.closeReplay();
       this.viewing = undefined;
       this.deps.layer.show(undefined);
       void this.renderSessions();
@@ -312,6 +325,7 @@ export class TrackerPanel {
     const del = button('Supprimer', 'Supprimer cette sortie', async () => {
       if (!confirm('Supprimer définitivement cette sortie ?')) return;
       await deleteSession(s.id);
+      this.closeReplay();
       this.viewing = undefined;
       this.deps.layer.show(undefined);
       void this.renderSessions();
@@ -320,8 +334,12 @@ export class TrackerPanel {
       el('div', { class: 'buttons' }, back, gpx, del),
       el('h3', { class: 'trk-day' }, dayLabel(startOf(s))),
       el('p', { class: 'hint' }, `${hhmm(startOf(s))} – ${hhmm(s.end ?? s.start)} · trace orange : à ski, violette : en remontée`),
-      statsView(st, false),
     );
+    if (st.points.length > 1) {
+      this.replay = new Replay(st, timeline(st, plan), this.deps.layer);
+      this.list.append(this.replay.root);
+    }
+    this.list.append(el('h4', {}, 'Toutes les statistiques'), statsView(st, false));
     if (this.active) {
       this.deps.layer.show(st);
       this.deps.layer.fit(st);

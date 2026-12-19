@@ -68,6 +68,19 @@ en direct, et voir ses statistiques.
 - **Mes sorties** : les sorties terminées, avec leur résumé. « Voir » montre la trace sur la
   carte et toutes les statistiques ; « Fichier GPX » télécharge la trace (lisible par les
   applications de sport) ; « Supprimer ».
+- **Revoir la journée** (en ouvrant une sortie) : un **curseur** parcourt la journée. En le
+  glissant, un point noir avance sur la trace de la carte, un trait vertical avance sur les
+  graphiques **altitude** et **vitesse** (couleur de la courbe : orange à ski, violet en
+  remontée, gris à l'arrêt), et les chiffres de l'instant s'affichent : heure, piste ou
+  remontée, vitesse, altitude, distance parcourue et dénivelé skié depuis le matin.
+  - on peut aussi glisser le doigt sur un graphique, ou toucher la trace sur la carte ;
+  - « Lire » rejoue la journée en accéléré (×60, ×300 ou ×1200 ; les longues pauses sont
+    sautées) ; « Suivre sur la carte » recentre la carte quand le point sort de l'écran ;
+  - **chiffres clés** : vitesse max, plus grande descente (dénivelé), plus longue descente,
+    point le plus haut ; les toucher amène le curseur à ce moment ;
+  - **déroulé de la journée** : chaque remontée et chaque descente dans l'ordre, avec
+    l'heure, les pistes, le dénivelé, la distance, la vitesse max et la durée ; en toucher une
+    la surligne en jaune sur la carte et cadre la carte dessus.
 - **Mode poche** : écran noir qui ignore les touchers (appui long pour revenir), pour mettre
   le téléphone dans la poche sans rien toucher par erreur.
 

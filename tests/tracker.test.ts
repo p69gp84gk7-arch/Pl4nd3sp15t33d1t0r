@@ -3,7 +3,7 @@
  * descentes sur une piste bleue), nettoyage des points GPS, export GPX.
  */
 import { describe, expect, it } from 'vitest';
-import { cleanPoints, formatDistance, formatDuration, haversine, toGpx, type TrackPlan, type TrackPoint, trackStats, traceParts } from '../src/tracker/track';
+import { cleanPoints, formatDistance, formatDuration, haversine, indexAt, timeline, toGpx, type TrackPlan, type TrackPoint, trackStats, traceParts } from '../src/tracker/track';
 
 const LNG = 0.57;
 const LAT0 = 42.76;
@@ -123,5 +123,46 @@ describe('traqueur : points GPS', () => {
     expect(formatDuration(12 * 60_000)).toBe('12 min');
     expect(formatDistance(850)).toBe('850 m');
     expect(formatDistance(12_400)).toMatch(/^12,4\skm$/);
+  });
+});
+
+describe('traqueur : revoir la journée', () => {
+  const st = trackStats(day(), plan);
+  const tl = timeline(st, plan);
+
+  it('les passages dans l’ordre, avec leurs pistes et leurs chiffres', () => {
+    expect(tl.segments.map((s) => `${s.type}${s.n}:${s.names.join(',')}`)).toEqual([
+      'lift1:Télésiège',
+      'run1:La Bleue',
+      'lift2:Télésiège',
+      'run2:La Bleue',
+    ]);
+    const run = tl.segments[1];
+    expect(run.down).toBeGreaterThan(330);
+    expect(run.maxSpeed).toBeGreaterThan(40);
+    expect(run.maxSpeed).toBeLessThan(47);
+    expect(run.t1).toBeGreaterThan(run.t0);
+  });
+
+  it('chaque instant : distance et dénivelé cumulés, vitesse, où l’on est', () => {
+    const pts = tl.points;
+    expect(pts.length).toBe(st.points.length);
+    expect(pts[pts.length - 1].dist).toBeCloseTo(st.distance, 0);
+    expect(pts[pts.length - 1].downSki).toBeCloseTo(st.downSki, 0);
+    const onLift = pts[tl.segments[0].i0 + 20];
+    expect(onLift).toMatchObject({ mode: 'lift', where: 'Télésiège', whereKind: 'chair_lift' });
+    expect(onLift.speed).toBeGreaterThan(16);
+    expect(onLift.speed).toBeLessThan(20);
+    const onRun = pts[tl.segments[1].i0 + 20];
+    expect(onRun).toMatchObject({ mode: 'ski', where: 'La Bleue', whereKind: 'bleue', segment: 1 });
+  });
+
+  it('records et recherche par l’heure', () => {
+    expect(tl.points[tl.records.maxSpeed!].mode).toBe('ski');
+    expect(tl.segments[tl.records.biggestRun!].type).toBe('run');
+    expect(tl.points[tl.records.altMax!].alt).toBeGreaterThan(1790);
+    expect(indexAt(tl.points, tl.points[37].t + 500)).toBe(37);
+    expect(indexAt(tl.points, 0)).toBe(0);
+    expect(indexAt(tl.points, Number.MAX_SAFE_INTEGER)).toBe(tl.points.length - 1);
   });
 });

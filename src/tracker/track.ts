@@ -100,6 +100,14 @@ export interface TrackStats {
   modes: Mode[];
   /** Les points gardés (après filtrage). */
   points: TrackPoint[];
+  /** Altitude lissée de chaque point. */
+  alts: (number | undefined)[];
+  /** Piste la plus proche de chaque point skié (numéro dans le plan). */
+  pisteAt: (number | undefined)[];
+  /** Les descentes (points i0 à i1) et les pistes comptées pour chacune. */
+  runSpans: { i0: number; i1: number; pistes: number[] }[];
+  /** Les passages en remontée (points i0 à i1). */
+  rideSpans: { way: number; i0: number; i1: number }[];
 }
 
 // ---------- Géométrie ----------
@@ -285,6 +293,10 @@ const emptyStats = (points: TrackPoint[]): TrackStats => ({
   coverage: 0,
   modes: points.map(() => 'stop'),
   points,
+  alts: points.map((p) => p.alt),
+  pisteAt: points.map(() => undefined),
+  runSpans: [],
+  rideSpans: [],
 });
 
 /** Les statistiques d'une sortie. `plan` : les pistes et remontées du domaine. */
@@ -306,7 +318,7 @@ export function trackStats(raw: TrackPoint[], plan: TrackPlan = { pistes: [], li
   const liftIndex = new SegIndex(60, segmentsOf(plan.lifts, L));
   const near = pts.map((_, i) => nearest(liftIndex, xs[i], ys[i], LIFT_NEAR));
   const modes: Mode[] = pts.map((_, i) => (i && same(i) && dt[i] > 0 && step[i] / dt[i] >= STOP_SPEED ? 'ski' : 'stop'));
-  const rides: { way: number }[] = [];
+  const rides: { way: number; i0: number; i1: number }[] = [];
   for (let i = 0; i < pts.length; ) {
     const n = near[i];
     if (!n) {
@@ -322,7 +334,7 @@ export function trackStats(raw: TrackPoint[], plan: TrackPlan = { pistes: [], li
     const time = (pts[j].t - pts[i].t) / 1000;
     if (time >= 30 && (progress >= 0.4 || (both && progress <= -0.4))) {
       for (let k = i + 1; k <= j; k++) modes[k] = 'lift';
-      rides.push({ way: n.way });
+      rides.push({ way: n.way, i0: i, i1: j });
     }
     i = j + 1;
   }
@@ -369,6 +381,7 @@ export function trackStats(raw: TrackPoint[], plan: TrackPlan = { pistes: [], li
 
   // --- Altitude et dénivelés (avec un seuil contre le bruit du GPS) ---
   const alt = smoothAlt(pts);
+  st.alts = alt;
   let ref: number | undefined;
   let refMode: Mode = 'stop';
   for (let i = 0; i < pts.length; i++) {
@@ -395,10 +408,10 @@ export function trackStats(raw: TrackPoint[], plan: TrackPlan = { pistes: [], li
   // --- Descentes : le ski entre deux remontées ---
   const pisteIndex = new SegIndex(60, segmentsOf(plan.pistes, L));
   const pisteLen = plan.pistes.map((w) => w.lines.reduce((s, l) => s + lineLength(l, L), 0));
-  const runs: Map<number, number>[] = [];
-  let cur: { dist: number; on: Map<number, number> } | undefined;
+  const runs: { on: Map<number, number>; i0: number; i1: number }[] = [];
+  let cur: { dist: number; on: Map<number, number>; i0: number; i1: number } | undefined;
   const close = () => {
-    if (cur && cur.dist >= 150) runs.push(cur.on);
+    if (cur && cur.dist >= 150) runs.push(cur);
     cur = undefined;
   };
   for (let i = 1; i < pts.length; i++) {
@@ -407,24 +420,38 @@ export function trackStats(raw: TrackPoint[], plan: TrackPlan = { pistes: [], li
       continue;
     }
     if (modes[i] !== 'ski') continue;
-    cur ??= { dist: 0, on: new Map() };
+    cur ??= { dist: 0, on: new Map(), i0: i - 1, i1: i };
     cur.dist += step[i];
+    cur.i1 = i;
     const p = nearest(pisteIndex, xs[i], ys[i], PISTE_NEAR);
-    if (p) cur.on.set(p.way, (cur.on.get(p.way) ?? 0) + step[i]);
+    if (p) {
+      cur.on.set(p.way, (cur.on.get(p.way) ?? 0) + step[i]);
+      st.pisteAt[i] = p.way;
+    }
   }
   close();
   st.runs = runs.length;
   const pisteRuns = new Map<number, number>();
-  for (const on of runs)
-    for (const [way, d] of on) {
+  for (const r of runs) {
+    const counted: number[] = [];
+    for (const [way, d] of r.on) {
       // Un passage compte s'il fait au moins 150 m sur la piste (ou la moitié d'une piste courte).
-      if (d >= Math.min(150, 0.5 * pisteLen[way])) pisteRuns.set(way, (pisteRuns.get(way) ?? 0) + 1);
+      if (d >= Math.min(150, 0.5 * pisteLen[way])) {
+        pisteRuns.set(way, (pisteRuns.get(way) ?? 0) + 1);
+        counted.push(way);
+      }
     }
+    // Les pistes dans l'ordre où on les a skiées.
+    const first = (w: number) => st.pisteAt.findIndex((x, k) => k >= r.i0 && x === w);
+    counted.sort((a, b) => first(a) - first(b));
+    st.runSpans.push({ i0: r.i0, i1: r.i1, pistes: counted });
+  }
   st.pistes = [...pisteRuns.entries()]
     .map(([way, n]) => ({ key: plan.pistes[way].key, name: plan.pistes[way].name, kind: plan.pistes[way].kind, runs: n }))
     .sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name, 'fr'));
   for (const p of st.pistes) st.byKind[p.kind] = (st.byKind[p.kind] ?? 0) + 1;
 
+  st.rideSpans = rides;
   const liftRides = new Map<number, number>();
   for (const r of rides) liftRides.set(r.way, (liftRides.get(r.way) ?? 0) + 1);
   st.liftRides = rides.length;
@@ -487,6 +514,170 @@ function coverage(pistes: TrackWay[], skied: TrackPoint[], L: Local): number {
         }
       }
   return total ? Math.round((1000 * done) / total) / 10 : 0;
+}
+
+// ---------- Déroulé de la journée (pour revoir la sortie) ----------
+
+/** Un instant de la sortie. */
+export interface TimelinePoint {
+  t: number;
+  lng: number;
+  lat: number;
+  /** Distance parcourue depuis le début (m). */
+  dist: number;
+  /** Dénivelé skié depuis le début (m). */
+  downSki: number;
+  alt?: number;
+  /** Vitesse sur quelques secondes autour du point (km/h). */
+  speed: number;
+  mode: Mode;
+  /** Piste ou remontée où l'on se trouve. */
+  where?: string;
+  whereKind?: string;
+  /** Numéro du passage (descente ou remontée) dans `segments`, sinon -1. */
+  segment: number;
+}
+
+/** Un passage de la journée : une descente ou une remontée. */
+export interface DaySegment {
+  type: 'run' | 'lift';
+  /** Numéro de la descente (1, 2…) ou de la remontée. */
+  n: number;
+  i0: number;
+  i1: number;
+  t0: number;
+  t1: number;
+  /** Pistes de la descente (dans l'ordre), ou nom de la remontée. */
+  names: string[];
+  kinds: string[];
+  dist: number;
+  down: number;
+  up: number;
+  maxSpeed: number;
+}
+
+export interface Timeline {
+  points: TimelinePoint[];
+  segments: DaySegment[];
+  /** Records de la journée : numéro du point ou du passage. */
+  records: { maxSpeed?: number; altMax?: number; biggestRun?: number; longestRun?: number };
+}
+
+/** Le déroulé de la sortie : chaque instant (distance, altitude, vitesse, où l'on est) et chaque passage. */
+export function timeline(st: TrackStats, plan: TrackPlan = { pistes: [], lifts: [] }): Timeline {
+  const pts = st.points;
+  const out: TimelinePoint[] = [];
+  const same = (i: number) => i > 0 && (pts[i].s ?? 0) === (pts[i - 1].s ?? 0);
+  const step = (i: number) => (same(i) ? haversine(pts[i - 1], pts[i]) : 0);
+  // Les passages, dans l'ordre de la journée.
+  const segs: DaySegment[] = [];
+  const spans = [
+    ...st.runSpans.map((r) => ({ type: 'run' as const, i0: r.i0, i1: r.i1, ways: r.pistes })),
+    ...st.rideSpans.map((r) => ({ type: 'lift' as const, i0: r.i0, i1: r.i1, ways: [r.way] })),
+  ].sort((a, b) => a.i0 - b.i0);
+  let nRun = 0;
+  let nLift = 0;
+  const segAt = new Array<number>(pts.length).fill(-1);
+  for (const sp of spans) {
+    const ways = sp.type === 'run' ? plan.pistes : plan.lifts;
+    const idx = segs.length;
+    for (let i = sp.i0; i <= sp.i1; i++) segAt[i] = idx;
+    segs.push({
+      type: sp.type,
+      n: sp.type === 'run' ? ++nRun : ++nLift,
+      i0: sp.i0,
+      i1: sp.i1,
+      t0: pts[sp.i0].t,
+      t1: pts[sp.i1].t,
+      names: sp.ways.map((w) => ways[w]?.name ?? '').filter(Boolean),
+      kinds: sp.ways.map((w) => ways[w]?.kind ?? ''),
+      dist: 0,
+      down: 0,
+      up: 0,
+      maxSpeed: 0,
+    });
+  }
+  let dist = 0;
+  let downSki = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const d = step(i);
+    dist += d;
+    // Vitesse : sur ±2 secondes autour du point (au moins un pas de chaque côté).
+    let a = i;
+    let b = i;
+    while (a > 0 && same(a) && pts[i].t - pts[a - 1].t <= 2000) a--;
+    while (b + 1 < pts.length && same(b + 1) && pts[b + 1].t - pts[i].t <= 2000) b++;
+    if (a === b && i > 0 && same(i)) a = i - 1;
+    let dd = 0;
+    for (let k = a + 1; k <= b; k++) dd += step(k);
+    const span = (pts[b].t - pts[a].t) / 1000;
+    const speed = span > 0 ? (dd / span) * 3.6 : 0;
+    const alt = st.alts[i];
+    const prev = st.alts[i - 1];
+    if (st.modes[i] === 'ski' && alt !== undefined && prev !== undefined && alt < prev) downSki += prev - alt;
+    const seg = segAt[i];
+    let where: string | undefined;
+    let whereKind: string | undefined;
+    if (seg >= 0 && segs[seg].type === 'lift') {
+      where = segs[seg].names[0];
+      whereKind = segs[seg].kinds[0];
+    } else if (st.pisteAt[i] !== undefined) {
+      where = plan.pistes[st.pisteAt[i]!]?.name;
+      whereKind = plan.pistes[st.pisteAt[i]!]?.kind;
+    }
+    out.push({ t: pts[i].t, lng: pts[i].lng, lat: pts[i].lat, dist, downSki, alt, speed, mode: st.modes[i], where, whereKind, segment: seg });
+    if (seg >= 0) {
+      const sg = segs[seg];
+      if (i > sg.i0) {
+        sg.dist += d;
+        if (alt !== undefined && prev !== undefined) {
+          if (alt < prev) sg.down += prev - alt;
+          else sg.up += alt - prev;
+        }
+      }
+      if (sg.type === 'run') sg.maxSpeed = Math.max(sg.maxSpeed, speed);
+    }
+  }
+  // Au départ d'une descente (encore en haut de la remontée), on reprend la piste prise juste après.
+  for (let i = out.length - 2; i >= 0; i--) {
+    const p = out[i];
+    const q = out[i + 1];
+    if (!p.where && p.segment >= 0 && q.segment === p.segment && segs[p.segment].type === 'run' && q.where && q.t - p.t <= 20_000) {
+      p.where = q.where;
+      p.whereKind = q.whereKind;
+    }
+  }
+  // Le dénivelé cumulé point par point suit le lissage ; on le recale sur le total officiel.
+  const k = downSki > 0 ? st.downSki / downSki : 0;
+  for (const p of out) p.downSki *= k;
+  const best = (score: (i: number) => number, n: number): number | undefined => {
+    let bi: number | undefined;
+    for (let i = 0; i < n; i++) if (Number.isFinite(score(i)) && (bi === undefined || score(i) > score(bi))) bi = i;
+    return bi;
+  };
+  const runs = segs.map((s, i) => (s.type === 'run' ? i : -1)).filter((i) => i >= 0);
+  const records: Timeline['records'] = {
+    maxSpeed: best((i) => (out[i].mode === 'lift' ? -1 : out[i].speed), out.length),
+    altMax: best((i) => out[i].alt ?? Number.NEGATIVE_INFINITY, out.length),
+  };
+  if (runs.length) {
+    records.biggestRun = runs[best((i) => segs[runs[i]].down, runs.length)!];
+    records.longestRun = runs[best((i) => segs[runs[i]].dist, runs.length)!];
+  }
+  return { points: out, segments: segs, records };
+}
+
+/** Le point de la sortie le plus proche d'un instant (recherche par dichotomie). */
+export function indexAt(points: { t: number }[], t: number): number {
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].t < t) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo > 0 && Math.abs(points[lo - 1].t - t) < Math.abs(points[lo].t - t)) return lo - 1;
+  return lo;
 }
 
 // ---------- Morceaux de trace (pour la carte) ----------
