@@ -14,6 +14,8 @@ export const PISTE_DIFFICULTIES = {
   rouge: { label: 'Rouge', color: '#d62828' },
   noire: { label: 'Noire', color: '#111111' },
   horspiste: { label: 'Itinéraire / hors-piste', color: '#f08c00' },
+  /** Itinéraire de ski de randonnée : tracé en tirets. */
+  rando: { label: 'Ski de randonnée', color: '#c2185b' },
   inconnue: { label: 'Couleur inconnue', color: '#8a8a8a' },
 } as const;
 export type PisteDifficulty = keyof typeof PISTE_DIFFICULTIES;

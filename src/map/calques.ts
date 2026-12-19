@@ -66,6 +66,8 @@ const areaOnly: FilterSpecification = ['==', ['get', 'area'], true];
 const lineOnly: FilterSpecification = ['==', ['get', 'area'], false];
 const isClearing: FilterSpecification = ['==', ['get', 'kind'], 'clearing'];
 const notClearing: FilterSpecification = ['!=', ['get', 'kind'], 'clearing'];
+const isRando: FilterSpecification = ['==', ['get', 'kind'], 'rando'];
+const notRando: FilterSpecification = ['!=', ['get', 'kind'], 'rando'];
 
 function matchColor(table: Record<string, { color: string }>, fallback: string): ExpressionSpecification {
   const pairs = Object.entries(table).flatMap(([k, v]) => [k, v.color]);
@@ -396,7 +398,7 @@ export const CALQUES: Calque[] = [
     label: 'Pistes de ski alpin',
     group: 'Domaine skiable',
     defaultVisible: true,
-    items: Object.entries(PISTE_DIFFICULTIES).map(([kind, v]) => ({ kind, label: v.label, color: v.color })),
+    items: Object.entries(PISTE_DIFFICULTIES).map(([kind, v]) => ({ kind, label: v.label, color: v.color, ...(kind === 'rando' ? { dashed: true } : {}) })),
     layers: [
       {
         id: 'pistes-area',
@@ -417,9 +419,18 @@ export const CALQUES: Calque[] = [
         id: 'pistes-line',
         type: 'line',
         source: SOURCE_ID,
-        filter: all(isLayer('pistes'), lineOnly),
+        filter: all(isLayer('pistes'), lineOnly, notRando),
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': pisteColor, 'line-width': zoomWidth(2, 6.5) },
+      },
+      {
+        // Ski de randonnée : tirets (on monte à peaux de phoque).
+        id: 'pistes-rando',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('pistes'), lineOnly, isRando),
+        layout: { 'line-cap': 'butt', 'line-join': 'round' },
+        paint: { 'line-color': PISTE_DIFFICULTIES.rando.color, 'line-width': zoomWidth(1.8, 5), 'line-dasharray': [2.2, 1.4] },
       },
       {
         // Espace débutant : pastille verte (pictogramme de pousse) au milieu de la zone ou du tracé.

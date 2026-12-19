@@ -13,6 +13,7 @@ import maplibregl, {
   type Map as MlMap,
   type StyleSpecification,
 } from 'maplibre-gl';
+import { GHOST, withGhosts } from './offPlan';
 import { BASEMAPS, TERRAIN_SOURCE } from './basemaps';
 import {
   CALQUES,
@@ -101,6 +102,26 @@ function buildStyle(): StyleSpecification {
       layers.push({ ...l, layout: { ...('layout' in l ? l.layout : {}), visibility: on ? 'visible' : 'none' } } as LayerSpecification);
     }
   }
+  // Objets retirés du plan (« Afficher sur le plan » décoché) : un fantôme gris en pointillés,
+  // seulement dans l'éditeur, pour pouvoir les retrouver et les remettre.
+  layers.push(
+    {
+      id: GHOST_FILL,
+      type: 'fill',
+      source: SOURCE_ID,
+      filter: ['all', ['==', ['get', 'layer'], GHOST], ['==', ['get', 'area'], true]],
+      layout: { visibility: 'none' },
+      paint: { 'fill-color': '#8a96a3', 'fill-opacity': 0.12 },
+    },
+    {
+      id: GHOST_LINE,
+      type: 'line',
+      source: SOURCE_ID,
+      filter: ['==', ['get', 'layer'], GHOST],
+      layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#5f6b78', 'line-width': 3.5, 'line-opacity': 0.85, 'line-dasharray': [1, 1.6] },
+    },
+  );
   // Surlignage de l'objet sélectionné dans l'éditeur (au-dessus de tout).
   const selected: FilterSpecification = ['==', ['get', 'id'], ''];
   layers.push(
@@ -154,6 +175,9 @@ export function scaleSize(value: unknown, k: number): unknown {
   }
   return ['*', value, k];
 }
+
+const GHOST_FILL = 'ghost-fill';
+const GHOST_LINE = 'ghost-line';
 
 export class PlanMap {
   readonly map: MlMap;
@@ -220,7 +244,7 @@ export class PlanMap {
     // Les parcours d'orientation sont reliés par des lignes (départ, balises, arrivée) ;
     // on peut n'en montrer qu'un seul (filtre posé par la rubrique « Orientation »).
     const shown = this.dataFilter ? this.dataFilter(data) : data;
-    (this.map.getSource(SOURCE_ID) as GeoJSONSource | undefined)?.setData(applyClearings(withCourseLegs(shown)));
+    (this.map.getSource(SOURCE_ID) as GeoJSONSource | undefined)?.setData(withGhosts(applyClearings(withCourseLegs(shown))));
     // Pas d'arbres 3D sur les bâtiments ni dans la forêt effacée.
     this.trees.setBuildings([
       ...data.features.filter((f) => f.properties.layer === 'buildings').map((f) => f.geometry),
@@ -305,11 +329,24 @@ export class PlanMap {
     this.visibilityListeners.add(fn);
   }
 
+  private ghosts = false;
+
+  /** Montre (dans l'éditeur) ou cache les objets retirés du plan. */
+  showGhosts(on: boolean): void {
+    this.ghosts = on;
+    void this.ready.then(() => this.applyGhosts(on));
+  }
+
+  private applyGhosts(on: boolean): void {
+    for (const id of [GHOST_FILL, GHOST_LINE]) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  }
+
   /** Objets du plan sous un point de l'écran (une petite marge facilite la sélection au doigt). */
   featuresAt(point: { x: number; y: number }, margin = 6): MapGeoJSONFeature[] {
     const layers = CALQUES.flatMap((c) => c.layers)
       .filter((l) => 'source' in l && l.source === SOURCE_ID && this.map.getLayer(l.id))
       .map((l) => l.id);
+    if (this.ghosts) layers.push(GHOST_FILL, GHOST_LINE);
     const box: [PointLike, PointLike] = [
       [point.x - margin, point.y - margin],
       [point.x + margin, point.y + margin],
@@ -387,6 +424,8 @@ export class PlanMap {
     const cssW = canvas.clientWidth || canvas.width / old;
     const cssH = canvas.clientHeight || canvas.height / old;
     const ratio = Math.max(1, Math.min(scale, maxSize / Math.max(cssW, cssH)));
+    // Les fantômes de l'éditeur ne vont pas sur l'image.
+    if (this.ghosts) this.applyGhosts(false);
     try {
       if (Math.abs(ratio - old) > 0.01) this.setPixelRatioNow(ratio);
       onProgress?.('Chargement de la vue en haute définition…');
@@ -400,6 +439,7 @@ export class PlanMap {
       copy.getContext('2d')?.drawImage(canvas, 0, 0);
       return copy;
     } finally {
+      if (this.ghosts) this.applyGhosts(true);
       if (Math.abs(map.getPixelRatio() - old) > 0.01) this.setPixelRatioNow(old);
     }
   }
@@ -663,6 +703,7 @@ export class PlanMap {
     // Pistes : épaisseur et liseré
     const w = t.pisteWidth;
     set('pistes-line', 'line-width', zoomWidth(2 * w, 6.5 * w));
+    set('pistes-rando', 'line-width', zoomWidth(1.8 * w, 5 * w));
     set('pistes-casing', 'line-width', zoomWidth(3.5 * w * t.casingWidth, 10 * w * t.casingWidth));
     set('pistes-casing', 'line-color', t.casingColor);
     // Contour des noms

@@ -77,6 +77,15 @@ export const TOOLS: Tool[] = [
     fixedKind: 'debutant',
     hint: 'Dessinez l’espace débutant (compté comme une piste verte) : touchez les coins, puis le premier point pour fermer. Son pictogramme se place au milieu.',
   },
+  {
+    id: 'rando',
+    label: 'Ski de rando',
+    icon: 'mountain-snow',
+    layer: 'pistes',
+    shape: 'line',
+    fixedKind: 'rando',
+    hint: `Itinéraire de ski de randonnée (tracé en tirets). ${LINE_HINT}`,
+  },
   { id: 'path', label: 'Chemin', icon: 'footprints', layer: 'paths', shape: 'line', hint: LINE_HINT },
   { id: 'poi', label: 'Service', icon: 'map-pin', layer: 'pois', shape: 'point', defaultKind: 'restaurant', hint: 'Touchez la carte pour placer le service.' },
   {
@@ -415,6 +424,7 @@ export class Editor {
   /** Mémorise le type choisi pour le proposer au prochain tracé. */
   rememberKind(layer: PlanLayerId, shape: Shape, kind: string): void {
     if (kind === 'clearing') return; // l'outil « Zone » ne doit pas se mettre à effacer la forêt
+    if (kind === 'rando') return; // l'outil « Piste » ne doit pas se mettre à tracer du ski de rando
     this.lastKind.set(`${layer}/${shape}`, kind);
   }
 

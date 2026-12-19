@@ -45,7 +45,8 @@ export const SCHEMA: Record<PlanLayerId, LayerSchema> = {
   activities: {
     label: 'Fond, raquettes, luge…',
     shapes: ['line', 'area'],
-    kinds: fromTable(OTHER_ACTIVITIES),
+    // Le ski de randonnée se trace désormais avec les pistes.
+    kinds: fromTable(OTHER_ACTIVITIES).filter((k) => k.kind !== 'skitour'),
     fields: ['name', 'ref'],
   },
   lifts: {

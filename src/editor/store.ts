@@ -47,6 +47,15 @@ export function withOsmIds(fc: PlanCollection): EditableFeature[] {
   });
 }
 
+/** Anciens projets : le ski de randonnée était rangé avec « Fond, raquettes… », il est désormais une piste. */
+function upgrade(f: EditableFeature): EditableFeature {
+  if (f.properties.layer === 'activities' && f.properties.kind === 'skitour') {
+    f.properties.layer = 'pistes';
+    f.properties.kind = 'rando';
+  }
+  return f;
+}
+
 export class PlanStore {
   private features = new Map<string, EditableFeature>();
   /** Objets OpenStreetMap supprimés par l'utilisateur (à ne pas faire revenir). */
@@ -96,7 +105,7 @@ export class PlanStore {
 
   /** Remplace tout le contenu (ouverture d'un projet). Vide l'historique. */
   reset(features: EditableFeature[], deletedOsm: string[] = []): void {
-    this.features = new Map(features.map((f) => [f.properties.id, clone(f)]));
+    this.features = new Map(features.map((f) => [f.properties.id, upgrade(clone(f))]));
     this.deletedOsm = new Set(deletedOsm);
     this.undoStack = [];
     this.redoStack = [];

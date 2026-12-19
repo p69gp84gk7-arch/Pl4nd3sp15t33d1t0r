@@ -111,6 +111,8 @@ export function isOpsFeature(p: OpsFeatureLike['properties']): boolean {
 /** Suivie sans qu'on le demande : une piste, une luge, un snowpark ou un espace ludique qui a un nom. */
 export function trackedByDefault(t: Pick<OpsTarget, 'named' | 'layer' | 'kind'>): boolean {
   if (!t.named) return false;
+  // Ski de randonnée : pas suivi d'office (on peut l'ajouter à la liste depuis sa fiche).
+  if (t.layer === 'pistes' && t.kind === 'rando') return false;
   return t.layer !== 'activities' || OPS_ACTIVITIES.has(t.kind);
 }
 
@@ -121,7 +123,7 @@ export function familyOf(p: OpsFeatureLike['properties']): Family {
 export function kindInfo(layer: string, kind: string): { label: string; color: string } {
   if (layer === 'pistes') {
     const d = PISTE_DIFFICULTIES[kind as keyof typeof PISTE_DIFFICULTIES] ?? PISTE_DIFFICULTIES.inconnue;
-    const plain = kind === 'horspiste' || kind === 'debutant';
+    const plain = kind === 'horspiste' || kind === 'debutant' || kind === 'rando';
     return { label: plain ? d.label : `Piste ${d.label.toLowerCase()}`, color: d.color };
   }
   if (layer === 'lifts') {
