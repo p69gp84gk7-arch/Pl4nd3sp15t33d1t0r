@@ -11,8 +11,8 @@ réglages du Mourtis et de Bourg-d'Oueil sont gardés dans `src/stations.ts` pou
 
 ## L'écran
 
-- **En haut**, une barre avec le logo, les deux onglets (**Éditeur** et **Ouverture des
-  pistes**) et le domaine géré. Le bouton tout à gauche replie le panneau de gauche
+- **En haut**, une barre avec le logo, les onglets (**Éditeur**, **Perspective**,
+  **Ouverture des pistes**, **Traqueur**) et le domaine géré. Le bouton tout à gauche replie le panneau de gauche
   (pratique sur tablette).
 - **À gauche**, le panneau est rangé en **sous-onglets**, pour ne voir qu'une chose à la fois :
   - dans l'éditeur : **Projet** (enregistrer, ouvrir, importer, données OpenStreetMap),
@@ -49,6 +49,81 @@ branche `main` : <https://p69gp84gk7-arch.github.io/Pl4nd3sp15t33d1t0r/>.
 Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source : GitHub Actions**.
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
+
+## Perspective : la grande vue peinte de toute la station
+
+L'onglet **Perspective**, à côté de l'Éditeur, est un atelier à part pour régler la vue
+peinte de toute la station **avant** la mise en page et l'impression, comme les plans des
+pistes de la station : la vallée de Luchon devant, les trois secteurs au milieu, les grands
+sommets au fond. L'outil **Vue** de l'éditeur (et la fenêtre « Panorama peint » du
+Composer) reste là ; les deux partagent les mêmes réglages.
+
+- **Grand aperçu** : glisser pour déplacer la caméra (ou, en mode « Tourner / incliner »,
+  pour la tourner et l'incliner), molette ou deux doigts pour zoomer.
+- **Comme le plan de la station** : regard vers le sud, toute la station en format
+  feuille A paysage, sommets du fond, secteurs et villages nommés, style « Neige claire ».
+- **Caméra** : orientation, inclinaison, multi-perspective (premier plan vu d'en haut,
+  fond de face), zoom, format de l'image.
+- **Relief** : hauteur du relief, sommets rehaussés, fond resserré, montagnes autour
+  (jusqu'à une trentaine de kilomètres, pour voir l'Aneto, la Maladeta…).
+- **Couleurs et peinture** : deux styles prêts (« Gouache » : ombres bleues et sapins
+  sombres ; « Neige claire » : blanc lumineux, ombres bleu pâle, forêts givrées) et cinq
+  couleurs à choisir soi-même (neige, ombres, forêts, rochers, ciel), le givre sur les
+  sapins, le soleil, la taille des sapins, la brume.
+- **Noms et repères** :
+  - les **sommets du fond**, en haut de l'image avec leur altitude et un trait jusqu'au
+    sommet (lus dans OpenStreetMap ; on choisit combien, et on décoche ceux qu'on ne veut
+    pas) ;
+  - les **secteurs** (« SECTEUR TÉCHOUS », « SECTEUR LAC », « SECTEUR CÉCIRÉ ») ;
+  - les **villages et la station** dans un cartouche bleu avec l'altitude
+    (« BAGNÈRES-DE-LUCHON (630 M) », « LUCHON-SUPERBAGNÈRES (1790 M) »…).
+  Un nom mal placé ? **Glissez-le** sur l'aperçu ; « Noms à leur place » annule.
+- **Mettre en page et imprimer…** ouvre le Composer avec cette vue posée sur toute la
+  feuille (titre, légende, encarts, PDF comme d'habitude). Dans le Composer, « Ajouter une
+  vue » propose aussi « La perspective ».
+- **Enregistrer l'image (PNG)** : l'image seule, à la taille choisie (jusqu'à 3600 px).
+
+Le réglage est gardé avec le projet (et donc dans le tableur, sur tous les appareils).
+
+## Connexion admin
+
+L'application s'ouvre sur un écran **Connexion admin** : identifiant et mot de passe.
+
+- L'**identifiant** est écrit dans le script du tableur (`IDENTIFIANT_ADMIN`, `admin` au
+  départ ; majuscules sans importance). Le **mot de passe** est celui du tableur
+  (`MOT_DE_PASSE`). C'est le script qui vérifie : rien de secret n'est dans le code public.
+- Se connecter relie aussi l'appareil au tableur : plus de mot de passe à taper ailleurs.
+- L'appareil reste connecté (même sans Internet) jusqu'au bouton **Se déconnecter**, en
+  haut à droite. Si le mot de passe est changé dans le script, les appareils déjà
+  connectés sont renvoyés à l'écran de connexion à leur prochaine ouverture.
+- Les **écrans de diffusion** (`?ecran=…`) et la page du **registre** (`?registre=…`)
+  restent ouverts sans connexion.
+
+> Il faut la **version 3** du script (voir « Mettre à jour le script » plus bas). Avec un
+> script plus ancien, seul le mot de passe est vérifié, et un message le rappelle.
+>
+> L'écran de connexion empêche d'ouvrir l'éditeur ; les vraies données (registre,
+> sauvegardes) restent protégées par le script lui-même, qui refuse toute écriture sans
+> le bon mot de passe.
+
+## Liaison automatique avec le tableur
+
+Le tableur Google Sheet de la station est **relié d'office** : son adresse est écrite dans
+`src/stations.ts` (`sheetUrl`). Il n'y a plus rien à coller ni à importer.
+
+- Le mot de passe du tableur est donné une seule fois, à la **connexion admin** ; il est
+  gardé dans ce navigateur jusqu'à la déconnexion.
+- À l'ouverture (et en revenant sur l'application), le plan **le plus récent** est repris
+  du tableur s'il a été modifié sur un autre appareil ; l'état des pistes aussi.
+- Chaque modification est sauvegardée dans le tableur **2 minutes** après (au plus une
+  sauvegarde toutes les 5 minutes), et tout de suite quand on quitte la page.
+- Modifié des deux côtés ? Le plus récent gagne, et l'autre version reste dans la liste
+  des sauvegardes (onglet Ouverture des pistes → Tableur → Voir les sauvegardes).
+
+> L'adresse du script se trouve dans le code, qui est public : n'importe qui peut donc
+> **lire** l'état des pistes et le plan publié (c'était déjà le cas pour les écrans). Pour
+> **écrire** ou lire les sauvegardes, il faut le mot de passe. Pour délier un appareil,
+> videz l'adresse dans l'onglet Tableur puis « Relier ».
 
 ## Traqueur (étape 9)
 
@@ -230,8 +305,8 @@ L'application écrit directement dans **votre** tableur, grâce à un petit scri
 1. Créez un tableur Google Sheet vide.
 2. Menu **Extensions → Apps Script**. Effacez ce qui s'y trouve et collez le contenu du
    fichier [`docs/registre-google-sheet.gs`](docs/registre-google-sheet.gs).
-3. Dans ce script, remplacez `changez-moi` par un **mot de passe** de votre choix, puis
-   enregistrez.
+3. Dans ce script, remplacez `changez-moi` par un **mot de passe** de votre choix (et, si
+   vous voulez, `admin` par l'**identifiant** de la connexion admin), puis enregistrez.
 4. **Déployer → Nouveau déploiement → Application Web**, avec « Exécuter en tant que :
    Moi » et « Qui peut accéder : Tout le monde ». Acceptez l'autorisation demandée par
    Google (c'est votre propre script).
@@ -241,7 +316,8 @@ L'application écrit directement dans **votre** tableur, grâce à un petit scri
    qu'il faut corriger.
 
 **Mettre à jour le script** (si le test dit « ancienne version ») : bouton **Copier le
-script**, collez-le à la place de l'ancien dans Apps Script (gardez votre mot de passe),
+script**, collez-le à la place de l'ancien dans Apps Script (remettez votre mot de passe
+et votre identifiant),
 enregistrez, puis **Déployer → Gérer les déploiements → crayon → Version : Nouvelle
 version → Déployer**. L'adresse ne change pas.
 
@@ -614,9 +690,11 @@ endroit (étape 8).
 
 ```
 src/
-  main.ts            point d'entrée : l'application, un écran de diffusion ou le registre
+  main.ts            point d'entrée : l'application (après connexion), un écran de diffusion ou le registre
   app.ts             l'application et ses deux onglets
   stations.ts        stations préréglées (centre, zone à télécharger)
+  auth/
+    admin.ts         connexion admin (vérifiée par le script du tableur), déconnexion
   osm/               récupération et tri des données OpenStreetMap
     query.ts         requête envoyée au serveur
     categories.ts    couleurs des pistes, types de remontées, services
@@ -659,7 +737,10 @@ src/
     projection.ts    vue à plusieurs perspectives (sol courbé, relief rehaussé)
     terrain.ts       relief IGN et mondial, hauteur des arbres, ombres portées
     painter.ts       peinture (WebGL) : neige, ombres, rochers, sapins, ciel, pistes
-    panoramaDialog.ts fenêtre de réglages et aperçu
+    landmarks.ts     sommets et villages autour (OpenStreetMap)
+    panoramaEditor.ts réglages et aperçu (partagés par la fenêtre et l'onglet)
+    panoramaDialog.ts fenêtre « Panorama peint » du Composer
+    perspectiveView.ts onglet « Perspective »
   orienteering/      parcours d'orientation
     course.ts        ordre et numéros des balises, tracé, distances, apparence
     orientSection.ts onglet « Orientation » et numérotation des balises posées
@@ -672,6 +753,7 @@ src/
     statusCard.ts    fiche d'une bulle
     opsPanel.ts      panneau de gauche de l'onglet (Pistes, Écrans, Tableur)
     sheet.ts         liaison avec le tableur Google Sheet
+    cloudSync.ts     plan le plus récent entre appareils (tableur)
     screenUrl.ts     adresse d'un écran de diffusion
     screen.ts        écran de diffusion
     registerPage.ts  page du registre (tableau, filtres, CSV, impression)

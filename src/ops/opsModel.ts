@@ -7,7 +7,7 @@
  */
 import { findStation } from '../stations';
 import { dbGet, dbPrefix, dbPut, dbPutMany } from '../db';
-import { loadSheetConfig, logPayload, saveSheetConfig, type SheetConfig, sheetPost } from './sheet';
+import { canWrite, loadSheetConfig, logPayload, saveSheetConfig, type SheetConfig, sheetGet, sheetPost } from './sheet';
 import {
   type Domain,
   type EditChange,
@@ -140,6 +140,28 @@ export class OpsModel {
   }
 
   /** Un état reçu d'ailleurs (autre onglet, tableur) : on garde le plus récent. */
+  /**
+   * Reprend l'état des pistes enregistré dans le tableur s'il est plus récent que celui de cet
+   * appareil (ouverture faite depuis un autre ordinateur, une tablette…). Lecture publique.
+   */
+  async pullState(): Promise<boolean> {
+    const cfg = this.sheet;
+    if (!cfg || this.readOnly || !this.station) return false;
+    try {
+      const r = await sheetGet(cfg.url, { what: 'state', station: this.station });
+      if (typeof r.state !== 'string' || !r.state) return false;
+      const s = normalizeOps(JSON.parse(r.state));
+      if (s.updated <= this.state.updated) return false;
+      this.state = s;
+      await dbPut('ops', this.station, this.state);
+      this.channel?.postMessage({ station: this.station, state: this.state });
+      this.emit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   receive(raw: unknown): void {
     const s = normalizeOps(raw);
     if (s.updated < this.state.updated) return;
@@ -325,7 +347,7 @@ export class OpsModel {
   }
 
   private scheduleSync(): void {
-    if (!this.sheet || this.readOnly) return;
+    if (!canWrite(this.sheet) || this.readOnly) return;
     if (this.syncing) {
       this.resync = true;
       return;
@@ -338,6 +360,10 @@ export class OpsModel {
   async syncNow(): Promise<boolean> {
     const cfg = this.sheet;
     if (!cfg || this.readOnly || this.syncing || !this.station) return false;
+    if (!canWrite(cfg)) {
+      this.setSyncStatus('Tableur relié : tapez son mot de passe une fois sur cet appareil pour y envoyer le registre.');
+      return false;
+    }
     this.syncing = true;
     try {
       const pending = (await this.entries()).filter((e) => !e.synced);

@@ -1,12 +1,13 @@
 /**
  * Plan des Pistes Editor — registre d'ouverture des pistes et sauvegardes dans Google Sheet.
- * Version du script : 2 (l'application vérifie ce numéro avec « Tester la liaison »).
+ * Version du script : 3 (l'application vérifie ce numéro avec « Tester la liaison »).
  *
  * INSTALLATION (une seule fois, environ 5 minutes) :
  *  1. Créez un tableur Google Sheet vide (par ex. « Registre des pistes »).
  *  2. Menu Extensions → Apps Script. Effacez TOUT le contenu et collez tout ce fichier
  *     (bouton « Copier le script » de l'application, rubrique « Tableur »).
- *  3. Changez le mot de passe ci-dessous (MOT_DE_PASSE), puis enregistrez (icône disquette).
+ *  3. Changez le mot de passe ci-dessous (MOT_DE_PASSE) et l'identifiant admin (IDENTIFIANT_ADMIN),
+ *     puis enregistrez (icône disquette). Ce sont eux qui ouvrent l'application en admin.
  *  4. Bouton bleu « Déployer » → « Nouveau déploiement » → roue dentée → « Application Web » :
  *       - Exécuter en tant que : Moi
  *       - Qui peut accéder : Tout le monde   (PAS « Tout le monde avec un compte Google »)
@@ -31,8 +32,10 @@
  * du plan publié (pour les écrans) est publique pour qui connaît l'adresse.
  */
 var MOT_DE_PASSE = 'changez-moi';
+// Identifiant pour entrer dans l'application en admin (avec MOT_DE_PASSE). Majuscules indifférentes.
+var IDENTIFIANT_ADMIN = 'admin';
 
-var VERSION = 2;
+var VERSION = 3;
 var CHUNK = 45000; // une cellule contient au plus 50 000 caractères
 var BACKUPS_KEPT = 20; // sauvegardes gardées par station (les plus anciennes sont effacées)
 var STATUS_COLORS = {
@@ -158,6 +161,12 @@ function doPost(e) {
     data = JSON.parse(e.postData.contents);
   } catch (err) {
     return reply_({ ok: false, error: 'Message illisible.' });
+  }
+  // Connexion admin : identifiant et mot de passe (sans dire lequel des deux est faux).
+  if (data.action === 'login') {
+    var id = String(data.id || '').trim().toLowerCase();
+    var good = id === String(IDENTIFIANT_ADMIN).trim().toLowerCase() && data.key === MOT_DE_PASSE;
+    return reply_(good ? { ok: true, info: 'Bienvenue.' } : { ok: false, error: 'Identifiant ou mot de passe incorrect.' });
   }
   if (data.key !== MOT_DE_PASSE) return reply_({ ok: false, error: 'Mot de passe incorrect.' });
   if (data.action === 'ping') return reply_({ ok: true, info: 'Mot de passe accepté.' });

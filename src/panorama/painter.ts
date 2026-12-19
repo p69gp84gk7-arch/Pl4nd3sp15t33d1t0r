@@ -11,7 +11,8 @@
  */
 import type { Position } from 'geojson';
 import { PISTE_DIFFICULTIES } from '../osm/categories';
-import { depthOf, displayHeight, makeView, projectDisplay, viewAxes, widthAt, type PanoramaSettings, type View } from './projection';
+import type { Landmarks } from './landmarks';
+import { depthOf, displayHeight, hexOf, makeView, paletteOf, projectDisplay, viewAxes, widthAt, type Palette, type PanoramaSettings, type View } from './projection';
 import { castShadows, cellCenter, grow, mercX, mercY, sample, toMercBbox, type Bbox, type Grid, type PanoramaTerrain } from './terrain';
 
 export interface PanoramaWay {
@@ -30,16 +31,17 @@ export interface PanoramaScene {
   forests: Position[][][];
   /** Zones où la forêt est effacée. */
   clearings: Position[][][];
+  /** Secteurs du domaine : nom et point central (pour « SECTEUR LAC »…). */
+  sectors?: { name: string; at: Position }[];
+  /** La station elle-même (cartouche avec son altitude). */
+  resort?: { name: string; at: Position };
+  /** Sommets et villages autour (OpenStreetMap). */
+  landmarks?: Landmarks;
 }
 
 const RAD = Math.PI / 180;
 const SUN_ELEVATION = 32 * RAD;
 
-// ---------- Couleurs (gouache) ----------
-const HAZE: [number, number, number] = [0.74, 0.82, 0.95];
-const TREE_LIT: [number, number, number] = [0.16, 0.31, 0.24];
-const TREE_SHADE: [number, number, number] = [0.05, 0.14, 0.16];
-const TREE_SHADOW: [number, number, number] = [0.32, 0.43, 0.72];
 
 const VS = `
 attribute vec3 a_pos;
@@ -60,6 +62,13 @@ precision highp float;
 varying vec4 v_a;
 varying vec4 v_b;
 uniform float u_haze;
+uniform vec3 u_lit;
+uniform vec3 u_mid;
+uniform vec3 u_shade;
+uniform vec3 u_deep;
+uniform vec3 u_rockLit;
+uniform vec3 u_rockShade;
+uniform vec3 u_hazeCol;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
   vec2 i = floor(p);
@@ -85,10 +94,10 @@ void main() {
   float brush = fbm(w * 0.004) - 0.5;
   float l = lam * (1.0 - 0.9 * shadow) + brush * 0.08;
   // Neige : lumière chaude, terminateur net, ombres bleues (aérographe dans les dégradés).
-  vec3 lit = vec3(1.0, 0.985, 0.95);
-  vec3 mid = vec3(0.85, 0.89, 0.97);
-  vec3 shade = vec3(0.52, 0.64, 0.88);
-  vec3 deep = vec3(0.36, 0.48, 0.79);
+  vec3 lit = u_lit;
+  vec3 mid = u_mid;
+  vec3 shade = u_shade;
+  vec3 deep = u_deep;
   float sun = smoothstep(0.17, 0.24, l);
   vec3 inShade = mix(deep, shade, smoothstep(-0.05, 0.17, l + brush * 0.1));
   vec3 inSun = mix(mid, lit, smoothstep(0.3, 0.85, l));
@@ -99,8 +108,8 @@ void main() {
   float rock = smoothstep(36.0, 43.0, slope + (fbm(w * 0.02) - 0.5) * 8.0) * (1.0 - forest);
   float strata = smoothstep(0.3, 0.7, fract(hn * 11.0 + fbm(w * 0.012) * 1.4));
   float gully = fbm(vec2(w.x * 0.035, w.y * 0.035) + 3.0);
-  vec3 rockLit = vec3(0.64, 0.57, 0.50);
-  vec3 rockShade = vec3(0.23, 0.25, 0.37);
+  vec3 rockLit = u_rockLit;
+  vec3 rockShade = u_rockShade;
   vec3 rockc = mix(rockShade, rockLit, smoothstep(0.12, 0.5, l));
   rockc *= (0.8 + 0.25 * strata) * (0.78 + 0.4 * gully);
   // Vires et couloirs enneigés dans les rochers.
@@ -111,7 +120,7 @@ void main() {
   col = mix(col, col * vec3(0.66, 0.74, 0.78), forest * 0.4);
   // Brume bleutée sur les lointains.
   float hz = u_haze * clamp((t - 0.15) / 2.4, 0.0, 1.0);
-  col = mix(col, vec3(${HAZE.join(', ')}), hz * 0.9);
+  col = mix(col, u_hazeCol, hz * 0.9);
   // Grain de la peinture.
   col += (hash(gl_FragCoord.xy) - 0.5) * 0.022;
   gl_FragColor = vec4(col, 1.0);
@@ -198,10 +207,22 @@ interface Mesh {
 }
 const STRIDE = 11;
 
+/** Un nom écrit sur le panorama : son identifiant (pour le déplacer) et sa boîte, en pixels. */
+export interface PanoramaLabel {
+  id: string;
+  box: [number, number, number, number];
+}
+
 /** Taille du cadre peint par rapport au cadre automatique (pour déplacer la caméra au doigt). */
 export interface PanoramaFrame {
   fx: number;
   fy: number;
+  /** Les noms posés (sommets, secteurs, villages), pour les déplacer au doigt. */
+  labels?: PanoramaLabel[];
+  /** Les sommets que l'on voit sur l'image (du plus haut au plus bas), nommés ou non. */
+  peaks?: { name: string; ele: number }[];
+  /** Les villages que l'on voit sur l'image. */
+  places?: string[];
 }
 
 export interface PaintResult {
@@ -252,6 +273,7 @@ export async function paintPanorama(
   inside.sort((a, b) => a - b);
   const pick = (q: number) => inside[Math.min(inside.length - 1, Math.floor(q * inside.length))] ?? 0;
   const view = makeView(S, pick(0.01), pick(0.995), fmin, fmax);
+  const pal = paletteOf(S.colors, S.frost);
 
   // Direction du soleil : dans le repère du regard (droite, fond, haut), puis est, nord, haut.
   const A = S.sun * RAD;
@@ -319,7 +341,8 @@ export async function paintPanorama(
   // Cadre automatique (en mètres dessinés) : toute la zone, un peu de ciel au-dessus.
   const autoW = xmax - xmin;
   const s0 = W / autoW;
-  const autoH = Math.min(1.25 * W, Math.max(0.45 * W, (ymax - ymin) * s0 + 0.07 * W)) / s0;
+  // Avec les noms des sommets, un peu plus de ciel pour les écrire.
+  const autoH = Math.min(1.25 * W, Math.max(0.45 * W, (ymax - ymin) * s0 + (S.peakLabels ? 0.12 : 0.07) * W)) / s0;
   // Format choisi (ex. celui de la feuille) : le cadre automatique y tient en entier, puis la caméra zoome et se déplace.
   const ratio = S.ratio > 0 ? S.ratio : autoW / autoH;
   const visW = Math.max(autoW, autoH * ratio) / S.zoom;
@@ -354,27 +377,30 @@ export async function paintPanorama(
 
   say('Sapins…');
   await tick();
-  const trees = buildTrees(main, forest, view, local, k, S, s, toPx, zOf, tNear - 0.05, W, H);
+  const trees = buildTrees(main, forest, view, local, k, S, pal, s, toPx, zOf, tNear - 0.05, W, H);
 
   say('Peinture…');
   await tick();
   const gl = new GlPainter(W, H);
   try {
     const depth = gl.depth([mainMesh, backMesh]);
-    const paint = gl.paint([mainMesh, backMesh], trees, S.haze);
+    const paint = gl.paint([mainMesh, backMesh], trees, S.haze, pal);
     const out = document.createElement('canvas');
     out.width = W;
     out.height = H;
     const ctx = out.getContext('2d')!;
-    drawSky(ctx, W, H, depth);
+    drawSky(ctx, W, H, depth, pal);
     ctx.drawImage(paint, 0, 0);
-    drawRidges(ctx, W, H, depth);
+    drawRidges(ctx, W, H, depth, pal);
+    const boxes: [number, number, number, number][] = [];
     if (S.pistes) {
       say('Pistes et remontées…');
       await tick();
-      drawWays(ctx, scene, S, view, local, main, backGrid, toPx, zOf, depth, W, H);
+      drawWays(ctx, scene, S, view, local, main, backGrid, toPx, zOf, depth, W, H, boxes);
     }
     drawPaper(ctx, W, H);
+    const labels = drawLandmarks(ctx, scene, S, pal, view, local, main, backGrid, toPx, zOf, depth, W, H, boxes);
+    if (frameOut) Object.assign(frameOut, labels);
     return out;
   } finally {
     gl.dispose();
@@ -481,6 +507,7 @@ function buildTrees(
   local: (X: number, Y: number) => [number, number],
   k: number,
   S: PanoramaSettings,
+  pal: Palette,
   s: number,
   toPx: (x: number, y: number) => [number, number],
   zOf: (t: number) => number,
@@ -522,7 +549,7 @@ function buildTrees(
   const hazeK = (t: number) => S.haze * Math.min(1, Math.max(0, (t - 0.15) / 2.4)) * 0.9;
   const mix = (c: [number, number, number], t: number, d: number): [number, number, number] => {
     const hz = hazeK(t);
-    return [0, 1, 2].map((i) => (c[i] * d) * (1 - hz) + HAZE[i] * hz) as [number, number, number];
+    return [0, 1, 2].map((i) => c[i] * d * (1 - hz) + pal.haze[i] * hz) as [number, number, number];
   };
   const put = (x: number, y: number, z: number, c: [number, number, number], a: number) => {
     pos[n * 3] = x;
@@ -537,9 +564,9 @@ function buildTrees(
   for (const tr of list) {
     const { px, py, z, w, h, t } = tr;
     const dark = 0.85 + 0.3 * tr.v;
-    const lit = mix(TREE_LIT, t, dark);
-    const shade = mix(TREE_SHADE, t, dark);
-    const shadowC = mix(TREE_SHADOW, t, 1);
+    const lit = mix(pal.treeLit, t, dark);
+    const shade = mix(pal.treeShade, t, dark);
+    const shadowC = mix(pal.treeShadow, t, 1);
     // Ombre portée sur la neige, du côté opposé au soleil.
     const dir = sunRight <= 0 ? 1 : -1;
     const sx = dir * w * 1.3;
@@ -686,7 +713,7 @@ class GlPainter {
   }
 
   /** Le relief peint puis les sapins (image avec un fond transparent à la place du ciel). */
-  paint(meshes: (Mesh | undefined)[], trees: Trees, haze: number): HTMLCanvasElement {
+  paint(meshes: (Mesh | undefined)[], trees: Trees, haze: number, pal: Palette): HTMLCanvasElement {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.W, this.H);
@@ -698,6 +725,16 @@ class GlPainter {
     gl.disable(gl.BLEND);
     gl.useProgram(this.progPaint);
     gl.uniform1f(gl.getUniformLocation(this.progPaint, 'u_haze'), haze);
+    for (const [name, c] of [
+      ['u_lit', pal.lit],
+      ['u_mid', pal.mid],
+      ['u_shade', pal.shade],
+      ['u_deep', pal.deep],
+      ['u_rockLit', pal.rockLit],
+      ['u_rockShade', pal.rockShade],
+      ['u_hazeCol', pal.haze],
+    ] as const)
+      gl.uniform3f(gl.getUniformLocation(this.progPaint, name), c[0], c[1], c[2]);
     this.drawMeshes(this.progPaint, meshes);
     if (trees.count) {
       gl.depthFunc(gl.LEQUAL);
@@ -733,7 +770,7 @@ class GlPainter {
 }
 
 /** Ciel à l'aérographe : bleu profond en haut, pâle vers l'horizon, quelques nuées. */
-function drawSky(ctx: CanvasRenderingContext2D, W: number, H: number, depth: Float32Array): void {
+function drawSky(ctx: CanvasRenderingContext2D, W: number, H: number, depth: Float32Array, pal: Palette): void {
   // Ligne des sommets (le plus haut pixel de relief).
   let top = H;
   for (let i = 0; i < depth.length; i += 7)
@@ -743,9 +780,9 @@ function drawSky(ctx: CanvasRenderingContext2D, W: number, H: number, depth: Flo
     }
   const horizon = Math.min(H, top + 0.18 * H);
   const g = ctx.createLinearGradient(0, 0, 0, horizon);
-  g.addColorStop(0, '#2f5fae');
-  g.addColorStop(0.5, '#7fa8de');
-  g.addColorStop(1, '#e3edf9');
+  g.addColorStop(0, hexOf(pal.sky[0]));
+  g.addColorStop(0.5, hexOf(pal.sky[1]));
+  g.addColorStop(1, hexOf(pal.sky[2]));
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
   // Nuées très douces près de l'horizon.
@@ -768,7 +805,8 @@ function drawSky(ctx: CanvasRenderingContext2D, W: number, H: number, depth: Flo
 }
 
 /** Crêtes et lignes de relief cernées d'un trait bleu sombre (là où un plan cache le suivant). */
-function drawRidges(ctx: CanvasRenderingContext2D, W: number, H: number, depth: Float32Array): void {
+function drawRidges(ctx: CanvasRenderingContext2D, W: number, H: number, depth: Float32Array, pal: Palette): void {
+  const rc = pal.ridge.map((v) => Math.round(v * 255));
   const img = ctx.createImageData(W, H);
   const d = img.data;
   const thick = Math.max(1, Math.round(W / 1800));
@@ -784,9 +822,9 @@ function drawRidges(ctx: CanvasRenderingContext2D, W: number, H: number, depth: 
       if (gap < jump) continue;
       const a = above >= 2 ? 0.55 : Math.min(0.5, 0.2 + gap * 6);
       const i = (y * W + x) * 4;
-      d[i] = 38;
-      d[i + 1] = 56;
-      d[i + 2] = 104;
+      d[i] = rc[0];
+      d[i + 1] = rc[1];
+      d[i + 2] = rc[2];
       d[i + 3] = Math.round(a * 255);
     }
   const cv = document.createElement('canvas');
@@ -835,6 +873,7 @@ function drawWays(
   depth: Float32Array,
   W: number,
   H: number,
+  boxes: [number, number, number, number][],
 ): void {
   const heightAt = (X: number, Y: number) => {
     const v = sample(main, X, Y);
@@ -936,7 +975,6 @@ function drawWays(
   if (!S.labels) return;
   // Noms : au milieu du plus long tronçon visible, sans chevauchement.
   const fs = Math.max(11, Math.round(W / 115));
-  const boxes: [number, number, number, number][] = [];
   const length = (r: Pt[]) => r.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - r[i].x, p.y - r[i].y), 0);
   labels.sort((a, b) => Math.max(0, ...b.parts.map(length)) - Math.max(0, ...a.parts.map(length)));
   ctx.textAlign = 'center';
@@ -958,4 +996,255 @@ function drawWays(
     ctx.fillStyle = lab.color;
     ctx.fillText(lab.text, x, y);
   }
+}
+
+/** Boîte [gauche, haut, droite, bas] en pixels. */
+type Box = [number, number, number, number];
+const overlaps = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+
+/** Rectangle aux coins arrondis. */
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/**
+ * Les repères écrits par-dessus, comme sur les plans des pistes :
+ * - les sommets du fond, nommés en haut de l'image avec leur altitude, reliés par un trait ;
+ * - les noms des secteurs, en grandes capitales ;
+ * - les villages et la station dans un cartouche bleu, avec leur altitude.
+ * Chaque nom peut avoir été déplacé à la main (`S.offsets`).
+ */
+function drawLandmarks(
+  ctx: CanvasRenderingContext2D,
+  scene: PanoramaScene,
+  S: PanoramaSettings,
+  pal: Palette,
+  view: View,
+  local: (X: number, Y: number) => [number, number],
+  main: Grid,
+  back: Grid | undefined,
+  toPx: (x: number, y: number) => [number, number],
+  zOf: (t: number) => number,
+  depth: Float32Array,
+  W: number,
+  H: number,
+  taken: Box[],
+): Required<Pick<PanoramaFrame, 'labels' | 'peaks' | 'places'>> {
+  const labels: PanoramaLabel[] = [];
+  const peaksSeen: { name: string; ele: number }[] = [];
+  const placesSeen: string[] = [];
+  const ink = hexOf(pal.ridge.map((v) => v * 0.8) as [number, number, number]);
+  /** Un point (longitude, latitude) sur l'image : position, altitude du relief, et s'il est visible. */
+  const place = (lng: number, lat: number, slack = 0.006) => {
+    const X = mercX(lng);
+    const Y = mercY(lat);
+    let h = sample(main, X, Y);
+    let tol = slack;
+    if (!Number.isFinite(h) && back) {
+      h = sample(back, X, Y);
+      tol = slack * 2;
+    }
+    if (!Number.isFinite(h)) return undefined;
+    const [x, y] = local(X, Y);
+    const p = projectDisplay(view, x, y, displayHeight(view, h, depthOf(view, x, y)));
+    const [px, py] = toPx(p.x, p.y);
+    const ix = Math.round(px);
+    if (ix < 0 || ix >= W || py < 0 || py >= H) return { px, py, h, on: false };
+    const d = (zOf(p.t) + 1) / 2;
+    // Visible si rien n'est devant (on regarde juste sous le point, et un peu à côté).
+    let on = false;
+    for (const dy of [1, 3, 6]) {
+      const iy = Math.min(H - 1, Math.round(py) + dy);
+      if (depth[iy * W + ix] >= d - tol) on = true;
+    }
+    return { px, py, h, on };
+  };
+  const offset = (id: string): [number, number] => {
+    const o = S.offsets[id];
+    return o ? [o[0] * W, o[1] * W] : [0, 0];
+  };
+  const halo = (text: string, x: number, y: number, fill: string, width: number) => {
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = width;
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, x, y);
+  };
+  const lm = scene.landmarks;
+
+  // ---------- Sommets ----------
+  if (lm?.peaks.length) {
+    const fs = Math.max(10, Math.round(W / 92));
+    const seen: { name: string; ele: number; px: number; py: number }[] = [];
+    for (const pk of lm.peaks) {
+      const at = place(pk.lng, pk.lat);
+      if (!at?.on) continue;
+      const ele = Math.round(pk.ele ?? at.h);
+      if (seen.some((o) => o.name === pk.name)) continue;
+      seen.push({ name: pk.name, ele, px: at.px, py: at.py });
+    }
+    seen.sort((a, b) => b.ele - a.ele);
+    peaksSeen.push(...seen.map(({ name, ele }) => ({ name, ele })));
+    if (S.peakLabels) {
+      const hidden = new Set(S.hiddenPeaks);
+      const chosen = seen.filter((p) => !hidden.has(p.name)).slice(0, S.peakCount);
+      const placed: Box[] = [];
+      const rowH = fs * 2.75;
+      const top = fs * 0.7;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      for (const pk of chosen) {
+        const name = pk.name.toUpperCase();
+        ctx.font = `700 ${fs}px 'Helvetica Neue', Arial, sans-serif`;
+        const tw = Math.max(ctx.measureText(name).width, fs * 3.2) + fs * 0.6;
+        const bh = fs * 2.35;
+        const id = `peak:${pk.name}`;
+        const [ox, oy] = offset(id);
+        let box: Box | undefined;
+        for (let r = 0; r < 4 && !box; r++)
+          for (const shift of [0, -0.55, 0.55, -1.1, 1.1]) {
+            const cx = Math.min(W - tw / 2 - 2, Math.max(tw / 2 + 2, pk.px + shift * tw));
+            const y = top + r * rowH;
+            const b: Box = [cx - tw / 2, y, cx + tw / 2, y + bh];
+            if (b[3] > pk.py - fs * 0.8) break;
+            if (placed.some((o) => overlaps(o, b))) continue;
+            box = b;
+            break;
+          }
+        // Sommet trop haut sur l'image : le nom va juste au-dessus.
+        if (!box) {
+          const y = Math.max(2, pk.py - bh - fs);
+          const cx = Math.min(W - tw / 2 - 2, Math.max(tw / 2 + 2, pk.px));
+          const b: Box = [cx - tw / 2, y, cx + tw / 2, y + bh];
+          if (placed.some((o) => overlaps(o, b)) && !S.offsets[id]) continue;
+          box = b;
+        }
+        box = [box[0] + ox, box[1] + oy, box[2] + ox, box[3] + oy];
+        placed.push(box);
+        const cx = (box[0] + box[2]) / 2;
+        // Trait vertical du sommet jusqu'au nom.
+        ctx.strokeStyle = ink;
+        ctx.globalAlpha = 0.75;
+        ctx.lineWidth = Math.max(1, fs / 11);
+        const y0 = pk.py - fs * 0.25;
+        const below = box[1] > pk.py;
+        const yb = below ? box[1] - fs * 0.15 : box[3] + fs * 0.15;
+        ctx.beginPath();
+        ctx.moveTo(pk.px, y0);
+        if (!below) ctx.lineTo(pk.px, Math.min(y0, yb + fs * 0.6));
+        ctx.lineTo(cx, yb);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = ink;
+        ctx.beginPath();
+        ctx.arc(pk.px, pk.py - fs * 0.15, Math.max(1.5, fs / 6), 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.font = `700 ${fs}px 'Helvetica Neue', Arial, sans-serif`;
+        halo(name, cx, box[1], ink, fs * 0.32);
+        ctx.font = `500 ${Math.round(fs * 0.9)}px 'Helvetica Neue', Arial, sans-serif`;
+        halo(`${pk.ele.toLocaleString('fr-FR')} m`, cx, box[1] + fs * 1.15, ink, fs * 0.3);
+        labels.push({ id, box });
+      }
+    }
+  }
+
+  // ---------- Secteurs ----------
+  if (S.sectorLabels && scene.sectors?.length) {
+    const fs = Math.max(13, Math.round(W / 52));
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${fs}px 'Helvetica Neue', Arial, sans-serif`;
+    const placed: Box[] = [];
+    for (const sec of scene.sectors) {
+      const at = place(sec.at[0], sec.at[1], 0.03);
+      if (!at) continue;
+      const id = `sector:${sec.name}`;
+      const [ox, oy] = offset(id);
+      const text = `SECTEUR ${sec.name.toUpperCase()}`;
+      const tw = ctx.measureText(text).width;
+      const x = Math.min(W - tw / 2 - 4, Math.max(tw / 2 + 4, at.px)) + ox;
+      let y = at.py - fs * 1.6 + oy;
+      // Deux secteurs proches sur l'image : le second monte un peu (sauf s'il a été placé à la main).
+      const boxAt = (yy: number): Box => [x - tw / 2, yy - fs * 0.6, x + tw / 2, yy + fs * 0.6];
+      for (let i = 0; i < 4 && !S.offsets[id] && placed.some((b) => overlaps(b, boxAt(y))); i++) y -= fs * 1.25;
+      if (y < -fs || y > H + fs) continue;
+      halo(text, x, y, ink, fs * 0.38);
+      placed.push(boxAt(y));
+      labels.push({ id, box: boxAt(y) });
+    }
+  }
+
+  // ---------- Villages et station ----------
+  if (S.placeLabels) {
+    const fs = Math.max(11, Math.round(W / 88));
+    const hidden = new Set(S.hiddenPlaces);
+    const list = [
+      ...(scene.resort ? [{ name: scene.resort.name, lng: scene.resort.at[0], lat: scene.resort.at[1], ele: undefined as number | undefined, rank: -1 }] : []),
+      ...(lm?.places ?? []),
+    ];
+    const placed: Box[] = [];
+    let count = 0;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const pl of list) {
+      if (count >= 8 || (pl.rank ?? 3) >= 3) continue;
+      if (placesSeen.includes(pl.name)) continue;
+      const at = place(pl.lng, pl.lat, 0.02);
+      if (!at?.on) continue;
+      placesSeen.push(pl.name);
+      if (hidden.has(pl.name)) continue;
+      const ele = Math.round((pl.ele ?? at.h) / 10) * 10;
+      const text = `${pl.name.toUpperCase()} (${ele.toLocaleString('fr-FR')} M)`;
+      ctx.font = `700 ${fs}px 'Helvetica Neue', Arial, sans-serif`;
+      const tw = ctx.measureText(text).width + fs * 1.2;
+      const bh = fs * 1.9;
+      const id = `place:${pl.name}`;
+      const [ox, oy] = offset(id);
+      const cx = Math.min(W - tw / 2 - 3, Math.max(tw / 2 + 3, at.px)) + ox;
+      // Au-dessus du village ; s'il y a déjà un nom (secteur, autre village), plus haut ou en dessous.
+      const others = [...placed, ...labels.map((l) => l.box)];
+      const tries = S.offsets[id] ? [at.py - fs * 2.2 - bh] : [at.py - fs * 2.2 - bh, at.py - fs * 3.4 - 2 * bh, at.py + fs * 1.6];
+      const y0 = tries.find((t) => !others.some((o) => overlaps(o, [cx - tw / 2, t + oy, cx + tw / 2, t + oy + bh])));
+      if (y0 === undefined) continue;
+      const y = y0 + oy;
+      const box: Box = [cx - tw / 2, y, cx + tw / 2, y + bh];
+      placed.push(box);
+      count++;
+      // Petit trait et point jusqu'au village.
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.5, fs / 6);
+      ctx.beginPath();
+      ctx.moveTo(cx, box[1] > at.py ? box[1] : box[3]);
+      ctx.lineTo(at.px, at.py);
+      ctx.stroke();
+      ctx.fillStyle = '#1d4f9c';
+      ctx.beginPath();
+      ctx.arc(at.px, at.py, Math.max(2, fs / 4), 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.save();
+      ctx.shadowColor = 'rgba(10, 30, 70, 0.35)';
+      ctx.shadowBlur = fs * 0.4;
+      ctx.shadowOffsetY = fs * 0.1;
+      roundRect(ctx, box[0], box[1], tw, bh, fs * 0.35);
+      ctx.fillStyle = '#1d4f9c';
+      ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = Math.max(1, fs / 8);
+      roundRect(ctx, box[0], box[1], tw, bh, fs * 0.35);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(text, cx, y + bh / 2 + fs * 0.05);
+      labels.push({ id, box });
+    }
+  }
+  taken.push(...labels.map((l) => l.box));
+  return { labels, peaks: peaksSeen, places: placesSeen };
 }

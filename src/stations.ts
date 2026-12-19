@@ -26,6 +26,13 @@ export interface Station {
    * dessinée sur le plan, ou un secteur choisi dans la fiche d'une piste, passe avant.
    */
   sectors?: SectorSeed[];
+  /**
+   * Tableur Google Sheet de la station (adresse du script publié) : relié automatiquement,
+   * sans rien coller. La lecture est publique (écrans) ; l'écriture demande le mot de passe du script.
+   */
+  sheetUrl?: string;
+  /** La station elle-même (nom et position), pour son cartouche sur la perspective peinte. */
+  resort?: { name: string; at: [number, number] };
 }
 
 export const STATIONS: Station[] = [
@@ -39,6 +46,8 @@ export const STATIONS: Station[] = [
     domain: [0.53, 42.72, 0.625, 42.805],
     ops: true,
     active: true,
+    resort: { name: 'Luchon-Superbagnères', at: [0.5779, 42.7686] },
+    sheetUrl: 'https://script.google.com/macros/s/AKfycbyuEY1qHLFJAbjbxvbfrrYVjpyS7jS5pf63at98eIFuMmLQiCHW8AWl9AqzrIdUYkA/exec',
     sectors: [
       { name: 'Téchous', lifts: ['Téchous', 'Crabioules'] },
       { name: 'Lac', lifts: ['Lac', 'Arbesquens'] },
@@ -71,3 +80,6 @@ export function findStation(id: string): Station | undefined {
 
 /** Domaines dont on gère l'ouverture des pistes (pour l'instant : Luchon-Superbagnères). */
 export const OPS_STATIONS = ACTIVE_STATIONS.filter((s) => s.ops);
+
+/** Tableur relié d'office (celui de la première station qui en a un). */
+export const DEFAULT_SHEET_URL = ACTIVE_STATIONS.find((s) => s.sheetUrl)?.sheetUrl;

@@ -47,7 +47,53 @@ export interface PanoramaSettings {
   panY: number;
   /** Format de l'image, largeur / hauteur (0 = automatique, d'après le relief). */
   ratio: number;
+  /** Couleurs : un style préréglé, ou « perso » si l'on a changé une couleur. */
+  palette: PaletteId;
+  colors: PanoramaColors;
+  /** Neige sur les sapins (0 = sapins sombres, 1 = sapins givrés très pâles). */
+  frost: number;
+  /** Sommets du fond : noms et altitudes en haut de l'image, reliés par un trait. */
+  peakLabels: boolean;
+  /** Nombre de sommets nommés au plus (les plus hauts parmi ceux qu'on voit). */
+  peakCount: number;
+  /** Sommets que l'on ne veut pas nommer. */
+  hiddenPeaks: string[];
+  /** Noms des secteurs (« SECTEUR LAC »…). */
+  sectorLabels: boolean;
+  /** Cartouches bleus des villages et de la station, avec l'altitude. */
+  placeLabels: boolean;
+  /** Villages que l'on ne veut pas nommer. */
+  hiddenPlaces: string[];
+  /** Noms déplacés à la main : décalage (en largeurs d'image) par nom. */
+  offsets: Record<string, [number, number]>;
 }
+
+/** Les couleurs que l'on peut choisir (les teintes intermédiaires en sont tirées). */
+export interface PanoramaColors {
+  snow: string;
+  shade: string;
+  forest: string;
+  rock: string;
+  sky: string;
+}
+
+export type PaletteId = 'gouache' | 'neige' | 'perso';
+
+/** Styles préréglés. */
+export const PALETTES: { id: Exclude<PaletteId, 'perso'>; label: string; colors: PanoramaColors; frost: number }[] = [
+  {
+    id: 'gouache',
+    label: 'Gouache (ombres bleues, sapins sombres)',
+    colors: { snow: '#fffbf2', shade: '#85a3e0', forest: '#294f3d', rock: '#a39180', sky: '#2f5fae' },
+    frost: 0,
+  },
+  {
+    id: 'neige',
+    label: 'Neige claire (blanc lumineux, forêts givrées)',
+    colors: { snow: '#ffffff', shade: '#a7c0ea', forest: '#4f7378', rock: '#b3aaa4', sky: '#6fa3e2' },
+    frost: 0.55,
+  },
+];
 
 export const DEFAULT_PANORAMA: PanoramaSettings = {
   bearing: 180,
@@ -68,6 +114,37 @@ export const DEFAULT_PANORAMA: PanoramaSettings = {
   panX: 0,
   panY: 0,
   ratio: 0,
+  palette: 'gouache',
+  colors: { ...PALETTES[0].colors },
+  frost: 0,
+  peakLabels: false,
+  peakCount: 8,
+  hiddenPeaks: [],
+  sectorLabels: false,
+  placeLabels: false,
+  hiddenPlaces: [],
+  offsets: {},
+};
+
+/**
+ * Réglages de départ de l'onglet « Perspective » : comme les plans des pistes de la station,
+ * on regarde vers le sud (Luchon en bas à gauche, les grands sommets au fond), sommets et noms affichés.
+ */
+export const PERSPECTIVE_PRESET: Partial<PanoramaSettings> = {
+  bearing: 185,
+  near: 64,
+  far: 18,
+  exaggeration: 1.6,
+  peaks: 0.45,
+  converge: 0.22,
+  area: 'pistes',
+  ratio: Math.SQRT2,
+  palette: 'neige',
+  colors: { ...PALETTES[1].colors },
+  frost: PALETTES[1].frost,
+  peakLabels: true,
+  sectorLabels: true,
+  placeLabels: true,
 };
 
 export const ZOOM_MIN = 0.5;
@@ -121,6 +198,98 @@ export function normalizePanorama(raw: unknown): PanoramaSettings {
     panX: num(r.panX, d.panX, -1, 1),
     panY: num(r.panY, d.panY, -1, 1),
     ratio: r.ratio === 0 ? 0 : num(r.ratio, d.ratio, 0.5, 3),
+    palette: r.palette === 'neige' || r.palette === 'perso' ? r.palette : 'gouache',
+    colors: normalizeColors(r.colors, PALETTES.find((p) => p.id === r.palette)?.colors ?? d.colors),
+    frost: num(r.frost, d.frost, 0, 1),
+    peakLabels: bool(r.peakLabels, d.peakLabels),
+    peakCount: Math.round(num(r.peakCount, d.peakCount, 1, 20)),
+    hiddenPeaks: strings(r.hiddenPeaks),
+    sectorLabels: bool(r.sectorLabels, d.sectorLabels),
+    placeLabels: bool(r.placeLabels, d.placeLabels),
+    hiddenPlaces: strings(r.hiddenPlaces),
+    offsets: normalizeOffsets(r.offsets),
+  };
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 200) : []);
+
+function normalizeColors(v: unknown, def: PanoramaColors): PanoramaColors {
+  const c = (v ?? {}) as Partial<Record<keyof PanoramaColors, unknown>>;
+  const out = { ...def };
+  for (const k of Object.keys(def) as (keyof PanoramaColors)[]) {
+    const x = c[k];
+    if (typeof x === 'string' && HEX.test(x)) out[k] = x.toLowerCase();
+  }
+  return out;
+}
+
+function normalizeOffsets(v: unknown): Record<string, [number, number]> {
+  const out: Record<string, [number, number]> = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const [k, o] of Object.entries(v as Record<string, unknown>).slice(0, 300)) {
+    if (!Array.isArray(o) || o.length !== 2) continue;
+    const [x, y] = o;
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+    out[k] = [Math.min(1, Math.max(-1, x)), Math.min(2, Math.max(-2, y))];
+  }
+  return out;
+}
+
+type Rgb = [number, number, number];
+
+/** Couleur « #rrggbb » → rouge, vert, bleu entre 0 et 1. */
+export function rgbOf(hex: string): Rgb {
+  const n = parseInt(hex.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+export function hexOf(c: Rgb): string {
+  return '#' + c.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('');
+}
+
+const mixRgb = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const WHITE: Rgb = [1, 1, 1];
+
+/** Toutes les teintes du peintre, tirées des cinq couleurs choisies et du givre. */
+export interface Palette {
+  lit: Rgb;
+  mid: Rgb;
+  shade: Rgb;
+  deep: Rgb;
+  rockLit: Rgb;
+  rockShade: Rgb;
+  haze: Rgb;
+  treeLit: Rgb;
+  treeShade: Rgb;
+  treeShadow: Rgb;
+  /** Ciel : en haut, au milieu, à l'horizon. */
+  sky: [Rgb, Rgb, Rgb];
+  ridge: Rgb;
+}
+
+export function paletteOf(colors: PanoramaColors, frost = 0): Palette {
+  const lit = rgbOf(colors.snow);
+  const shade = rgbOf(colors.shade);
+  const deep: Rgb = [shade[0] * 0.69, shade[1] * 0.75, shade[2] * 0.9];
+  const forest = rgbOf(colors.forest);
+  const rock = rgbOf(colors.rock);
+  const sky = rgbOf(colors.sky);
+  const f = Math.min(1, Math.max(0, frost));
+  return {
+    lit,
+    mid: mixRgb(mixRgb(lit, shade, 0.32), [0.85, 0.89, 0.97], 0.3),
+    shade,
+    deep,
+    rockLit: rock,
+    rockShade: mixRgb([rock[0] * 0.3, rock[1] * 0.3, rock[2] * 0.3], deep, 0.45),
+    haze: mixRgb(sky, WHITE, 0.72),
+    // Sapins givrés : la neige sur les branches les éclaircit vers le blanc et le bleu des ombres.
+    treeLit: mixRgb(forest, lit, f * 0.55),
+    treeShade: mixRgb([forest[0] * 0.32, forest[1] * 0.45, forest[2] * 0.65], shade, f * 0.5),
+    treeShadow: [deep[0] * 0.95, deep[1] * 0.92, deep[2] * 0.92],
+    sky: [sky, mixRgb(sky, WHITE, 0.4), mixRgb(sky, WHITE, 0.85)],
+    ridge: [deep[0] * 0.45, deep[1] * 0.47, deep[2] * 0.52],
   };
 }
 

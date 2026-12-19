@@ -9,6 +9,7 @@
  * Google directement, sans demande d'autorisation préalable (CORS).
  */
 import { gunzipSync, gzipSync, strFromU8, strToU8 } from 'fflate';
+import { DEFAULT_SHEET_URL } from '../stations';
 import { LOG_COLUMNS, type LogEntry, logRow, type OpsState } from './status';
 
 export interface SheetConfig {
@@ -20,18 +21,35 @@ export interface SheetConfig {
 
 const CONFIG_KEY = 'plan-des-pistes:sheet';
 
-export function loadSheetConfig(): SheetConfig | undefined {
+/** Marque « tableur délié volontairement » (on ne revient pas alors au tableur de la station). */
+const UNLINKED = 'off';
+
+/**
+ * Tableur enregistré dans ce navigateur ; sinon celui de la station, relié d'office
+ * (sans mot de passe : il reste à le taper une fois pour pouvoir écrire).
+ */
+export function loadSheetConfig(fallbackUrl: string | undefined = DEFAULT_SHEET_URL): SheetConfig | undefined {
   try {
-    const c = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? 'null') as SheetConfig | null;
-    return c && isSheetUrl(c.url) ? { url: c.url, key: c.key ?? '' } : undefined;
+    const raw = localStorage.getItem(CONFIG_KEY);
+    if (raw === UNLINKED) return undefined;
+    const c = JSON.parse(raw ?? 'null') as SheetConfig | null;
+    if (c && isSheetUrl(c.url)) return { url: c.url, key: c.key ?? '' };
   } catch {
-    return undefined;
+    /* rien d'enregistré de lisible */
   }
+  return isSheetUrl(fallbackUrl) ? { url: fallbackUrl, key: '' } : undefined;
 }
 
 export function saveSheetConfig(c: SheetConfig | undefined): void {
-  if (c) localStorage.setItem(CONFIG_KEY, JSON.stringify(c));
-  else localStorage.removeItem(CONFIG_KEY);
+  localStorage.setItem(CONFIG_KEY, c ? JSON.stringify(c) : UNLINKED);
+}
+
+/** Le mot de passe a été donné : on peut écrire dans le tableur. */
+export const canWrite = (c: SheetConfig | undefined): boolean => !!c && c.key.length > 0;
+
+/** Vérifie le mot de passe (sans rien écrire). */
+export async function sheetPing(cfg: SheetConfig, fetchFn: typeof fetch = fetch): Promise<void> {
+  await sheetPost(cfg, { action: 'ping' }, fetchFn);
 }
 
 /** On n'accepte que des adresses de scripts Google (rien d'autre ne reçoit les données). */
@@ -116,7 +134,7 @@ export function unpackPlan(b64: string): unknown {
 // ---------- Test de la liaison ----------
 
 /** Version du script attendue (voir docs/registre-google-sheet.gs). */
-export const SCRIPT_VERSION = 2;
+export const SCRIPT_VERSION = 3;
 
 /** Ce qui ne va pas dans l'adresse collée (ou undefined si elle a la bonne forme). */
 export function sheetUrlProblem(raw: string): string | undefined {
@@ -202,7 +220,8 @@ export async function diagnoseSheet(cfg: SheetConfig, station: string, fetchFn: 
       return steps;
     }
     if (!r.ok || version < SCRIPT_VERSION) {
-      steps.push({ ok: false, text: `Le script du tableur est une ancienne version : les sauvegardes ne marcheront pas. ${UPDATE_HELP}` });
+      const lacks = r.ok && version === 2 ? 'l’identifiant admin n’est pas vérifié à la connexion' : 'les sauvegardes ne marcheront pas';
+      steps.push({ ok: false, text: `Le script du tableur est une ancienne version : ${lacks}. ${UPDATE_HELP}` });
       return steps;
     }
     steps.push({ ok: true, text: 'Mot de passe accepté : l’envoi du registre et les sauvegardes sont possibles.' });
@@ -239,4 +258,38 @@ export async function sheetRestore(cfg: SheetConfig, station: string, id: string
   const r = await sheetPost(cfg, { action: 'restore', station, id }, fetchFn);
   if (typeof r.data !== 'string') throw new Error('Sauvegarde vide.');
   return unpackPlan(r.data);
+}
+
+/** Date d'une sauvegarde (en millisecondes), lue au début de son identifiant ; 0 si illisible. */
+export function backupTime(id: string): number {
+  const t = Date.parse(id.slice(0, 24));
+  return Number.isFinite(t) ? t : 0;
+}
+
+// ---------- Connexion admin ----------
+
+/** Le tableur a répondu « non » (et pas : pas de réseau). */
+export class LoginRefused extends Error {}
+
+/**
+ * Vérifie l'identifiant et le mot de passe admin auprès du script du tableur.
+ * Avec un script plus ancien (version 2), seul le mot de passe est vérifié : `legacy` le signale.
+ * Lance `LoginRefused` si c'est refusé, une autre erreur si le tableur est injoignable.
+ */
+export async function adminLogin(cfg: SheetConfig, id: string, fetchFn: typeof fetch = fetch): Promise<{ legacy: boolean }> {
+  const res = await fetchFn(cfg.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: 'login', id: id.trim(), key: cfg.key }),
+    redirect: 'follow',
+  });
+  const r = await readReply(res);
+  if (r.ok) return { legacy: false };
+  const version = typeof r.version === 'number' ? r.version : 1;
+  // Ancien script : le mot de passe est passé (il réclame ensuite une station).
+  if (version < 3 && r.error === 'Station manquante.') return { legacy: true };
+  if (r.error === 'Mot de passe incorrect.' || r.error === 'Identifiant ou mot de passe incorrect.')
+    throw new LoginRefused('Identifiant ou mot de passe incorrect.');
+  // Autre souci (script en panne…) : ce n'est pas un refus, on ne déconnecte personne.
+  throw new Error(r.error ?? 'Le tableur n’a pas pu vérifier la connexion.');
 }

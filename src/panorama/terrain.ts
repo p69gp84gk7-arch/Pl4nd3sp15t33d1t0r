@@ -26,6 +26,26 @@ export interface Grid {
 export const mercX = (lng: number) => (EARTH * lng * Math.PI) / 180;
 export const mercY = (lat: number) => EARTH * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
 export const lngOf = (x: number) => (x / EARTH) * (180 / Math.PI);
+export const latOf = (y: number) => (2 * Math.atan(Math.exp(y / EARTH)) - Math.PI / 2) * (180 / Math.PI);
+
+/** Emprise en mètres Web Mercator → longitudes, latitudes. */
+export function toLngLatBbox(b: Bbox): Bbox {
+  return [lngOf(b[0]), latOf(b[1]), lngOf(b[2]), latOf(b[3])];
+}
+
+/**
+ * Emprise des montagnes autour d'une zone (mètres Web Mercator) : trois fois sa taille
+ * de chaque côté, et au moins 30 km (en Mercator) de rayon pour voir les grands sommets du fond.
+ */
+export function surroundingsBox(area: Bbox): Bbox {
+  const areaM = toMercBbox(area);
+  const zone = grow(areaM, 0.45);
+  const size = Math.max(areaM[2] - areaM[0], areaM[3] - areaM[1]);
+  const cx = (zone[0] + zone[2]) / 2;
+  const cy = (zone[1] + zone[3]) / 2;
+  const half = Math.max(size * 3, 30000);
+  return [cx - half, cy - half, cx + half, cy + half];
+}
 
 /** Emprise (longitudes, latitudes) → mètres Web Mercator. */
 export function toMercBbox(b: Bbox): Bbox {
@@ -221,11 +241,7 @@ export async function loadTerrain(area: Bbox, surroundings: boolean, say: (msg: 
   let back: Grid | undefined;
   if (surroundings) {
     say('Montagnes autour…');
-    const size = Math.max(areaM[2] - areaM[0], areaM[3] - areaM[1]);
-    const cx = (zone[0] + zone[2]) / 2;
-    const cy = (zone[1] + zone[3]) / 2;
-    const half = size * 3;
-    const bb: Bbox = [cx - half, cy - half, cx + half, cy + half];
+    const bb = surroundingsBox(area);
     const [bc, br] = gridSize(bb, BACK_MAX);
     try {
       back = await terrariumGrid(bb, bc, br, 11, signal);

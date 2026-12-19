@@ -89,9 +89,9 @@ describe('script du tableur', () => {
   it('ajoute les lignes du registre sans doublon', () => {
     const { post, sheets } = load();
     const base = { key: 'changez-moi', action: 'log', station: 'sb', columns };
-    expect(post({ ...base, rows: [row('a'), row('b')] })).toEqual({ ok: true, added: 2, version: 2 });
+    expect(post({ ...base, rows: [row('a'), row('b')] })).toEqual({ ok: true, added: 2, version: 3 });
     // Renvoi (réponse perdue) : les lignes déjà notées ne sont pas répétées.
-    expect(post({ ...base, rows: [row('b'), row('c')] })).toEqual({ ok: true, added: 1, version: 2 });
+    expect(post({ ...base, rows: [row('b'), row('c')] })).toEqual({ ok: true, added: 1, version: 3 });
     const reg = sheets.get('Registre')!;
     expect(reg.getLastRow()).toBe(4);
     expect(reg.rows.map((r) => r[3])).toEqual(['Identifiant', 'a', 'b', 'c']);
@@ -102,11 +102,11 @@ describe('script du tableur', () => {
     const state = JSON.stringify({ updated: 5, targets: { x: { status: 'open' } } });
     post({ key: 'changez-moi', action: 'log', station: 'sb', columns, rows: [], state, table: [{ name: 'A', type: 'Piste bleue', sector: 'Céciré', status: 'Ouverte', since: '08:00', note: '' }] });
     const plan = `=+${'H4sI'.repeat(30000)}`; // 120 002 caractères : 3 morceaux
-    expect(post({ key: 'changez-moi', action: 'plan', station: 'sb', plan })).toEqual({ ok: true, version: 2 });
-    expect(post({ key: 'changez-moi', action: 'plan', station: 'sb', plan })).toEqual({ ok: true, version: 2 });
-    expect(get({ station: 'sb', what: 'state' })).toEqual({ ok: true, state, version: 2 });
-    expect(get({ station: 'sb', what: 'plan' })).toEqual({ ok: true, plan, version: 2 });
-    expect(get({ station: 'autre', what: 'plan' })).toEqual({ ok: true, plan: '', version: 2 });
+    expect(post({ key: 'changez-moi', action: 'plan', station: 'sb', plan })).toEqual({ ok: true, version: 3 });
+    expect(post({ key: 'changez-moi', action: 'plan', station: 'sb', plan })).toEqual({ ok: true, version: 3 });
+    expect(get({ station: 'sb', what: 'state' })).toEqual({ ok: true, state, version: 3 });
+    expect(get({ station: 'sb', what: 'plan' })).toEqual({ ok: true, plan, version: 3 });
+    expect(get({ station: 'autre', what: 'plan' })).toEqual({ ok: true, plan: '', version: 3 });
     // Republier ne fait pas grossir le tableur.
     expect(sheets.get('Données')!.getLastRow()).toBe(1 + 1 + 3);
     expect(sheets.get('État sb')!.rows[1]).toEqual(['A', 'Piste bleue', 'Céciré', 'Ouverte', '08:00', '']);
@@ -115,9 +115,20 @@ describe('script du tableur', () => {
 
   it('répond au test de liaison avec sa version, sans station', () => {
     const { post, get } = load();
-    expect(get({})).toMatchObject({ ok: true, version: 2 });
-    expect(post({ key: 'changez-moi', action: 'ping' })).toMatchObject({ ok: true, version: 2 });
+    expect(get({})).toMatchObject({ ok: true, version: 3 });
+    expect(post({ key: 'changez-moi', action: 'ping' })).toMatchObject({ ok: true, version: 3 });
     expect(post({ key: 'faux', action: 'ping' })).toMatchObject({ ok: false, error: 'Mot de passe incorrect.' });
+  });
+
+  it('vérifie la connexion admin (identifiant et mot de passe)', () => {
+    const { post, sheets } = load();
+    expect(post({ action: 'login', id: 'admin', key: 'changez-moi' })).toMatchObject({ ok: true, version: 3 });
+    // Majuscules et espaces autour de l'identifiant (clavier de téléphone) : acceptés.
+    expect(post({ action: 'login', id: ' Admin ', key: 'changez-moi' })).toMatchObject({ ok: true });
+    expect(post({ action: 'login', id: 'autre', key: 'changez-moi' })).toEqual({ ok: false, error: 'Identifiant ou mot de passe incorrect.', version: 3 });
+    expect(post({ action: 'login', id: 'admin', key: 'faux' })).toEqual({ ok: false, error: 'Identifiant ou mot de passe incorrect.', version: 3 });
+    expect(post({ action: 'login', key: 'changez-moi' })).toMatchObject({ ok: false });
+    expect(sheets.size).toBe(0);
   });
 
   it('garde les sauvegardes du projet, les liste et les rend, 20 au plus par station', () => {

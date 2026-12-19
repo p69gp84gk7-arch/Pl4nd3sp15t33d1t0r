@@ -38,6 +38,7 @@ import { LngLat } from 'maplibre-gl';
 import { presetGrid, warpPoint } from './warp';
 import { orderAcross, panoramaLayout, type SectorBox, splitDomain, viewBox } from './sectorsPreset';
 import { openPanoramaDialog, renderPanorama, type PanoramaSource } from '../panorama/panoramaDialog';
+import type { PanoramaSettings } from '../panorama/projection';
 
 export type { ComposeSettings } from './page';
 
@@ -60,6 +61,10 @@ export interface ComposeOptions {
   domain?: SectorBox['bbox'] | undefined;
   /** Relief, pistes et forêts pour peindre un panorama (absent : pas de panorama). */
   panorama?: PanoramaSource;
+  /** La vue réglée dans l'onglet « Perspective », proposée telle quelle. */
+  perspective?: PanoramaSettings;
+  /** Poser tout de suite la perspective sur la page (bouton « Mettre en page » de l'onglet). */
+  addPerspective?: boolean;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: (Node | string)[]) {
@@ -170,7 +175,8 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     }
     if (!ok) s.pieces.splice(s.pieces.indexOf(p), 1);
   }
-  if (s.pieces.length === 0) {
+  // Page vide : on commence par une photo de la carte (sauf si l'on vient poser la perspective).
+  if (s.pieces.length === 0 && !(opts.addPerspective && opts.perspective && opts.panorama)) {
     try {
       addPiece('Vue 1', await photograph());
     } catch {
@@ -452,6 +458,12 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       preset.addEventListener('click', () => void addSectorsPlan());
       addMenu.append(preset);
     }
+    if (adding !== 'inset' && opts.panorama && opts.perspective) {
+      const persp = el('button', { type: 'button' }, icon('mountain-snow'), 'La perspective (onglet « Perspective »)');
+      persp.title = 'Le panorama réglé dans l’onglet Perspective (angle, sommets, noms, couleurs), tel quel';
+      persp.addEventListener('click', () => void addPerspective());
+      addMenu.append(persp);
+    }
     if (adding !== 'inset' && opts.panorama) {
       const pano = el('button', { type: 'button' }, icon('mountain-snow'), 'Panorama peint (carte alpine à la gouache)…');
       pano.title = 'Le relief repeint comme un plan des pistes à l’ancienne : premier plan vu d’en haut, sommets redressés, neige, ombres bleues, sapins';
@@ -696,25 +708,43 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
         // La largeur reste ; la hauteur suit la nouvelle image.
         if (Math.abs(piece.aspect - oldAspect) > 0.01) piece.offsets = [];
         select(piece);
-      } else {
-        const p = addPiece(`Panorama ${s.pieces.filter((x) => x.panorama).length + 1}`, { canvas: result.canvas });
-        p.panorama = result.settings;
-        // L'image est déjà « déformée » comme un plan peint : on n'en rajoute pas.
-        p.perspective = 0;
-        p.curve = 0;
-        p.feather = 0;
-        p.x = 0.5;
-        p.y = pageAspect(s) / 2;
-        // Toute la station sur une seule feuille : le panorama remplit la page.
-        if (result.settings.ratio > 0) {
-          p.width = Math.min(0.98, (0.92 * pageAspect(s)) / Math.max(0.1, p.aspect));
-          p.y = pageAspect(s) * 0.53;
-        }
-        if (!s.title) s.title = 'Plan des pistes';
-        select(p);
-      }
+      } else placePanorama(result.canvas, result.settings);
     } finally {
       dialog.hidden = false;
+      layout();
+    }
+  };
+  /** Pose un panorama peint sur la page (au milieu, la feuille entière si son format est fixé). */
+  const placePanorama = (canvas: HTMLCanvasElement, settings: PanoramaSettings, name?: string) => {
+    const p = addPiece(name ?? `Panorama ${s.pieces.filter((x) => x.panorama).length + 1}`, { canvas });
+    p.panorama = settings;
+    // L'image est déjà « déformée » comme un plan peint : on n'en rajoute pas.
+    p.perspective = 0;
+    p.curve = 0;
+    p.feather = 0;
+    p.x = 0.5;
+    p.y = pageAspect(s) / 2;
+    // Toute la station sur une seule feuille : le panorama remplit la page.
+    if (settings.ratio > 0) {
+      p.width = Math.min(0.98, (0.92 * pageAspect(s)) / Math.max(0.1, p.aspect));
+      p.y = pageAspect(s) * 0.53;
+    }
+    if (!s.title) s.title = 'Plan des pistes';
+    select(p);
+  };
+  /** La vue de l'onglet « Perspective », peinte en grand et posée sur la page. */
+  const addPerspective = async () => {
+    if (!opts.panorama || !opts.perspective) return;
+    addMenu.hidden = true;
+    document.body.append(wait);
+    try {
+      const settings = { ...opts.perspective };
+      const canvas = await renderPanorama(opts.panorama, settings, say);
+      placePanorama(canvas, settings, 'Perspective');
+    } catch (err) {
+      alert(`Perspective impossible : ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      wait.remove();
       layout();
     }
   };
@@ -1041,6 +1071,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   const onResize = () => layout();
   window.addEventListener('resize', onResize);
   requestAnimationFrame(layout);
+  if (opts.addPerspective) void addPerspective();
 
   return new Promise((resolve) => {
     close.addEventListener('click', () => {
