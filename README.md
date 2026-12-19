@@ -85,13 +85,34 @@ Composer) reste là ; les deux partagent les mêmes réglages.
 
 Le réglage est gardé avec le projet (et donc dans le tableur, sur tous les appareils).
 
+## Connexion admin
+
+L'application s'ouvre sur un écran **Connexion admin** : identifiant et mot de passe.
+
+- L'**identifiant** est écrit dans le script du tableur (`IDENTIFIANT_ADMIN`, `admin` au
+  départ ; majuscules sans importance). Le **mot de passe** est celui du tableur
+  (`MOT_DE_PASSE`). C'est le script qui vérifie : rien de secret n'est dans le code public.
+- Se connecter relie aussi l'appareil au tableur : plus de mot de passe à taper ailleurs.
+- L'appareil reste connecté (même sans Internet) jusqu'au bouton **Se déconnecter**, en
+  haut à droite. Si le mot de passe est changé dans le script, les appareils déjà
+  connectés sont renvoyés à l'écran de connexion à leur prochaine ouverture.
+- Les **écrans de diffusion** (`?ecran=…`) et la page du **registre** (`?registre=…`)
+  restent ouverts sans connexion.
+
+> Il faut la **version 3** du script (voir « Mettre à jour le script » plus bas). Avec un
+> script plus ancien, seul le mot de passe est vérifié, et un message le rappelle.
+>
+> L'écran de connexion empêche d'ouvrir l'éditeur ; les vraies données (registre,
+> sauvegardes) restent protégées par le script lui-même, qui refuse toute écriture sans
+> le bon mot de passe.
+
 ## Liaison automatique avec le tableur
 
 Le tableur Google Sheet de la station est **relié d'office** : son adresse est écrite dans
 `src/stations.ts` (`sheetUrl`). Il n'y a plus rien à coller ni à importer.
 
-- La première fois sur un appareil, une petite fenêtre demande le **mot de passe** du
-  tableur (celui du script, `MOT_DE_PASSE`). Il est gardé dans ce navigateur.
+- Le mot de passe du tableur est donné une seule fois, à la **connexion admin** ; il est
+  gardé dans ce navigateur jusqu'à la déconnexion.
 - À l'ouverture (et en revenant sur l'application), le plan **le plus récent** est repris
   du tableur s'il a été modifié sur un autre appareil ; l'état des pistes aussi.
 - Chaque modification est sauvegardée dans le tableur **2 minutes** après (au plus une
@@ -284,8 +305,8 @@ L'application écrit directement dans **votre** tableur, grâce à un petit scri
 1. Créez un tableur Google Sheet vide.
 2. Menu **Extensions → Apps Script**. Effacez ce qui s'y trouve et collez le contenu du
    fichier [`docs/registre-google-sheet.gs`](docs/registre-google-sheet.gs).
-3. Dans ce script, remplacez `changez-moi` par un **mot de passe** de votre choix, puis
-   enregistrez.
+3. Dans ce script, remplacez `changez-moi` par un **mot de passe** de votre choix (et, si
+   vous voulez, `admin` par l'**identifiant** de la connexion admin), puis enregistrez.
 4. **Déployer → Nouveau déploiement → Application Web**, avec « Exécuter en tant que :
    Moi » et « Qui peut accéder : Tout le monde ». Acceptez l'autorisation demandée par
    Google (c'est votre propre script).
@@ -295,7 +316,8 @@ L'application écrit directement dans **votre** tableur, grâce à un petit scri
    qu'il faut corriger.
 
 **Mettre à jour le script** (si le test dit « ancienne version ») : bouton **Copier le
-script**, collez-le à la place de l'ancien dans Apps Script (gardez votre mot de passe),
+script**, collez-le à la place de l'ancien dans Apps Script (remettez votre mot de passe
+et votre identifiant),
 enregistrez, puis **Déployer → Gérer les déploiements → crayon → Version : Nouvelle
 version → Déployer**. L'adresse ne change pas.
 
@@ -668,9 +690,11 @@ endroit (étape 8).
 
 ```
 src/
-  main.ts            point d'entrée : l'application, un écran de diffusion ou le registre
+  main.ts            point d'entrée : l'application (après connexion), un écran de diffusion ou le registre
   app.ts             l'application et ses deux onglets
   stations.ts        stations préréglées (centre, zone à télécharger)
+  auth/
+    admin.ts         connexion admin (vérifiée par le script du tableur), déconnexion
   osm/               récupération et tri des données OpenStreetMap
     query.ts         requête envoyée au serveur
     categories.ts    couleurs des pistes, types de remontées, services

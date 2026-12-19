@@ -21,7 +21,7 @@ import { BubbleLayer } from './ops/bubbles';
 import { StatusCard } from './ops/statusCard';
 import { autoBackupOn, OpsPanel } from './ops/opsPanel';
 import { BubbleSection } from './ops/bubbleSection';
-import { canWrite, packPlan, sheetBackup, sheetBackups, sheetPing, sheetPost, sheetRestore } from './ops/sheet';
+import { canWrite, packPlan, sheetBackup, sheetBackups, sheetPost, sheetRestore } from './ops/sheet';
 import { readMark, syncDecision, writeMark } from './ops/cloudSync';
 import type { Geometry, Position } from 'geojson';
 import { TrackerPanel } from './tracker/trackerPanel';
@@ -33,6 +33,7 @@ import { shapeOf, statusImg } from './ops/bubbles';
 import { button, el } from './ui/dom';
 import { icon } from './ui/glyphs';
 import { OrientSection } from './orienteering/orientSection';
+import { adminSession, logOut } from './auth/admin';
 import { PerspectiveView } from './panorama/perspectiveView';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
@@ -152,41 +153,13 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /** Petit message en bas de l'écran, qui s'efface tout seul. */
-function showNotice(text: string): void {
+function showNotice(text: string, ms = 8000): void {
   document.querySelector('.sync-notice')?.remove();
   const n = el('div', { class: 'sync-notice', role: 'status' }, icon('history', 16), el('span', {}, text));
   document.body.append(n);
-  setTimeout(() => n.remove(), 8000);
+  setTimeout(() => n.remove(), ms);
 }
 
-/** Tableur relié d'office mais sans mot de passe sur cet appareil : on le demande une fois. */
-function askSheetPassword(): void {
-  const cfg = opsModel.sheet;
-  if (!cfg || canWrite(cfg) || sessionStorage.getItem('plan-des-pistes:mdp-plus-tard')) return;
-  const key = el('input', { type: 'password', placeholder: 'Mot de passe du tableur', 'aria-label': 'Mot de passe du tableur' }) as HTMLInputElement;
-  const msg = el('p', { class: 'hint' }, 'Le plan, les réglages et l’ouverture des pistes sont gardés dans le tableur Google Sheet de la station et suivent sur tous vos appareils. Tapez son mot de passe une seule fois sur cet appareil.');
-  const ok = button('Relier', 'Vérifier le mot de passe et relier cet appareil au tableur', async () => {
-    ok.disabled = true;
-    const next = { url: cfg.url, key: key.value };
-    try {
-      await sheetPing(next);
-      opsModel.setSheet(next);
-      card.remove();
-      showNotice('Appareil relié au tableur : le plan sera gardé à jour partout.');
-      void syncWithSheet();
-    } catch (err) {
-      msg.textContent = `Mot de passe refusé ou tableur injoignable (${err instanceof Error ? err.message : String(err)}).`;
-      ok.disabled = false;
-    }
-  }, 'primary', 'link');
-  const later = button('Plus tard', 'Ne pas relier cet appareil pour le moment', () => {
-    sessionStorage.setItem('plan-des-pistes:mdp-plus-tard', '1');
-    card.remove();
-  });
-  key.addEventListener('keydown', (e) => e.key === 'Enter' && ok.click());
-  const card = el('div', { class: 'sync-card', role: 'dialog', 'aria-label': 'Relier au tableur' }, el('strong', {}, 'Garder le plan à jour sur tous vos appareils'), msg, key, el('div', { class: 'buttons' }, ok, later));
-  document.body.append(card);
-}
 
 /** Ouvre un projet complet (fichier ou sauvegarde du tableur). */
 async function loadProject(project: ReturnType<typeof makeProject>): Promise<void> {
@@ -258,7 +231,6 @@ async function openStation(s: Station): Promise<void> {
     loading = false;
   }
   // Le plan de la station a peut-être changé sur un autre appareil : on le reprend du tableur.
-  askSheetPassword();
   await syncWithSheet();
 }
 
@@ -477,13 +449,34 @@ const toggle = button('', 'Afficher / masquer le panneau de gauche', () => {
 const logo = el('span', { class: 'logo' }, icon('mountain-snow', 22));
 const tabs = el('nav', { id: 'tabs', role: 'tablist', 'aria-label': 'Onglets' });
 const domainChip = el('span', { class: 'domain-chip', title: 'Domaine skiable géré' }, icon('map-pin', 15), el('span', {}, station.name));
+const session = adminSession();
+const logout = button('', `Se déconnecter${session ? ` (${session.id})` : ''}`, () => {
+  if (!confirm('Se déconnecter de cet appareil ? Il faudra l’identifiant et le mot de passe pour revenir.')) return;
+  void (async () => {
+    // Ce qui n'est pas encore parti dans le tableur part avant la déconnexion.
+    if (saveTimer !== undefined) await saveNow();
+    if (backupDirty && canWrite(opsModel.sheet) && navigator.onLine) await backupToSheet();
+    logOut();
+    location.reload();
+  })();
+}, 'logout-btn', 'log-out');
 topbar.append(
   toggle,
   el('div', { class: 'brand' }, logo, el('strong', {}, 'Plan des Pistes'), el('span', {}, 'Editor')),
   tabs,
   el('div', { class: 'topbar-space' }),
   domainChip,
+  logout,
 );
+if (session?.legacy)
+  setTimeout(
+    () =>
+      showNotice(
+        'Le script du tableur est ancien : seul le mot de passe est vérifié, pas l’identifiant. Mettez-le à jour (Ouverture des pistes → Tableur → Copier le script).',
+        15000,
+      ),
+    1500,
+  );
 
 // ---------- Onglet « Ouverture des pistes » ----------
 const opsModel = new OpsModel();

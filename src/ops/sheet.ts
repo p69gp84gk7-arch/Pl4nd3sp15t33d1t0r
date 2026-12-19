@@ -134,7 +134,7 @@ export function unpackPlan(b64: string): unknown {
 // ---------- Test de la liaison ----------
 
 /** Version du script attendue (voir docs/registre-google-sheet.gs). */
-export const SCRIPT_VERSION = 2;
+export const SCRIPT_VERSION = 3;
 
 /** Ce qui ne va pas dans l'adresse collée (ou undefined si elle a la bonne forme). */
 export function sheetUrlProblem(raw: string): string | undefined {
@@ -220,7 +220,8 @@ export async function diagnoseSheet(cfg: SheetConfig, station: string, fetchFn: 
       return steps;
     }
     if (!r.ok || version < SCRIPT_VERSION) {
-      steps.push({ ok: false, text: `Le script du tableur est une ancienne version : les sauvegardes ne marcheront pas. ${UPDATE_HELP}` });
+      const lacks = r.ok && version === 2 ? 'l’identifiant admin n’est pas vérifié à la connexion' : 'les sauvegardes ne marcheront pas';
+      steps.push({ ok: false, text: `Le script du tableur est une ancienne version : ${lacks}. ${UPDATE_HELP}` });
       return steps;
     }
     steps.push({ ok: true, text: 'Mot de passe accepté : l’envoi du registre et les sauvegardes sont possibles.' });
@@ -263,4 +264,32 @@ export async function sheetRestore(cfg: SheetConfig, station: string, id: string
 export function backupTime(id: string): number {
   const t = Date.parse(id.slice(0, 24));
   return Number.isFinite(t) ? t : 0;
+}
+
+// ---------- Connexion admin ----------
+
+/** Le tableur a répondu « non » (et pas : pas de réseau). */
+export class LoginRefused extends Error {}
+
+/**
+ * Vérifie l'identifiant et le mot de passe admin auprès du script du tableur.
+ * Avec un script plus ancien (version 2), seul le mot de passe est vérifié : `legacy` le signale.
+ * Lance `LoginRefused` si c'est refusé, une autre erreur si le tableur est injoignable.
+ */
+export async function adminLogin(cfg: SheetConfig, id: string, fetchFn: typeof fetch = fetch): Promise<{ legacy: boolean }> {
+  const res = await fetchFn(cfg.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: 'login', id: id.trim(), key: cfg.key }),
+    redirect: 'follow',
+  });
+  const r = await readReply(res);
+  if (r.ok) return { legacy: false };
+  const version = typeof r.version === 'number' ? r.version : 1;
+  // Ancien script : le mot de passe est passé (il réclame ensuite une station).
+  if (version < 3 && r.error === 'Station manquante.') return { legacy: true };
+  if (r.error === 'Mot de passe incorrect.' || r.error === 'Identifiant ou mot de passe incorrect.')
+    throw new LoginRefused('Identifiant ou mot de passe incorrect.');
+  // Autre souci (script en panne…) : ce n'est pas un refus, on ne déconnecte personne.
+  throw new Error(r.error ?? 'Le tableur n’a pas pu vérifier la connexion.');
 }
