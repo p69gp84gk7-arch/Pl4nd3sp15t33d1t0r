@@ -50,6 +50,54 @@ Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source :
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
 
+## Traqueur (étape 9)
+
+Troisième onglet, **Traqueur** : enregistrer ses sorties à ski avec le **GPS du téléphone**,
+en direct, et voir ses statistiques.
+
+- **En direct** : « Démarrer », « Pause », « Reprendre », « Terminer ». Pendant
+  l'enregistrement, la carte suit votre position (point bleu) et dessine la trace : orange à
+  ski, violette en remontée. Les chiffres se mettent à jour toutes les 2 secondes :
+  - vitesse actuelle, vitesse max, moyenne à ski ;
+  - dénivelé skié (descendu à ski) et dénivelé monté ;
+  - distance à ski, nombre de descentes et de remontées prises ;
+  - nombre de pistes différentes, par couleur (vertes, bleues, rouges, noires ; l'espace
+    débutant compte comme une verte), et combien de fois chacune ;
+  - **domaine skié** : la part de la longueur des pistes du domaine où vous êtes passé ;
+  - durée, temps en mouvement, altitude.
+- **Mes sorties** : les sorties terminées, avec leur résumé. « Voir » montre la trace sur la
+  carte et toutes les statistiques ; « Fichier GPX » télécharge la trace (lisible par les
+  applications de sport) ; « Supprimer ».
+- **Revoir la journée** (en ouvrant une sortie) : un **curseur** parcourt la journée. En le
+  glissant, un point noir avance sur la trace de la carte, un trait vertical avance sur les
+  graphiques **altitude** et **vitesse** (couleur de la courbe : orange à ski, violet en
+  remontée, gris à l'arrêt), et les chiffres de l'instant s'affichent : heure, piste ou
+  remontée, vitesse, altitude, distance parcourue et dénivelé skié depuis le matin.
+  - on peut aussi glisser le doigt sur un graphique, ou toucher la trace sur la carte ;
+  - « Lire » rejoue la journée en accéléré (×60, ×300 ou ×1200 ; les longues pauses sont
+    sautées) ; « Suivre sur la carte » recentre la carte quand le point sort de l'écran ;
+  - **chiffres clés** : vitesse max, plus grande descente (dénivelé), plus longue descente,
+    point le plus haut ; les toucher amène le curseur à ce moment ;
+  - **déroulé de la journée** : chaque remontée et chaque descente dans l'ordre, avec
+    l'heure, les pistes, le dénivelé, la distance, la vitesse max et la durée ; en toucher une
+    la surligne en jaune sur la carte et cadre la carte dessus.
+- **Mode poche** : écran noir qui ignore les touchers (appui long pour revenir), pour mettre
+  le téléphone dans la poche sans rien toucher par erreur.
+
+Comment ça marche :
+- une **remontée** est reconnue quand on suit sa ligne en montant (au moins 40 % de sa
+  longueur, pendant au moins 30 secondes) ; une **descente** est le ski entre deux remontées ;
+- un passage sur une piste compte s'il fait au moins 150 m à moins de 35 m de son tracé (ou la
+  moitié d'une piste courte) ; les tronçons sans nom ne comptent pas comme des pistes ;
+- les points GPS trop imprécis (plus de 50 m) ou impossibles (plus de 160 km/h) sont écartés ;
+  le dénivelé ne compte que les variations de plus de 4 m (le GPS « tremble » en altitude).
+
+À savoir : **gardez la page ouverte**. Si l'écran se verrouille ou si vous passez à une autre
+application, le téléphone peut arrêter le GPS de la page. L'application garde l'écran allumé
+pendant l'enregistrement (case à cocher). Les points sont gardés sur le téléphone au fur et à
+mesure, même sans réseau : si la page se recharge, la sortie revient en pause, prête à
+reprendre. Le navigateur demande l'autorisation d'utiliser la position la première fois.
+
 ## Secteurs, liste en plein écran, bulles des remontées
 
 - **Secteurs du domaine** : les pistes et remontées sont rangées d'office dans les secteurs
@@ -247,6 +295,35 @@ plan et imprimer…** fait la même chose :
 La composition est enregistrée avec le projet, et les photos dans la mémoire du
 navigateur. Chaque vue garde la position de sa caméra : le plan reste relié aux vraies
 coordonnées GPS. Les mises à plat de l'étape 5 deviennent une composition d'une vue.
+
+### Panorama peint
+
+Dans **Ajouter une vue**, **Panorama peint (carte alpine à la gouache)…** repeint le relief
+comme un plan des pistes panoramique peint à la main, au lieu de photographier la carte :
+
+- **plusieurs perspectives à la fois** : le premier plan est vu presque d'en haut (on y lit
+  les pistes), puis le regard se relève peu à peu, si bien que les versants du fond
+  s'ouvrent et se dressent face au lecteur ; le relief est rehaussé, et les sommets un peu
+  plus que les fonds de vallée ; le fond se resserre légèrement (profondeur). Les crêtes,
+  vallées et l'organisation du domaine restent celles du vrai relief (LiDAR IGN) ;
+- **la peinture** : neige ensoleillée lumineuse, ombres bleues nettes (y compris les ombres
+  portées par les montagnes), parois rocheuses texturées là où c'est trop raide pour la
+  neige (strates, couloirs, vires enneigées), forêts de sapins sombres peints un par un
+  avec leur ombre sur la neige (d'après la hauteur des arbres mesurée par l'IGN, moins les
+  zones de forêt effacées), brume bleutée sur les lointains, ciel dégradé à l'aérographe,
+  crêtes cernées d'un trait, grain du papier ;
+- **par-dessus** : les pistes à leur couleur, les remontées et leurs noms, cachés derrière
+  les crêtes comme sur un vrai plan ;
+- **les réglages**, avec un aperçu : zone (tout le domaine ou la zone visible sur la
+  carte), direction du regard (par défaut celle de la vue 3D, sinon vers le sud), premier
+  plan vu d'en haut, fond vu de côté, hauteur du relief, sommets rehaussés, fond resserré,
+  soleil, taille des sapins, brume, montagnes autour (au fond et sur les côtés, Espagne
+  comprise), pistes et noms, taille de l'image (jusqu'à 3600 pixels de large).
+
+Le panorama devient une vue de la page comme les autres (déplacer, agrandir, recadrer,
+imprimer, PDF). **Régler le panorama…** le rouvre avec ses réglages ; **Nouvelle photo** le
+repeint à l'identique après des modifications du plan. Les montagnes autour viennent du
+relief mondial « Terrarium », plus grossier que le LiDAR, ce qui suffit pour des lointains.
 
 ## PDF haute définition, panneaux et encarts (étape 6)
 
@@ -535,6 +612,11 @@ src/
     compose.ts       dessin de la page entière (vues, encarts, légende, titre, mentions)
     pdf.ts           fabrication du PDF, morceau par morceau
     flatDialog.ts    fenêtre « Composer le plan », image et impression
+  panorama/          panorama peint
+    projection.ts    vue à plusieurs perspectives (sol courbé, relief rehaussé)
+    terrain.ts       relief IGN et mondial, hauteur des arbres, ombres portées
+    painter.ts       peinture (WebGL) : neige, ombres, rochers, sapins, ciel, pistes
+    panoramaDialog.ts fenêtre de réglages et aperçu
   ops/               ouverture des pistes
     status.ts        statuts, pistes suivies, registre, fichier CSV
     opsModel.ts      état du jour, enregistrement, envoi au tableur

@@ -9,6 +9,7 @@ import { openFlatDialog } from '../flatten/flatDialog';
 import type { ComposeSettings } from '../flatten/page';
 import type { LegendEntry } from '../flatten/compose';
 import type { SectorBox } from '../flatten/sectorsPreset';
+import type { PanoramaSource } from '../panorama/panoramaDialog';
 
 /** Un cadrage enregistré : où regarde la caméra. */
 export interface Cadrage {
@@ -80,6 +81,8 @@ export class ViewSection {
   /** Secteurs du domaine dessinés sur le plan, et emprise du domaine (« Plan des secteurs »). */
   sectorBoxes: () => SectorBox[] = () => [];
   domainOf: () => SectorBox['bbox'] | undefined = () => undefined;
+  /** Relief, pistes et forêts pour le panorama peint. */
+  panoramaSource: () => PanoramaSource | undefined = () => undefined;
 
   constructor(
     private planMap: PlanMap,
@@ -186,6 +189,7 @@ export class ViewSection {
           legend: () => this.legendEntries(),
           sectors: () => this.sectorBoxes(),
           domain: this.domainOf(),
+          panorama: this.panoramaSource(),
         });
         this.settings.flat = result;
         this.changed();

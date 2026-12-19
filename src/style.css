@@ -107,7 +107,8 @@ body {
 }
 
 #panel,
-#ops-panel {
+#ops-panel,
+#tracker-panel {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1248,7 +1249,11 @@ button.mini {
 body.mode-ops .toolbar,
 body.mode-ops .inspector,
 body.mode-ops .vertex-palette,
-body.mode-ops .vertex-ring {
+body.mode-ops .vertex-ring,
+body.mode-tracker .toolbar,
+body.mode-tracker .inspector,
+body.mode-tracker .vertex-palette,
+body.mode-tracker .vertex-ring {
   display: none !important;
 }
 
@@ -2319,4 +2324,433 @@ button.ops-full-name small {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* ---------- Traqueur ---------- */
+.trk-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.trk-state.on {
+  color: #c62828;
+  font-weight: 600;
+}
+.trk-rec {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e53935;
+  animation: trk-blink 1.2s infinite;
+}
+@keyframes trk-blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+.trk-controls .buttons button {
+  flex: 1;
+  padding: 10px 8px;
+  font-size: 15px;
+}
+.trk-controls .buttons button.mini {
+  flex: none;
+  font-size: 12px;
+}
+.trk-gps {
+  margin: 4px 0;
+  font-size: 12px;
+  color: #2e7d32;
+}
+.trk-gps.bad {
+  color: #c62828;
+}
+.trk-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 6px;
+  margin: 8px 0;
+}
+.trk-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.trk-tile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.trk-tile strong {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.trk-tile.big strong {
+  font-size: 24px;
+  color: #d84315;
+}
+.trk-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  margin: 4px 0 8px;
+  font-size: 13px;
+}
+.trk-kinds-total {
+  font-weight: 700;
+}
+.trk-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.trk-kind i,
+.trk-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.trk-list summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin: 6px 0;
+}
+.trk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid #eef2f6;
+  font-size: 13px;
+}
+.trk-row span {
+  flex: 1;
+}
+.trk-row small {
+  color: var(--muted);
+}
+.trk-session {
+  margin-bottom: 6px;
+}
+button.trk-session-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  text-align: left;
+}
+button.trk-session-open strong::first-letter,
+.trk-day::first-letter {
+  text-transform: uppercase;
+}
+button.trk-session-open small {
+  color: var(--muted);
+}
+button.trk-session-open span {
+  font-size: 12px;
+}
+.trk-day {
+  margin: 8px 0 0;
+}
+.trk-pocket {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #000;
+  color: #555;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.trk-pocket[hidden] {
+  display: none;
+}
+.trk-pocket-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: #777;
+  text-align: center;
+}
+.trk-pocket-text strong {
+  font-size: 48px;
+  color: #999;
+}
+.trk-pocket-text .rec {
+  color: #8e2a2a;
+}
+.trk-pocket p {
+  margin: 0;
+  font-size: 12px;
+}
+.trk-pocket-bar {
+  width: 120px;
+  height: 3px;
+  background: #222;
+  position: relative;
+  overflow: hidden;
+}
+.trk-pocket-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 0;
+  background: #666;
+}
+.trk-pocket-bar.on::after {
+  width: 100%;
+  transition: width 1s linear;
+}
+
+/* ---------- Traqueur : revoir la journée ---------- */
+.rpl {
+  margin: 8px 0 12px;
+  container-type: inline-size;
+}
+.rpl h4 {
+  margin: 10px 0 6px;
+}
+.rpl-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.rpl-time {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.rpl-time strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.rpl-time small {
+  color: var(--muted);
+}
+.rpl-where {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 18px;
+}
+.rpl-where.muted {
+  font-weight: 400;
+  color: var(--muted);
+}
+.rpl-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+}
+@container (min-width: 340px) {
+  .rpl-values {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.rpl-values span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.rpl-values small {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rpl-values strong {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rpl-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+.rpl-controls .rpl-play {
+  flex: none;
+  min-width: 84px;
+}
+.rpl-slider {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  accent-color: #1d2733;
+}
+.rpl-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 13px;
+}
+.rpl-charts {
+  margin-top: 8px;
+}
+.rpl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--ink, #1d2733);
+}
+.rpl-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.rpl-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+.rpl-chart-title {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.rpl-chart {
+  display: block;
+  width: 100%;
+  height: 120px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.rpl-records {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px;
+}
+button.rpl-record {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  text-align: left;
+}
+button.rpl-record small {
+  font-size: 11px;
+  color: var(--muted);
+}
+button.rpl-record strong {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+button.rpl-record span {
+  font-size: 12px;
+  color: var(--muted);
+}
+button.rpl-seg {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  border-bottom: 1px solid #eef2f6;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+button.rpl-seg.lift {
+  color: var(--muted);
+}
+button.rpl-seg.now {
+  background: #f3f5f8;
+}
+button.rpl-seg.on {
+  background: #fff6c2;
+  box-shadow: inset 3px 0 0 #ffd600;
+}
+.rpl-seg-time {
+  flex: none;
+  width: 40px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.rpl-seg-dots {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+  width: 16px;
+  flex-wrap: wrap;
+}
+.rpl-seg-dots .trk-dot {
+  width: 7px;
+  height: 7px;
+}
+.rpl-seg-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.rpl-seg-main small {
+  color: var(--muted);
+}
+
+/* ---------- Panorama peint ---------- */
+.pano-dialog {
+  z-index: 41;
+}
+.pano-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.flat-stage canvas.pano-preview {
+  position: static;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+}
+.pano-side h3 {
+  margin: 14px 0 4px;
+  font-size: 13px;
+}
+.pano-status {
+  margin: 10px 0;
+  font-size: 12px;
+  color: var(--muted);
+  min-height: 2.6em;
 }

@@ -313,9 +313,14 @@ export class PlanMap {
   /** Surligne un objet (ou rien). */
   highlight(id: string | undefined): void {
     const sel: FilterSpecification = ['==', ['get', 'id'], id ?? ''];
-    this.map.setFilter('edit-selected-fill', ['all', sel, ['==', ['get', 'area'], true]]);
-    this.map.setFilter('edit-selected-line', sel);
-    this.map.setFilter('edit-selected-point', ['all', sel, ['==', ['geometry-type'], 'Point']]);
+    try {
+      this.map.setFilter('edit-selected-fill', ['all', sel, ['==', ['get', 'area'], true]]);
+      this.map.setFilter('edit-selected-line', sel);
+      this.map.setFilter('edit-selected-point', ['all', sel, ['==', ['geometry-type'], 'Point']]);
+    } catch {
+      // Carte pas encore chargée : on surlignera une fois prête.
+      this.map.once('load', () => this.highlight(id));
+    }
   }
 
   /** Règle l'intensité (opacité) des images d'un calque. */

@@ -8,6 +8,7 @@
  * Unités : la largeur de la page vaut 1 ; sa hauteur vaut `pageAspect()`.
  */
 import { identityGrid, isValidGrid, presetGrid, type WarpGrid } from './warp';
+import { normalizePanorama, type PanoramaSettings } from '../panorama/projection';
 
 export type PaperId = 'A4' | 'A3' | 'A2' | 'A1' | 'A0' | 'P120' | 'P200' | 'P300' | 'custom';
 /** Dimensions des papiers et panneaux en millimètres (petit côté, grand côté). */
@@ -100,6 +101,8 @@ export interface Piece {
   aspect: number;
   /** Encart : la vue est entourée d'un cadre (absent pour une vue ordinaire). */
   frame?: PieceFrame;
+  /** Panorama peint : ses réglages, pour le repeindre (au lieu de photographier la carte). */
+  panorama?: PanoramaSettings;
 }
 
 /** Réglages de la composition, enregistrés avec le projet. */
@@ -205,6 +208,7 @@ function normalizePiece(raw: Partial<Piece>, i: number): Piece {
     offsets: offsets.map((o) => [num(o?.[0], 0, -2, 2), num(o?.[1], 0, -2, 2)]),
     aspect: num(raw.aspect, 0.75, 0.1, 10),
     ...(raw.frame && typeof raw.frame === 'object' ? { frame: normalizeFrame(raw.frame) } : {}),
+    ...(raw.panorama && typeof raw.panorama === 'object' ? { panorama: normalizePanorama(raw.panorama) } : {}),
   };
 }
 
