@@ -1,3 +1,5 @@
+import type { SectorSeed } from './ops/status';
+
 /**
  * Stations préréglées.
  * bbox = [ouest, sud, est, nord] en degrés (longitude, latitude) :
@@ -18,6 +20,12 @@ export interface Station {
   domain?: [number, number, number, number];
   /** Station proposée dans l'application (les autres sont gardées pour plus tard). */
   active?: boolean;
+  /**
+   * Secteurs du domaine, dans l'ordre des listes : chacun est formé de quelques remontées
+   * (une piste va dans le secteur de la remontée la plus proche). Une zone « Secteur »
+   * dessinée sur le plan, ou un secteur choisi dans la fiche d'une piste, passe avant.
+   */
+  sectors?: SectorSeed[];
 }
 
 export const STATIONS: Station[] = [
@@ -31,6 +39,11 @@ export const STATIONS: Station[] = [
     domain: [0.53, 42.72, 0.625, 42.805],
     ops: true,
     active: true,
+    sectors: [
+      { name: 'Téchous', lifts: ['Téchous', 'Crabioules'] },
+      { name: 'Lac', lifts: ['Lac', 'Arbesquens'] },
+      { name: 'Céciré', lifts: ['Céciré Express', 'Hount-Estrete'] },
+    ],
   },
   {
     id: 'mourtis',

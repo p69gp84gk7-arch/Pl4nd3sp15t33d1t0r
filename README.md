@@ -50,6 +50,24 @@ Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source :
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
 
+## Secteurs, liste en plein écran, bulles des remontées
+
+- **Secteurs du domaine** : les pistes et remontées sont rangées d'office dans les secteurs
+  **Téchous**, **Lac** et **Céciré**. Chacune va dans le secteur de la remontée la plus
+  proche (Téchous : Téchous, Crabioules ; Lac : Lac, Arbesquens ; Céciré : Céciré Express,
+  Hount-Estrete), réglé dans `src/stations.ts`. Pour corriger une piste : sa fiche dans
+  l'éditeur → menu **Secteur**. Une zone dessinée avec l'outil « Secteur » passe aussi avant.
+  Les listes sont rangées par secteur (menu « Ranger » pour revenir au rangement par type).
+- **Liste en plein écran** (onglet Ouverture → Pistes) : une colonne par secteur, quatre
+  boutons par piste ou remontée pour changer le statut d'un seul toucher, filtres (pistes,
+  remontées…), recherche, « Tout ouvrir » / « Tout fermer ». Toucher un nom ajoute une
+  remarque. Échap ou « Fermer » revient à la carte.
+- **Bulles des remontées** : carrées (les pistes gardent des ronds), avec leur propre
+  réglage de taille dans l'éditeur → Bulles.
+- **Écrans** (mode « Aménager ») : « Pistes affichées dans la liste… » pour cocher les pistes
+  et remontées à montrer ; « colonnes automatiques » ajuste le nombre de colonnes et la taille
+  du texte pour que toute la liste tienne dans son cadre.
+
 ## Nouveautés (étape 8)
 
 **Éditeur**

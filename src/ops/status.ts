@@ -61,7 +61,16 @@ export const inDomain = (d: Domain | undefined, p: [number, number]): boolean =>
 /** Ce qu'il faut savoir d'un objet du plan (sous-ensemble de ses propriétés). */
 export interface OpsFeatureLike {
   geometry: Geometry;
-  properties: { id?: string; layer: string; kind: string; name?: string; ref?: string; seats?: number };
+  properties: {
+    id?: string;
+    layer: string;
+    kind: string;
+    name?: string;
+    ref?: string;
+    seats?: number;
+    /** Secteur choisi à la main (sinon : calculé). */
+    sector?: string;
+  };
 }
 
 /** Une piste (ou un espace) suivie : plusieurs tronçons du plan peuvent porter le même nom. */
@@ -78,8 +87,10 @@ export interface OpsTarget {
   featureIds: string[];
   /** Position par défaut de la bulle : au milieu du plus long tronçon. */
   anchor: [number, number];
-  /** Secteur du domaine où se trouve la piste (zone « Secteur » dessinée sur le plan). */
+  /** Secteur du domaine : choisi à la main, zone « Secteur » dessinée ou secteur préréglé. */
   sector?: string;
+  /** Rang du secteur (ordre des secteurs dans les listes). */
+  sectorRank?: number;
   /** Remontées : télécabine, télésiège, téléski… */
   liftGroup?: keyof typeof LIFT_GROUPS;
   /** Remontées : places par siège ou par cabine. */
@@ -307,6 +318,83 @@ export function sectorsOf(features: OpsFeatureLike[]): Sector[] {
 export const sectorAt = (sectors: Sector[], p: [number, number]): string | undefined =>
   sectors.find((s) => inArea(s.geometry, p))?.name;
 
+/**
+ * Secteur préréglé d'une station : son nom et les remontées qui le forment. Une piste
+ * (ou une remontée) va dans le secteur dont une de ces remontées passe le plus près.
+ */
+export interface SectorSeed {
+  name: string;
+  lifts: string[];
+}
+
+/** Nom simplifié pour comparer (« Céciré Express » = « cecire express »). */
+export const simpleName = (s: string): string =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/** Distance (en degrés de latitude, approchée) d'un point à une ligne. */
+export function distToLine(line: Position[], p: [number, number]): number {
+  const k = Math.cos((p[1] * Math.PI) / 180);
+  const x = p[0] * k;
+  const y = p[1];
+  let best = Infinity;
+  for (let i = 0; i < line.length; i++) {
+    const ax = line[i][0] * k;
+    const ay = line[i][1];
+    const b = line[i + 1] ?? line[i];
+    const bx = b[0] * k;
+    const by = b[1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
+  }
+  return best;
+}
+
+const linesOf = (g: Geometry): Position[][] =>
+  g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+
+/** Les lignes des remontées de chaque secteur préréglé (ceux dont aucune remontée n'est sur le plan sont écartés). */
+export function seedLines(features: OpsFeatureLike[], seeds: SectorSeed[]): { name: string; lines: Position[][] }[] {
+  return seeds
+    .map((s) => {
+      const names = new Set(s.lifts.map(simpleName));
+      const lines = features
+        .filter((f) => f.properties.layer === 'lifts' && f.properties.name && names.has(simpleName(f.properties.name)))
+        .flatMap((f) => linesOf(f.geometry));
+      return { name: s.name, lines };
+    })
+    .filter((s) => s.lines.length);
+}
+
+/** Le secteur préréglé le plus proche d'un point. */
+export function nearestSeed(seeds: { name: string; lines: Position[][] }[], p: [number, number]): string | undefined {
+  let best: string | undefined;
+  let d = Infinity;
+  for (const s of seeds)
+    for (const l of s.lines) {
+      const v = distToLine(l, p);
+      if (v < d) {
+        d = v;
+        best = s.name;
+      }
+    }
+  return best;
+}
+
+/** Les noms des secteurs, dans l'ordre : ceux dessinés sur le plan, puis ceux préréglés. */
+export function sectorNames(features: OpsFeatureLike[], seeds: SectorSeed[] = []): string[] {
+  const out = sectorsOf(features).map((s) => s.name);
+  for (const s of seedLines(features, seeds)) if (!out.includes(s.name)) out.push(s.name);
+  return out;
+}
+
 /** Taille (pour choisir le tronçon principal) et point d'ancrage d'une géométrie. */
 function measure(g: Geometry): { size: number; at: [number, number] } | undefined {
   switch (g.type) {
@@ -333,7 +421,7 @@ function measure(g: Geometry): { size: number; at: [number, number] } | undefine
  * Les pistes et espaces qu'on peut suivre, regroupés par nom et triés (verte, bleue,
  * rouge, noire…, puis par nom). Avec un domaine, ceux qui sont en dehors sont écartés.
  */
-export function opsTargets(features: OpsFeatureLike[], domain?: Domain): OpsTarget[] {
+export function opsTargets(features: OpsFeatureLike[], domain?: Domain, seeds: SectorSeed[] = []): OpsTarget[] {
   const groups = new Map<string, { target: OpsTarget; size: number }>();
   for (const f of features) {
     const p = f.properties;
@@ -344,6 +432,7 @@ export function opsTargets(features: OpsFeatureLike[], domain?: Domain): OpsTarg
     const g = groups.get(key);
     if (g) {
       if (p.id) g.target.featureIds.push(p.id);
+      if (p.sector?.trim() && !g.target.sector) g.target.sector = p.sector.trim();
       if (m.size > g.size) {
         // Le tronçon le plus long donne le type et la place de la bulle.
         const info = kindInfo(p.layer, p.kind);
@@ -369,13 +458,22 @@ export function opsTargets(features: OpsFeatureLike[], domain?: Domain): OpsTarg
         featureIds: p.id ? [p.id] : [],
         anchor: m.at,
         ...(p.seats ? { seats: p.seats } : {}),
+        ...(p.sector?.trim() ? { sector: p.sector.trim() } : {}),
       },
     });
   }
+  // Secteur : choisi à la main, sinon la zone « Secteur » dessinée qui contient la piste,
+  // sinon le secteur préréglé dont une remontée passe le plus près.
   const sectors = sectorsOf(features);
+  const near = seedLines(features, seeds);
+  const order = sectorNames(features, seeds);
   for (const { target: t } of groups.values()) {
-    const sector = sectorAt(sectors, t.anchor);
-    if (sector) t.sector = sector;
+    const sector = t.sector ?? sectorAt(sectors, t.anchor) ?? nearestSeed(near, t.anchor);
+    if (sector) {
+      t.sector = sector;
+      const r = order.indexOf(sector);
+      t.sectorRank = r < 0 ? order.length : r;
+    }
     if (t.layer === 'lifts') t.liftGroup = liftGroupOf(t.kind);
   }
   const rank = (t: OpsTarget) =>
@@ -415,8 +513,10 @@ export interface OpsState {
   version: 1;
   updated: number;
   targets: Record<string, TargetState>;
-  /** Taille des bulles (1 = normale). */
+  /** Taille des bulles des pistes (1 = normale). */
   size: number;
+  /** Taille des bulles carrées des remontées (1 = normale). */
+  liftSize: number;
   /** Nom des pistes à côté des bulles. */
   labels: boolean;
   /** Bulles visibles sur la carte. */
@@ -426,7 +526,7 @@ export interface OpsState {
 export const BUBBLE_MIN = 0.4;
 export const BUBBLE_MAX = 3;
 
-export const emptyOps = (): OpsState => ({ version: 1, updated: 0, targets: {}, size: 1, labels: false, show: true });
+export const emptyOps = (): OpsState => ({ version: 1, updated: 0, targets: {}, size: 1, liftSize: 1, labels: false, show: true });
 
 const num = (v: unknown, def: number, min: number, max: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
@@ -439,6 +539,7 @@ export function normalizeOps(raw: unknown): OpsState {
   const s = emptyOps();
   s.updated = num(r.updated, 0, 0, Number.MAX_SAFE_INTEGER);
   s.size = num(r.size, 1, BUBBLE_MIN, BUBBLE_MAX);
+  s.liftSize = num(r.liftSize, s.size, BUBBLE_MIN, BUBBLE_MAX);
   s.labels = r.labels === true;
   s.show = r.show !== false;
   if (r.targets && typeof r.targets === 'object') {
@@ -488,6 +589,8 @@ export const NO_SECTOR = 'Hors secteur';
 /** Les pistes rangées par secteur (dans l'ordre des secteurs ; « Hors secteur » à la fin). */
 export function bySector(targets: OpsTarget[]): { sector: string; targets: OpsTarget[] }[] {
   const m = new Map<string, OpsTarget[]>();
+  const rank = new Map<string, number>();
+  for (const t of targets) if (t.sector) rank.set(t.sector, Math.min(rank.get(t.sector) ?? 999, t.sectorRank ?? 999));
   for (const t of targets) {
     const k = t.sector ?? NO_SECTOR;
     const list = m.get(k);
@@ -495,7 +598,13 @@ export function bySector(targets: OpsTarget[]): { sector: string; targets: OpsTa
     else m.set(k, [t]);
   }
   return [...m.entries()]
-    .sort(([a], [b]) => (a === NO_SECTOR ? 1 : b === NO_SECTOR ? -1 : a.localeCompare(b, 'fr', { numeric: true })))
+    .sort(([a], [b]) =>
+      a === NO_SECTOR
+        ? 1
+        : b === NO_SECTOR
+          ? -1
+          : (rank.get(a) ?? 999) - (rank.get(b) ?? 999) || a.localeCompare(b, 'fr', { numeric: true }),
+    )
     .map(([sector, list]) => ({ sector, targets: list }));
 }
 

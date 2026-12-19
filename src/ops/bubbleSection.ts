@@ -52,6 +52,8 @@ export class BubbleSection {
   private search = el('input', { type: 'search', placeholder: 'Chercher une piste…', class: 'ops-search' });
   private size = el('input', { type: 'range', min: String(BUBBLE_MIN), max: String(BUBBLE_MAX), step: '0.1' });
   private sizeOut = el('output');
+  private liftSize = el('input', { type: 'range', min: String(BUBBLE_MIN), max: String(BUBBLE_MAX), step: '0.1' });
+  private liftSizeOut = el('output');
   private labels = el('input', { type: 'checkbox' });
   private show = el('input', { type: 'checkbox' });
   private openKey: string | undefined;
@@ -62,6 +64,7 @@ export class BubbleSection {
     private deps: BubbleSectionDeps,
   ) {
     this.size.addEventListener('input', () => model.setDisplay({ size: Number(this.size.value) }));
+    this.liftSize.addEventListener('input', () => model.setDisplay({ liftSize: Number(this.liftSize.value) }));
     this.labels.addEventListener('change', () => model.setDisplay({ labels: this.labels.checked }));
     this.show.addEventListener('change', () => model.setDisplay({ show: this.show.checked }));
     this.search.addEventListener('input', () => this.renderList());
@@ -79,7 +82,8 @@ export class BubbleSection {
         { class: 'hint' },
         'Tant que cette rubrique est affichée, les bulles des pistes suivies sont sur la carte : faites-les glisser le long de la piste pour les placer. Ouvrir et fermer les pistes se fait dans l’onglet « Ouverture des pistes ».',
       ),
-      el('label', { class: 'slider' }, 'Taille ', this.size, this.sizeOut),
+      el('label', { class: 'slider', title: 'Taille des bulles rondes des pistes' }, 'Pistes (ronds) ', this.size, this.sizeOut),
+      el('label', { class: 'slider', title: 'Taille des bulles carrées des remontées mécaniques' }, 'Remontées (carrés) ', this.liftSize, this.liftSizeOut),
       el('label', { class: 'ops-check' }, this.labels, ' Nom des pistes à côté des bulles'),
       el('label', { class: 'ops-check' }, this.show, ' Bulles visibles (onglet Ouverture et écrans)'),
       el(
@@ -138,6 +142,8 @@ export class BubbleSection {
     const s = this.model.state;
     this.size.value = String(s.size);
     this.sizeOut.textContent = `${Math.round(s.size * 100)} %`;
+    this.liftSize.value = String(s.liftSize);
+    this.liftSizeOut.textContent = `${Math.round(s.liftSize * 100)} %`;
     this.labels.checked = s.labels;
     this.show.checked = s.show;
     this.renderList();

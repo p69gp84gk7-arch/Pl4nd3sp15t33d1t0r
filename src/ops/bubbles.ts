@@ -16,8 +16,11 @@ const SOURCE = 'ops-bubbles';
 export const BUBBLE_LAYER = 'ops-bubbles';
 const ICON_PX = 64;
 
+/** Forme d'une bulle : ronde pour les pistes, carrée pour les remontées. */
+export type BubbleShape = 'round' | 'square';
+
 /** Dessine l'icône d'un statut (carré de `px` pixels). */
-export function drawStatusIcon(status: OpsStatus, px = ICON_PX): HTMLCanvasElement {
+export function drawStatusIcon(status: OpsStatus, px = ICON_PX, shape: BubbleShape = 'round'): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = c.height = px;
   const ctx = c.getContext('2d')!;
@@ -27,19 +30,29 @@ export function drawStatusIcon(status: OpsStatus, px = ICON_PX): HTMLCanvasEleme
   ctx.shadowColor = 'rgba(0,0,0,0.35)';
   ctx.shadowBlur = px * 0.06;
   ctx.shadowOffsetY = px * 0.02;
-  ctx.beginPath();
-  ctx.arc(cx, cx, r, 0, Math.PI * 2);
+  const square = shape === 'square';
+  // Carré aux coins arrondis, un peu plus petit que le rond (même surface à l'œil).
+  const outline = (half: number) => {
+    ctx.beginPath();
+    if (square) ctx.roundRect(cx - half * 0.9, cx - half * 0.9, half * 1.8, half * 1.8, half * 0.22);
+    else ctx.arc(cx, cx, half, 0, Math.PI * 2);
+  };
+  outline(r);
   ctx.fillStyle = '#fff';
   ctx.fill();
   ctx.restore();
   const inner = r - px * 0.06;
   const disc = (color: string, from = 0, to = Math.PI * 2) => {
+    ctx.save();
+    outline(inner);
+    ctx.clip();
     ctx.beginPath();
     ctx.moveTo(cx, cx);
-    ctx.arc(cx, cx, inner, from, to);
+    ctx.arc(cx, cx, inner * 1.5, from, to);
     ctx.closePath();
     ctx.fillStyle = color;
     ctx.fill();
+    ctx.restore();
   };
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -91,20 +104,23 @@ export function drawStatusIcon(status: OpsStatus, px = ICON_PX): HTMLCanvasEleme
   return c;
 }
 
-const iconUrls = new Map<OpsStatus, string>();
+const iconUrls = new Map<string, string>();
 /** L'icône d'un statut en image (pour la liste à côté de la carte). */
-export function statusIconUrl(status: OpsStatus): string {
-  let url = iconUrls.get(status);
+export function statusIconUrl(status: OpsStatus, shape: BubbleShape = 'round'): string {
+  let url = iconUrls.get(`${shape}-${status}`);
   if (!url) {
-    url = drawStatusIcon(status, 48).toDataURL();
-    iconUrls.set(status, url);
+    url = drawStatusIcon(status, 48, shape).toDataURL();
+    iconUrls.set(`${shape}-${status}`, url);
   }
   return url;
 }
 
-export function statusImg(status: OpsStatus, size = 22): HTMLImageElement {
+/** Forme de la bulle d'une piste ou d'une remontée. */
+export const shapeOf = (t: Pick<OpsTarget, 'family'> | undefined): BubbleShape => (t?.family === 'remontee' ? 'square' : 'round');
+
+export function statusImg(status: OpsStatus, size = 22, shape: BubbleShape = 'round'): HTMLImageElement {
   const img = document.createElement('img');
-  img.src = statusIconUrl(status);
+  img.src = statusIconUrl(status, shape);
   img.width = img.height = size;
   img.alt = '';
   img.className = 'ops-icon';
@@ -143,6 +159,8 @@ export class BubbleLayer {
     const map = this.planMap.map;
     for (const s of STATUS_ORDER) {
       if (!map.hasImage(`ops-${s}`)) map.addImage(`ops-${s}`, drawStatusIcon(s).getContext('2d')!.getImageData(0, 0, ICON_PX, ICON_PX), { pixelRatio: 2 });
+      if (!map.hasImage(`ops-sq-${s}`))
+        map.addImage(`ops-sq-${s}`, drawStatusIcon(s, ICON_PX, 'square').getContext('2d')!.getImageData(0, 0, ICON_PX, ICON_PX), { pixelRatio: 2 });
     }
     map.addSource(SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({
@@ -150,7 +168,7 @@ export class BubbleLayer {
       type: 'symbol',
       source: SOURCE,
       layout: {
-        'icon-image': ['concat', 'ops-', ['get', 'status']] as ExpressionSpecification,
+        'icon-image': ['concat', ['case', ['get', 'lift'], 'ops-sq-', 'ops-'], ['get', 'status']] as ExpressionSpecification,
         'icon-size': 1,
         'icon-allow-overlap': true,
         'icon-ignore-placement': true,
@@ -237,20 +255,26 @@ export class BubbleLayer {
     const show = this.shown;
     map.setLayoutProperty(BUBBLE_LAYER, 'visibility', show ? 'visible' : 'none');
     if (!s) return;
-    const size = s.size;
+    // Taille des ronds (pistes) et des carrés (remontées), réglées séparément.
+    const size = (k: number): ExpressionSpecification => ['*', k, ['case', ['get', 'lift'], s.liftSize, s.size]];
     map.setLayoutProperty(BUBBLE_LAYER, 'icon-size', [
       'interpolate',
       ['linear'],
       ['zoom'],
       11,
-      0.55 * size,
+      size(0.55),
       14,
-      0.8 * size,
+      size(0.8),
       17,
-      1.1 * size,
+      size(1.1),
     ] as ExpressionSpecification);
     map.setLayoutProperty(BUBBLE_LAYER, 'text-field', (this.opts.labels ?? s.labels) ? ['get', 'name'] : '');
-    map.setLayoutProperty(BUBBLE_LAYER, 'text-offset', [0, 1.1 * size]);
+    map.setLayoutProperty(BUBBLE_LAYER, 'text-offset', [
+      'case',
+      ['get', 'lift'],
+      ['literal', [0, 1.1 * s.liftSize]],
+      ['literal', [0, 1.1 * s.size]],
+    ] as ExpressionSpecification);
     this.setFeatures();
   }
 
@@ -264,7 +288,7 @@ export class BubbleLayer {
         const spots = [st?.at ?? t.anchor, ...(st?.extra ?? [])];
         return spots.map((p, idx) => ({
           type: 'Feature' as const,
-          properties: { key: t.key, idx, name: t.name, status: statusOf(s, t.key) },
+          properties: { key: t.key, idx, name: t.name, status: statusOf(s, t.key), lift: t.family === 'remontee' },
           geometry: {
             type: 'Point' as const,
             coordinates: override?.key === t.key && override.idx === idx ? override.at : p,

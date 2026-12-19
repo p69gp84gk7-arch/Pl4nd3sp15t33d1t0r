@@ -22,8 +22,9 @@ import { StatusCard } from './ops/statusCard';
 import { autoBackupOn, OpsPanel } from './ops/opsPanel';
 import { BubbleSection } from './ops/bubbleSection';
 import { packPlan, sheetBackup, sheetPost, sheetRestore } from './ops/sheet';
-import { EXTRA_MAX, extraSpot, type OpsTarget, sectorsOf, snapToLines, statusLabel, targetKey } from './ops/status';
-import { statusImg } from './ops/bubbles';
+import type { Geometry } from 'geojson';
+import { bySector, EXTRA_MAX, extraSpot, type OpsTarget, sectorNames, sectorsOf, snapToLines, statusLabel, targetKey } from './ops/status';
+import { shapeOf, statusImg } from './ops/bubbles';
 import { button, el } from './ui/dom';
 import { icon } from './ui/glyphs';
 
@@ -225,13 +226,37 @@ viewSection.legendEntries = () => {
 };
 // « Plan des secteurs » (impression) : l'emprise de chaque secteur dessiné.
 viewSection.domainOf = () => station.bbox;
-viewSection.sectorBoxes = () =>
-  sectorsOf(store.toCollection().features).map((sec) => {
+viewSection.sectorBoxes = () => {
+  const drawn = sectorsOf(store.toCollection().features).map((sec) => {
     const pts = (sec.geometry.type === 'Polygon' ? [sec.geometry.coordinates] : sec.geometry.type === 'MultiPolygon' ? sec.geometry.coordinates : []).flat(2);
-    const xs = pts.map((p) => p[0]);
-    const ys = pts.map((p) => p[1]);
-    return { name: sec.name, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as [number, number, number, number] };
+    return { name: sec.name, pts: pts.map((p) => [p[0], p[1]] as [number, number]) };
   });
+  // Sans zone dessinée : l'emprise des pistes et remontées de chaque secteur préréglé.
+  const sectors = drawn.length
+    ? drawn
+    : bySector(opsModel.targets.filter((t) => t.named && t.sector)).map((g) => ({
+        name: g.sector,
+        pts: g.targets.flatMap((t) => t.featureIds.flatMap((id) => coordsOf(store.get(id)?.geometry))),
+      }));
+  return sectors
+    .filter((s) => s.pts.length)
+    .map((s) => {
+      const xs = s.pts.map((p) => p[0]);
+      const ys = s.pts.map((p) => p[1]);
+      return { name: s.name, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as [number, number, number, number] };
+    });
+};
+/** Tous les points d'une géométrie. */
+function coordsOf(g: Geometry | undefined): [number, number][] {
+  const out: [number, number][] = [];
+  const walk = (c: unknown): void => {
+    if (!Array.isArray(c)) return;
+    if (typeof c[0] === 'number') out.push([c[0], c[1] as number]);
+    else c.forEach(walk);
+  };
+  if (g && g.type !== 'GeometryCollection') walk(g.coordinates);
+  return out;
+}
 panel.tabs.add({ id: 'style', label: 'Style', title: 'Thème graphique, couleurs, taille des textes et des pictos', icon: 'palette' }, styleSection.root);
 panel.tabs.add({ id: 'vue', label: 'Vue', title: 'Vue 3D, ambiance, cadrages, composer et imprimer le plan', icon: 'camera' }, viewSection.root);
 planMap.trees.onStatus = (msg) => panel.setViewStatus(msg);
@@ -354,6 +379,40 @@ function addExtraBubble(t: OpsTarget): void {
     alert(`${EXTRA_MAX + 1} pastilles au plus sur une même piste.`);
 }
 /** Supprime tous les tronçons d'une piste du plan (une seule étape « annuler »). */
+/** Le secteur choisi à la main pour toute une piste (tous ses tronçons). */
+function setSector(t: OpsTarget, sector: string | undefined): void {
+  const list = t.featureIds.flatMap((id) => {
+    const f = store.get(id);
+    if (!f || (f.properties.sector ?? undefined) === sector) return [];
+    const properties = { ...f.properties };
+    if (sector) properties.sector = sector;
+    else delete properties.sector;
+    return [{ id, after: { ...f, properties } }];
+  });
+  if (list.length) store.batch(list);
+}
+
+/** Menu « Secteur » de la fiche : automatique (d'après la carte) ou choisi à la main. */
+function sectorPicker(t: OpsTarget): HTMLElement {
+  const manual = t.featureIds.map((id) => store.get(id)?.properties.sector).find((s) => s);
+  const names = sectorNames(store.toCollection().features, station.sectors);
+  if (manual && !names.includes(manual)) names.push(manual);
+  const sel = el('select', { title: 'Secteur où cette piste est rangée dans les listes' });
+  const auto = manual ? 'Automatique' : `Automatique${t.sector ? ` (${t.sector})` : ''}`;
+  sel.append(el('option', { value: '' }, auto), ...names.map((n) => el('option', { value: n }, n)), el('option', { value: '*' }, 'Autre…'));
+  sel.value = manual ?? '';
+  sel.addEventListener('change', () => {
+    let v: string | undefined = sel.value;
+    if (v === '*') v = prompt('Nom du secteur :', '')?.trim() ?? '';
+    if (v === '*' || (sel.value === '*' && !v)) {
+      sel.value = manual ?? '';
+      return;
+    }
+    setSector(t, v || undefined);
+  });
+  return el('label', { class: 'inspector-sector' }, el('span', {}, 'Secteur'), sel);
+}
+
 function deleteTarget(t: OpsTarget): void {
   const n = t.featureIds.length;
   const what = t.family === 'remontee' ? 'la remontée' : 'la piste';
@@ -468,6 +527,7 @@ inspector.extra = (id) => {
         'circle-check',
       ),
       t.featureIds.length > 1 ? el('p', { class: 'inspector-help' }, `Les ${t.featureIds.length} tronçons « ${t.name} » sont suivis ensemble.`) : '',
+      sectorPicker(t),
       delAll ? el('div', { class: 'inspector-actions' }, delAll) : '',
     );
   }
@@ -476,10 +536,11 @@ inspector.extra = (id) => {
   return el(
     'div',
     { class: 'inspector-ops' },
+    sectorPicker(t),
     el(
       'p',
       { class: 'inspector-ops-status' },
-      statusImg(status, 20),
+      statusImg(status, 20, shapeOf(t)),
       el('span', {}, `Suivi${lift ? '' : 'e'} : ${statusLabel(status, t.family).toLowerCase()}`),
     ),
     el(

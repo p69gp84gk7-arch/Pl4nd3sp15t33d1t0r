@@ -40,7 +40,10 @@ export interface ScreenLayout {
     order: ListOrder;
     /** Seulement les pistes visibles dans la vue (mise à jour par le bouton). */
     onlyVisible: boolean;
+    /** Nombre de colonnes ; 0 = automatique (colonnes et taille du texte ajustées au cadre). */
     columns: number;
+    /** Pistes et remontées qu'on a choisi de ne pas lister (leurs clés). */
+    hidden: string[];
     notes: boolean;
     /** Familles listées. */
     pistes: boolean;
@@ -52,6 +55,7 @@ export interface ScreenLayout {
 }
 
 export const SCALE_MIN = 0.5;
+export const COLUMNS_MAX = 6;
 export const SCALE_MAX = 3;
 
 export function defaultLayout(withList = true): ScreenLayout {
@@ -65,7 +69,7 @@ export function defaultLayout(withList = true): ScreenLayout {
       percent: { show: true, x: 1, y: 12, w: 22, h: 24, scale: 1 },
       legend: { show: false, x: 5, y: 75, w: 30, h: 23, scale: 1 },
     },
-    list: { order: 'type', onlyVisible: true, columns: 1, notes: true, pistes: true, remontees: true, loisirs: true },
+    list: { order: 'secteur', onlyVisible: true, columns: 0, hidden: [], notes: true, pistes: true, remontees: true, loisirs: true },
     percent: { pistes: true, remontees: true, sectors: true },
     legend: { statuses: true, difficulties: true, lifts: true },
   };
@@ -96,9 +100,10 @@ export function normalizeLayout(raw: unknown, withList = true): ScreenLayout {
   }
   const l = (r.list ?? {}) as Partial<ScreenLayout['list']>;
   d.list = {
-    order: l.order === 'secteur' ? 'secteur' : 'type',
+    order: l.order === 'type' ? 'type' : 'secteur',
     onlyVisible: bool(l.onlyVisible, d.list.onlyVisible),
-    columns: Math.round(clamp(l.columns, 1, 1, 4)),
+    columns: Math.round(clamp(l.columns, 0, 0, COLUMNS_MAX)),
+    hidden: Array.isArray(l.hidden) ? l.hidden.filter((k) => typeof k === 'string' && k.length <= 200).slice(0, 500) : [],
     notes: bool(l.notes, true),
     pistes: bool(l.pistes, true),
     remontees: bool(l.remontees, true),

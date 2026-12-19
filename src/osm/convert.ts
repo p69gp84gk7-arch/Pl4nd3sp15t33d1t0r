@@ -44,6 +44,8 @@ export interface PlanProperties {
   height?: number;
   /** Remontée : places par siège ou par cabine. */
   seats?: number;
+  /** Piste ou remontée : secteur choisi à la main (sinon calculé). */
+  sector?: string;
   /** Couleur propre à l'objet (#rrggbb), par exemple reprise d'un fichier KML. */
   color?: string;
   /** Remarque libre (texte de la pastille d'un espace ludique, description KML…). */
