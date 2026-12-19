@@ -158,6 +158,16 @@ export const SCHEMA: Record<PlanLayerId, LayerSchema> = {
     ],
     fields: ['name'],
   },
+  orienteering: {
+    label: "Parcours d'orientation",
+    shapes: ['point'],
+    kinds: [
+      { kind: 'control', label: 'Balise numérotée' },
+      { kind: 'start', label: 'Départ' },
+      { kind: 'finish', label: 'Arrivée' },
+    ],
+    fields: ['name', 'note'],
+  },
 };
 
 /** Calques qui acceptent une forme donnée. */

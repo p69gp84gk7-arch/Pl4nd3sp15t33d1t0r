@@ -31,6 +31,7 @@ import { bySector, EXTRA_MAX, extraSpot, type OpsTarget, sectorNames, sectorsOf,
 import { shapeOf, statusImg } from './ops/bubbles';
 import { button, el } from './ui/dom';
 import { icon } from './ui/glyphs';
+import { OrientSection } from './orienteering/orientSection';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
 let station: Station = findStation(localStorage.getItem(STORAGE_KEY) ?? '') ?? ACTIVE_STATIONS[0];
@@ -223,7 +224,8 @@ viewSection.storeKey = () => `compose/${station.id}`;
 viewSection.legendEntries = () => {
   const present = new Set(store.toCollection().features.map((f) => `${f.properties.layer}/${f.properties.kind}`));
   return CALQUES.filter((c) => c.group !== 'Affichage' && planMap.isVisible(c.id)).flatMap((c) =>
-    (c.items ?? [])
+    // Parcours d'orientation : une ligne par parcours affiché, dans sa couleur.
+    c.id === 'orienteering' ? orient.legendEntries() : (c.items ?? [])
       .filter((i) => i.kind !== 'clearing' && planMap.isKindVisible(c.id, i.kind) && present.has(`${c.id}/${i.kind}`))
       .map((i) => ({ label: i.label, color: i.color, icon: i.icon, dashed: i.dashed })),
   );
@@ -277,7 +279,11 @@ const editor = new Editor(planMap, store, {
     inspector.render();
     syncBubbles();
   },
-  onToolChange: (tool) => toolbar.setTool(tool),
+  onToolChange: (tool) => {
+    toolbar.setTool(tool);
+    const hint = orient.hintFor(tool);
+    if (hint) toolbar.setHint(hint);
+  },
   onShapeEdit: (editing) => {
     inspector.render();
     toolbar.root.classList.toggle('disabled', editing);
@@ -286,6 +292,12 @@ const editor = new Editor(planMap, store, {
   onVertex: (info) => vertexPalette.render(info),
 });
 const inspector = new Inspector(mapEl, store, editor);
+// Parcours d'orientation : numérotation des balises posées et rubrique du panneau.
+const orient = new OrientSection(store, editor, planMap);
+editor.prepare = (f) => orient.prepare(f);
+inspector.orientFields = (id, field) => orient.inspectorFields(id, field);
+orient.onHint = (text) => toolbar.setHint(text);
+panel.tabs.add({ id: 'orientation', label: 'Orientation', title: 'Parcours d’orientation : balises numérotées, départ, arrivée, fiche', icon: 'compass' }, orient.root);
 const vertexPalette = new VertexPalette(mapEl, editor);
 toolbar.setTool(editor.tool);
 toolbar.setHistory(false, false);
@@ -320,10 +332,10 @@ document.addEventListener('keydown', (e) => {
   if (target.closest('input, select, textarea')) return;
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-    if (!editor.shapeEditId && !editor.tool.shape) store.undo();
+    if (!editor.shapeEditId && (!editor.tool.shape || editor.tool.keep)) store.undo();
     e.preventDefault();
   } else if (ctrl && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
-    if (!editor.shapeEditId && !editor.tool.shape) store.redo();
+    if (!editor.shapeEditId && (!editor.tool.shape || editor.tool.keep)) store.redo();
     e.preventDefault();
   } else if (e.key === 'Escape') {
     if (editor.shapeEditId) editor.cancelShapeEdit();

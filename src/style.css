@@ -2754,3 +2754,220 @@ button.rpl-seg.on {
   color: var(--muted);
   min-height: 2.6em;
 }
+
+/* ---------- Parcours d'orientation ---------- */
+.orient-pick,
+.orient-name {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  align-items: center;
+}
+.orient-pick select,
+.orient-name input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+}
+.orient-pick button {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+}
+.orient-name input[type='color'] {
+  width: 40px;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+.orient-section .buttons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.orient-section .buttons button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.orient-section .buttons button.danger:hover {
+  border-color: #c62828;
+  color: #c62828;
+}
+.orient-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.orient-list li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.orient-list .orient-empty {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 6px 0;
+}
+.orient-go {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.orient-go:hover {
+  border-color: var(--line);
+  background: #f6f8fa;
+}
+.orient-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orient-label.muted {
+  color: var(--muted);
+  font-style: italic;
+}
+.orient-dist {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.orient-list button.mini {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.orient-list button.mini:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.orient-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  font-weight: 700;
+  font-size: 12px;
+  color: #fff;
+}
+.orient-mark.control {
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 0 2px #fff, 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.orient-mark.start {
+  width: 0;
+  height: 0;
+  border-left: 12px solid transparent;
+  border-right: 12px solid transparent;
+  border-bottom: 21px solid var(--c);
+}
+.orient-mark.finish {
+  border-radius: 50%;
+  border: 3px solid var(--c);
+  box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 6px var(--c);
+}
+.orient-warn {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #b26a00;
+}
+.orient-section label.check {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.orient-mark.control.square {
+  border-radius: 5px;
+}
+.orient-style {
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px 8px;
+  font-size: 13px;
+}
+.orient-style summary {
+  cursor: pointer;
+  padding: 4px 0;
+  font-weight: 600;
+}
+.orient-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.orient-row > span:first-child {
+  flex: 0 0 9.5em;
+  color: #4a525e;
+}
+.orient-row input[type='range'],
+.orient-row select {
+  flex: 1;
+  min-width: 0;
+}
+.orient-row select {
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+}
+.orient-row input[type='color'] {
+  width: 34px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+.orient-val {
+  width: 3.4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 12px;
+}

@@ -29,7 +29,8 @@ export type PlanLayerId =
   | 'equipment'
   | 'peaks'
   | 'pois'
-  | 'fun';
+  | 'fun'
+  | 'orienteering';
 
 export interface PlanProperties {
   layer: PlanLayerId;
@@ -50,6 +51,20 @@ export interface PlanProperties {
   color?: string;
   /** Remarque libre (texte de la pastille d'un espace ludique, description KML…). */
   note?: string;
+  /** Parcours d'orientation : numéro de la balise. */
+  num?: number;
+  /** Parcours d'orientation : nom du parcours. */
+  course?: string;
+  /** Parcours d'orientation : taille des pastilles (1 = normale). */
+  markScale?: number;
+  /** Parcours d'orientation : forme des balises (rond ou carré). */
+  markShape?: 'circle' | 'square';
+  /** Parcours d'orientation : couleur des numéros (#rrggbb). */
+  numColor?: string;
+  /** Parcours d'orientation : épaisseur du trait qui relie les balises (1 = normale). */
+  legWidth?: number;
+  /** Parcours d'orientation : trait en pointillés. */
+  legDash?: boolean;
   osmId?: string;
 }
 

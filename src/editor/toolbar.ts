@@ -31,6 +31,7 @@ export class Toolbar {
     bar.setAttribute('aria-orientation', 'vertical');
 
     for (const t of TOOLS) {
+      if (t.parent) continue;
       const b = this.button(t.icon, t.label, () => cb.onTool(t.id));
       b.dataset.tool = t.id;
       this.buttons.set(t.id, b);
@@ -74,7 +75,7 @@ export class Toolbar {
   }
 
   setTool(tool: Tool): void {
-    for (const [id, b] of this.buttons) b.classList.toggle('active', id === tool.id);
+    for (const [id, b] of this.buttons) b.classList.toggle('active', id === (tool.parent ?? tool.id));
     this.setHint(`${tool.label} — ${tool.hint}`);
   }
 

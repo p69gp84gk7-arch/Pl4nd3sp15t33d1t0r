@@ -37,6 +37,7 @@ import { Lifts3DLayer, type CannonInput, type LiftInput, type PylonInput } from 
 import { applyClearings, clearingGeometries } from './clearings';
 import { AMBIANCES, type AmbianceId } from './ambiance';
 import { registerIcons } from './icons';
+import { withCourseLegs } from '../orienteering/course';
 import type { PlanCollection } from '../osm/convert';
 import type { Position } from 'geojson';
 import type { Station } from '../stations';
@@ -191,7 +192,7 @@ export class PlanMap {
     });
     this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left');
     this.map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
-    this.map.on('styleimagemissing', () => registerIcons(this.map));
+    this.map.on('styleimagemissing', (e) => registerIcons(this.map, e.id));
     // On n'attend que la structure de la carte, pas toutes les images (les tuiles LiDAR
     // peuvent mettre plusieurs secondes) : les données s'affichent ainsi plus vite.
     this.ready = new Promise((resolve) => this.map.once('style.load', () => resolve()));
@@ -211,9 +212,15 @@ export class PlanMap {
     return this.ready;
   }
 
+  /** Retire des objets de l'affichage seulement (ex. les autres parcours d'orientation). */
+  dataFilter?: (data: PlanCollection) => PlanCollection;
+
   setData(data: PlanCollection): void {
     // La forêt effacée est retirée des zones de forêt à l'affichage.
-    (this.map.getSource(SOURCE_ID) as GeoJSONSource | undefined)?.setData(applyClearings(data));
+    // Les parcours d'orientation sont reliés par des lignes (départ, balises, arrivée) ;
+    // on peut n'en montrer qu'un seul (filtre posé par la rubrique « Orientation »).
+    const shown = this.dataFilter ? this.dataFilter(data) : data;
+    (this.map.getSource(SOURCE_ID) as GeoJSONSource | undefined)?.setData(applyClearings(withCourseLegs(shown)));
     // Pas d'arbres 3D sur les bâtiments ni dans la forêt effacée.
     this.trees.setBuildings([
       ...data.features.filter((f) => f.properties.layer === 'buildings').map((f) => f.geometry),
