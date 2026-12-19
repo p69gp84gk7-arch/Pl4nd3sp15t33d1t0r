@@ -31,9 +31,22 @@ export interface PanoramaSettings {
   haze: number;
   /** Les montagnes autour de la zone, au fond et sur les côtés. */
   surroundings: boolean;
-  /** Pistes et remontées dessinées par-dessus, et leurs noms. */
+  /** Pistes dessinées par-dessus. */
   pistes: boolean;
+  /** Remontées mécaniques (câble, pylônes, gares). */
+  lifts: boolean;
+  /** Noms des pistes et remontées, le long des tracés. */
   labels: boolean;
+  /** Bâtiments en relief (comme la vue 3D de l'éditeur). */
+  buildings: boolean;
+  /** Pictogrammes des services (restaurants, parkings, secours…). */
+  services: boolean;
+  /** Routes. */
+  roads: boolean;
+  /** Titre écrit sur l'image (vide = pas de titre), placé en haut à gauche ou déplacé à la main. */
+  title: string;
+  /** Taille du titre (1 = normale). */
+  titleSize: number;
   /** Largeur de l'image, en pixels. */
   width: number;
   /** Zone peinte : le domaine skiable (pistes et remontées), toute la station, ou la zone visible sur la carte au moment du choix. */
@@ -107,7 +120,13 @@ export const DEFAULT_PANORAMA: PanoramaSettings = {
   haze: 0.5,
   surroundings: true,
   pistes: true,
+  lifts: true,
   labels: true,
+  buildings: true,
+  services: true,
+  roads: true,
+  title: '',
+  titleSize: 1,
   width: 2400,
   area: 'pistes',
   zoom: 1,
@@ -190,7 +209,14 @@ export function normalizePanorama(raw: unknown): PanoramaSettings {
     haze: num(r.haze, d.haze, 0, 1),
     surroundings: bool(r.surroundings, d.surroundings),
     pistes: bool(r.pistes, d.pistes),
+    // Avant, une seule case réglait pistes et remontées.
+    lifts: bool(r.lifts, bool(r.pistes, d.lifts)),
     labels: bool(r.labels, d.labels),
+    buildings: bool(r.buildings, d.buildings),
+    services: bool(r.services, d.services),
+    roads: bool(r.roads, d.roads),
+    title: typeof r.title === 'string' ? r.title.slice(0, 120) : d.title,
+    titleSize: num(r.titleSize, d.titleSize, 0.4, 3),
     width: PANORAMA_WIDTHS.includes(r.width as (typeof PANORAMA_WIDTHS)[number]) ? (r.width as number) : d.width,
     area: r.area === 'view' && bbox ? 'view' : r.area === 'domain' ? 'domain' : 'pistes',
     ...(bbox ? { bbox } : {}),

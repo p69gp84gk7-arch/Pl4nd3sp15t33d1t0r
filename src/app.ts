@@ -3,7 +3,8 @@
  */
 import { onPlan } from './map/offPlan';
 import { PlanMap } from './map/planMap';
-import { CALQUES } from './map/calques';
+import { CALQUES, type CalqueId } from './map/calques';
+import { findTheme } from './map/themes';
 import { Panel } from './ui/panel';
 import { loadArea } from './osm/fetch';
 import type { BBox } from './osm/query';
@@ -24,7 +25,7 @@ import { autoBackupOn, OpsPanel } from './ops/opsPanel';
 import { BubbleSection } from './ops/bubbleSection';
 import { canWrite, packPlan, sheetBackup, sheetBackups, sheetPost, sheetRestore } from './ops/sheet';
 import { readMark, syncDecision, writeMark } from './ops/cloudSync';
-import type { Geometry, Position } from 'geojson';
+import type { Geometry, Point, Position } from 'geojson';
 import { TrackerPanel } from './tracker/trackerPanel';
 import { TrackLayer } from './tracker/trackLayer';
 import { isClearing } from './map/clearings';
@@ -751,6 +752,13 @@ viewSection.panoramaSource = () => ({
     };
     const polys = (f: (typeof fc.features)[number]): Position[][][] =>
       f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+    const lines = (f: (typeof fc.features)[number]): Position[][] =>
+      f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+    const pointIn = (p: Position) => p[0] >= area[0] && p[0] <= area[2] && p[1] >= area[1] && p[1] <= area[3];
+    const of = (layer: string) => fc.features.filter((f) => f.properties.layer === layer);
+    const theme = findTheme(planMap.currentThemeId);
+    // Les éléments masqués dans l'éditeur (calque ou sous-catégorie décochés) le sont aussi ici.
+    const shown = (layer: CalqueId, kind: string) => planMap.isVisible(layer) && planMap.isKindVisible(layer, kind);
     return {
       area,
       pistes: opsModel.targets.filter((t) => t.layer === 'pistes' && drawn(t)).map(way).filter((w) => inArea(w.lines)),
@@ -759,6 +767,18 @@ viewSection.panoramaSource = () => ({
       clearings: fc.features.filter(isClearing).flatMap(polys),
       sectors: sectorCenters(),
       ...(station.resort ? { resort: station.resort } : {}),
+      buildings: of('buildings')
+        .flatMap((f) => polys(f).map((p) => ({ ring: p[0], ...(f.properties.height ? { height: f.properties.height } : {}) })))
+        .filter((b) => b.ring?.some(pointIn)),
+      pois: of('pois')
+        .filter((f) => f.geometry.type === 'Point' && shown('pois', f.properties.kind))
+        .map((f) => ({ kind: f.properties.kind, at: (f.geometry as Point).coordinates }))
+        .filter((p) => pointIn(p.at)),
+      roads: of('roads').flatMap(lines).filter((l) => l.some(pointIn)),
+      pylons: of('equipment')
+        .filter((f) => f.properties.kind === 'pylon' && f.geometry.type === 'Point')
+        .map((f) => (f.geometry as Point).coordinates),
+      style: { casing: theme.casingColor, width: theme.pisteWidth },
     };
   },
 });

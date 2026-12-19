@@ -1067,6 +1067,33 @@ button.mini {
   gap: 14px;
   font-size: 0.9rem;
 }
+.compose-legend-list,
+.compose-shown {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  max-height: 260px;
+  overflow: auto;
+}
+.compose-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 5px;
+  margin-left: 4px;
+  border-radius: 3px;
+  vertical-align: middle;
+}
+.compose-swatch.dashed {
+  background-image: linear-gradient(90deg, transparent 50%, #fff 50%) !important;
+  background-size: 6px 5px;
+}
+.compose-legend summary,
+.compose-shown-box summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  padding: 4px 0;
+}
 .compose-pieces {
   display: flex;
   flex-direction: column;

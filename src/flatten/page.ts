@@ -118,6 +118,12 @@ export interface ComposeSettings {
   /** Finesse du PDF, en points par pouce. */
   dpi: number;
   title: string;
+  /** Titre déplacé à la main : milieu du texte (x) et son haut (y), en largeurs de page. Absent = en haut au centre. */
+  titleAt?: [number, number];
+  /** Taille du titre (1 = normale). */
+  titleSize: number;
+  /** Lignes de la légende que l'on ne veut pas (par leur texte). */
+  legendHidden: string[];
   background: string;
   /** Finesse des photos (1 = comme l'écran, 2 = deux fois plus fin…). */
   quality: number;
@@ -134,6 +140,8 @@ export const DEFAULT_COMPOSE: ComposeSettings = {
   legendScale: 1,
   dpi: 150,
   title: '',
+  titleSize: 1,
+  legendHidden: [],
   background: '#ffffff',
   quality: 2,
   pieces: [],
@@ -253,6 +261,11 @@ export function normalizeCompose(raw: unknown): ComposeSettings {
     legendScale: num(r.legendScale, 1, 0.5, 3),
     dpi: [72, 100, 150, 200, 300].includes(r.dpi as number) ? (r.dpi as number) : DEFAULT_COMPOSE.dpi,
     title: typeof r.title === 'string' ? r.title : '',
+    ...(Array.isArray(r.titleAt) && r.titleAt.length === 2 && r.titleAt.every((v) => typeof v === 'number' && Number.isFinite(v))
+      ? { titleAt: [num(r.titleAt[0], 0.5, -0.5, 1.5), num(r.titleAt[1], 0, -0.5, 2.5)] as [number, number] }
+      : {}),
+    titleSize: num(r.titleSize, 1, 0.4, 3),
+    legendHidden: Array.isArray(r.legendHidden) ? r.legendHidden.filter((v): v is string => typeof v === 'string').slice(0, 300) : [],
     background: typeof r.background === 'string' && /^#[0-9a-f]{6}$/i.test(r.background) ? r.background : '#ffffff',
     quality: num(r.quality, 2, 1, 4),
     pieces: [],

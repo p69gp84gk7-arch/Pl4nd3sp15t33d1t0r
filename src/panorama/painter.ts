@@ -10,8 +10,8 @@
  * Le relief est dessiné par la carte graphique (WebGL) ; le reste sur un canevas 2D.
  */
 import type { Position } from 'geojson';
-import { PISTE_DIFFICULTIES } from '../osm/categories';
 import type { Landmarks } from './landmarks';
+import { drawPlan, drawTitle } from './planLayer';
 import { depthOf, displayHeight, hexOf, makeView, paletteOf, projectDisplay, viewAxes, widthAt, type Palette, type PanoramaSettings, type View } from './projection';
 import { castShadows, cellCenter, grow, mercX, mercY, sample, toMercBbox, type Bbox, type Grid, type PanoramaTerrain } from './terrain';
 
@@ -37,6 +37,16 @@ export interface PanoramaScene {
   resort?: { name: string; at: Position };
   /** Sommets et villages autour (OpenStreetMap). */
   landmarks?: Landmarks;
+  /** Bâtiments : contour (longitude, latitude) et hauteur en mètres si elle est connue. */
+  buildings?: { ring: Position[]; height?: number }[];
+  /** Services (restaurant, parking…) : catégorie et position. */
+  pois?: { kind: string; at: Position }[];
+  /** Routes (lignes). */
+  roads?: Position[][];
+  /** Pylônes des remontées dessinés sur le plan. */
+  pylons?: Position[];
+  /** Style des pistes du thème choisi dans l'éditeur : couleur du liseré, épaisseur (1 = normale). */
+  style?: { casing: string; width: number };
 }
 
 const RAD = Math.PI / 180;
@@ -211,6 +221,8 @@ const STRIDE = 11;
 export interface PanoramaLabel {
   id: string;
   box: [number, number, number, number];
+  /** Décalage déjà appliqué (en largeurs d'image) quand le nom n'est pas à sa place d'origine. */
+  base?: [number, number];
 }
 
 /** Taille du cadre peint par rapport au cadre automatique (pour déplacer la caméra au doigt). */
@@ -393,13 +405,14 @@ export async function paintPanorama(
     ctx.drawImage(paint, 0, 0);
     drawRidges(ctx, W, H, depth, pal);
     const boxes: [number, number, number, number][] = [];
-    if (S.pistes) {
-      say('Pistes et remontées…');
-      await tick();
-      drawWays(ctx, scene, S, view, local, main, backGrid, toPx, zOf, depth, W, H, boxes);
-    }
+    say('Pistes, remontées et bâtiments…');
+    await tick();
+    const wayLabels = drawPlan(ctx, scene, S, { view, local, main, back: backGrid, toPx, zOf, depth, W, H, sun: sunW }, boxes);
     drawPaper(ctx, W, H);
     const labels = drawLandmarks(ctx, scene, S, pal, view, local, main, backGrid, toPx, zOf, depth, W, H, boxes);
+    const title = drawTitle(ctx, S, W);
+    labels.labels.unshift(...wayLabels);
+    if (title) labels.labels.push(title);
     if (frameOut) Object.assign(frameOut, labels);
     return out;
   } finally {
@@ -857,145 +870,6 @@ function drawPaper(ctx: CanvasRenderingContext2D, W: number, H: number): void {
   ctx.fillStyle = ctx.createPattern(cv, 'repeat')!;
   ctx.fillRect(0, 0, W, H);
   ctx.restore();
-}
-
-/** Pistes et remontées, cachées derrière les crêtes, avec leurs noms. */
-function drawWays(
-  ctx: CanvasRenderingContext2D,
-  scene: PanoramaScene,
-  S: PanoramaSettings,
-  view: View,
-  local: (X: number, Y: number) => [number, number],
-  main: Grid,
-  back: Grid | undefined,
-  toPx: (x: number, y: number) => [number, number],
-  zOf: (t: number) => number,
-  depth: Float32Array,
-  W: number,
-  H: number,
-  boxes: [number, number, number, number][],
-): void {
-  const heightAt = (X: number, Y: number) => {
-    const v = sample(main, X, Y);
-    return Number.isFinite(v) ? v : back ? sample(back, X, Y) : NaN;
-  };
-  const visible = (px: number, py: number, z: number) => {
-    const x = Math.round(px);
-    const y = Math.round(py);
-    if (x < 0 || y < 0 || x >= W || y >= H) return false;
-    const d = (z + 1) / 2;
-    const here = depth[y * W + x];
-    const below = y + 1 < H ? depth[(y + 1) * W + x] : here;
-    return d <= Math.max(here, below) + 0.004;
-  };
-  type Pt = { x: number; y: number; on: boolean };
-  /** Une ligne découpée tous les 6 m, posée sur le relief (ou tendue au-dessus, pour un câble). */
-  const trace = (line: Position[], cable: boolean): Pt[] => {
-    const pts: { X: number; Y: number }[] = [];
-    for (let i = 0; i + 1 < line.length; i++) {
-      const X0 = mercX(line[i][0]);
-      const Y0 = mercY(line[i][1]);
-      const X1 = mercX(line[i + 1][0]);
-      const Y1 = mercY(line[i + 1][1]);
-      const [a, b] = local(X0, Y0);
-      const [c, d] = local(X1, Y1);
-      const n = Math.max(1, Math.ceil(Math.hypot(c - a, d - b) / 6));
-      for (let k = 0; k < n; k++) pts.push({ X: X0 + ((X1 - X0) * k) / n, Y: Y0 + ((Y1 - Y0) * k) / n });
-    }
-    const last = line[line.length - 1];
-    pts.push({ X: mercX(last[0]), Y: mercY(last[1]) });
-    const ground = pts.map((p) => displayHeight(view, heightAt(p.X, p.Y), depthOf(view, ...local(p.X, p.Y))));
-    const h0 = ground[0];
-    const h1 = ground[ground.length - 1];
-    return pts.map((p, i) => {
-      let hd = ground[i];
-      if (!Number.isFinite(hd)) return { x: 0, y: 0, on: false };
-      // Câble : tendu entre les deux gares, toujours au-dessus du sol.
-      if (cable) hd = Math.max(h0 + ((h1 - h0) * i) / Math.max(1, pts.length - 1), hd + 10 * view.exaggeration) + 4;
-      const [x, y] = local(p.X, p.Y);
-      const q = projectDisplay(view, x, y, hd + 2);
-      const [px, py] = toPx(q.x, q.y);
-      return { x: px, y: py, on: visible(px, py, zOf(q.t)) };
-    });
-  };
-  const runs = (pts: Pt[]): Pt[][] => {
-    const out: Pt[][] = [];
-    let cur: Pt[] = [];
-    for (const p of pts) {
-      if (p.on) cur.push(p);
-      else if (cur.length) {
-        out.push(cur);
-        cur = [];
-      }
-    }
-    if (cur.length) out.push(cur);
-    return out.filter((r) => r.length > 1);
-  };
-  const stroke = (parts: Pt[][], color: string, width: number, halo: number) => {
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    for (const [c, w] of [
-      ['rgba(255,255,255,0.85)', width + halo],
-      [color, width],
-    ] as const) {
-      ctx.strokeStyle = c;
-      ctx.lineWidth = w;
-      ctx.beginPath();
-      for (const r of parts) {
-        ctx.moveTo(r[0].x, r[0].y);
-        for (const p of r.slice(1)) ctx.lineTo(p.x, p.y);
-      }
-      ctx.stroke();
-    }
-  };
-  const pw = Math.max(2, W / 560);
-  const lw = Math.max(1.3, W / 1300);
-  const labels: { text: string; color: string; parts: Pt[][]; lift: boolean }[] = [];
-  for (const piste of scene.pistes) {
-    const color = PISTE_DIFFICULTIES[piste.kind as keyof typeof PISTE_DIFFICULTIES]?.color ?? '#8a8a8a';
-    const parts = piste.lines.filter((l) => l.length > 1).flatMap((l) => runs(trace(l, false)));
-    stroke(parts, color, pw, pw * 0.9);
-    if (piste.name) labels.push({ text: piste.name, color, parts, lift: false });
-  }
-  for (const lift of scene.lifts) {
-    const parts: Pt[][] = [];
-    const ends: Pt[] = [];
-    for (const l of lift.lines) {
-      if (l.length < 2) continue;
-      const pts = trace([l[0], l[l.length - 1]], true);
-      parts.push(...runs(pts));
-      ends.push(pts[0], pts[pts.length - 1]);
-    }
-    stroke(parts, '#1b1b1f', lw, lw * 1.4);
-    ctx.fillStyle = '#1b1b1f';
-    const g = lw * 2.6;
-    for (const e of ends) if (e.on) ctx.fillRect(e.x - g / 2, e.y - g / 2, g, g);
-    if (lift.name) labels.push({ text: lift.name, color: '#1b1b1f', parts, lift: true });
-  }
-  if (!S.labels) return;
-  // Noms : au milieu du plus long tronçon visible, sans chevauchement.
-  const fs = Math.max(11, Math.round(W / 115));
-  const length = (r: Pt[]) => r.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - r[i].x, p.y - r[i].y), 0);
-  labels.sort((a, b) => Math.max(0, ...b.parts.map(length)) - Math.max(0, ...a.parts.map(length)));
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (const lab of labels) {
-    const best = lab.parts.reduce<Pt[] | undefined>((b, r) => (!b || length(r) > length(b) ? r : b), undefined);
-    if (!best || length(best) < fs * 2) continue;
-    ctx.font = `${lab.lift ? 'italic 600' : '700'} ${fs}px Georgia, 'Times New Roman', serif`;
-    const tw = ctx.measureText(lab.text).width;
-    const mid = best[Math.floor(best.length / 2)];
-    const x = Math.min(W - tw / 2 - 4, Math.max(tw / 2 + 4, mid.x));
-    const y = mid.y - fs * 0.9;
-    const box: [number, number, number, number] = [x - tw / 2 - 3, y - fs * 0.65, x + tw / 2 + 3, y + fs * 0.65];
-    if (y < fs || boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
-    boxes.push(box);
-    ctx.lineWidth = fs * 0.3;
-    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-    ctx.strokeText(lab.text, x, y);
-    ctx.fillStyle = lab.color;
-    ctx.fillText(lab.text, x, y);
-  }
 }
 
 /** Boîte [gauche, haut, droite, bas] en pixels. */
