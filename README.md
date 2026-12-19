@@ -92,6 +92,18 @@ Composer) reste là ; les deux partagent les mêmes réglages.
   - les **villages et la station** dans un cartouche bleu avec l'altitude
     (« BAGNÈRES-DE-LUCHON (630 M) », « LUCHON-SUPERBAGNÈRES (1790 M) »…).
   Un nom mal placé ? **Glissez-le** sur l'aperçu ; « Noms à leur place » annule.
+- **Même style que l'Éditeur** : les pistes gardent les couleurs et l'épaisseur du style
+  choisi (le ski de randonnée en tirets), les remontées ont leurs pylônes, leur câble et
+  leurs gares, les bâtiments sont en relief (murs éclairés par le soleil, toit enneigé),
+  les routes et les pictogrammes des services (restaurants, caisses, parkings…) sont
+  posés sur le relief.
+- **Noms le long des tracés** : le nom de chaque piste et de chaque remontée est écrit
+  lettre par lettre le long de son tracé, toujours à l'endroit. **Glissez un nom** pour
+  le placer ailleurs : près du tracé, il en suit la courbe ; plus loin, il s'écrit à plat.
+- **Ce qui est affiché** : des cases pour les pistes, les remontées, les noms, les
+  bâtiments, les services et les routes.
+- **Titre** : un titre à écrire, sa taille, et il se **glisse où l'on veut** sur
+  l'aperçu ; « Titre à sa place » le remet en haut à gauche.
 - **Mettre en page et imprimer…** ouvre le Composer avec cette vue posée sur toute la
   feuille (titre, légende, encarts, PDF comme d'habitude). Dans le Composer, « Ajouter une
   vue » propose aussi « La perspective ».
@@ -410,6 +422,17 @@ plan et imprimer…** fait la même chose :
   l'ordre ; **Nouvelle photo** la reprend avec le même cadrage après des modifications ;
 - **Image (PNG)** ou **Imprimer…** (le navigateur propose aussi « Enregistrer en PDF »),
   avec le titre et les mentions obligatoires sur la page.
+
+**Titre, légende et ce qui est affiché** :
+
+- le **titre** se **glisse** sur la page, où l'on veut ; un curseur règle sa taille et
+  « Titre en haut au milieu » le remet à sa place ;
+- **Lignes de la légende** : une case par ligne, pour garder seulement ce qu'on veut
+  montrer ;
+- **Ce qui est affiché sur le plan** : les mêmes calques que dans l'Éditeur (pistes,
+  remontées, noms, forêt, routes…). Les vues gardent leur photo : après un changement,
+  **Mettre à jour toutes les vues** les reprend. Une vue en perspective suit ses propres
+  choix (onglet Perspective, « Ce qui est affiché »).
 
 La composition est enregistrée avec le projet, et les photos dans la mémoire du
 navigateur. Chaque vue garde la position de sa caméra : le plan reste relié aux vraies
@@ -752,6 +775,7 @@ src/
     projection.ts    vue à plusieurs perspectives (sol courbé, relief rehaussé)
     terrain.ts       relief IGN et mondial, hauteur des arbres, ombres portées
     painter.ts       peinture (WebGL) : neige, ombres, rochers, sapins, ciel, pistes
+    planLayer.ts     pistes, remontées, bâtiments, routes, services, noms le long des tracés, titre
     landmarks.ts     sommets et villages autour (OpenStreetMap)
     panoramaEditor.ts réglages et aperçu (partagés par la fenêtre et l'onglet)
     panoramaDialog.ts fenêtre « Panorama peint » du Composer

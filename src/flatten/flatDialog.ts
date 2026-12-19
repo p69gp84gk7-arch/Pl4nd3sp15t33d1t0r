@@ -8,7 +8,8 @@
 import { dbDelete, dbGet, dbPut } from '../db';
 import { drawGlyph, icon } from '../ui/glyphs';
 import type { PlanMap } from '../map/planMap';
-import { drawPage, type LegendEntry } from './compose';
+import { drawPage, titleHit, type LegendEntry } from './compose';
+import { CALQUES, type CalqueId } from '../map/calques';
 import { buildPdf, MM_TO_PT, pdfPixels, safeDpi, tiles, type PdfImage } from './pdf';
 import {
   CUSTOM_MAX,
@@ -202,6 +203,17 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   const landscape = el('input', { type: 'radio', name: 'compose-orient', value: 'landscape' });
   const background = el('input', { type: 'color', 'aria-label': 'Couleur du fond' });
   const title = el('input', { type: 'text', placeholder: 'Titre en haut de la page (facultatif)' });
+  const titleSize = range(0.4, 3, 0.05, 'Taille du titre');
+  const titleHome = el('button', { type: 'button', title: 'Le titre revient en haut, au milieu' }, icon('rotate-ccw'), 'Titre en haut au milieu');
+  const legendList = el('div', { class: 'compose-legend-list' });
+  // Ce qui est dessiné sur le plan (les mêmes cases que « Calques » dans l'éditeur).
+  const shownList = el('div', { class: 'compose-shown' });
+  const reshootAll = el(
+    'button',
+    { type: 'button', title: 'Reprendre toutes les photos (et repeindre les panoramas) avec ce qui est coché' },
+    icon('camera'),
+    'Mettre à jour toutes les vues',
+  );
 
   // ---------- Commandes : les vues ----------
   const pieceList = el('div', { class: 'compose-pieces' });
@@ -309,9 +321,21 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       el('label', {}, landscape, icon('rect-h'), 'Paysage'),
     ),
     row('Titre', title),
+    row('Taille du titre', titleSize),
+    el('p', { class: 'hint' }, 'Glissez le titre sur la page pour le placer où vous voulez.'),
+    titleHome,
     row('Fond', background),
     row('Légende', legendPlace),
     row('Taille de la légende', legendScale),
+    el('details', { class: 'compose-legend' }, el('summary', {}, 'Lignes de la légende'), legendList),
+    el(
+      'details',
+      { class: 'compose-shown-box' },
+      el('summary', {}, 'Ce qui est affiché sur le plan'),
+      el('p', { class: 'hint' }, 'Les vues gardent leur photo : après un changement, « Mettre à jour toutes les vues ». Une vue en perspective suit ses propres choix (onglet Perspective, « Ce qui est affiché »).'),
+      shownList,
+      reshootAll,
+    ),
     el('h2', {}, 'Vues'),
     el(
       'p',
@@ -338,7 +362,46 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   document.body.append(dialog);
 
   // ---------- Affichage ----------
-  const legendEntries = opts.legend?.() ?? [];
+  let legendEntries = opts.legend?.() ?? [];
+  /** Une case par ligne de la légende (décochée : la ligne n'est pas écrite). */
+  const renderLegendList = () => {
+    legendList.replaceChildren();
+    if (!legendEntries.length) {
+      legendList.append(el('p', { class: 'hint' }, 'Rien à mettre dans la légende pour l’instant.'));
+      return;
+    }
+    for (const e of legendEntries) {
+      const c = el('input', { type: 'checkbox' });
+      c.checked = !s.legendHidden.includes(e.label);
+      c.addEventListener('change', () => {
+        s.legendHidden = c.checked ? s.legendHidden.filter((l) => l !== e.label) : [...s.legendHidden, e.label];
+        redraw();
+      });
+      const sw = el('i', { class: 'compose-swatch' });
+      sw.style.background = e.color ?? '#888';
+      if (e.dashed) sw.classList.add('dashed');
+      legendList.append(el('label', { class: 'flat-check' }, c, sw, ' ', e.label));
+    }
+  };
+  const SHOWN: CalqueId[] = ['pistes', 'activities', 'lifts', 'labels', 'equipment', 'fun', 'pois', 'orienteering', 'skiArea', 'buildings', 'forest', 'rock', 'water', 'roads', 'paths', 'peaks'];
+  const renderShownList = () => {
+    shownList.replaceChildren();
+    for (const id of SHOWN) {
+      const c = CALQUES.find((x) => x.id === id);
+      if (!c) continue;
+      const box = el('input', { type: 'checkbox' });
+      box.checked = planMap.isVisible(id);
+      box.addEventListener('change', () => {
+        planMap.setVisible(id, box.checked);
+        legendEntries = opts.legend?.() ?? [];
+        renderLegendList();
+        redraw();
+      });
+      shownList.append(el('label', { class: 'flat-check' }, box, ' ', c.label));
+    }
+  };
+  renderLegendList();
+  renderShownList();
   let selected: Piece | undefined = s.pieces[s.pieces.length - 1];
   let view = { w: 0, h: 0, k: 0 };
 
@@ -489,6 +552,8 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     landscape.checked = s.landscape;
     background.value = s.background;
     title.value = s.title;
+    titleSize.value = String(s.titleSize);
+    titleHome.disabled = !s.titleAt;
     legendPlace.value = s.legend;
     legendScale.value = String(s.legendScale);
     quality.value = String(Math.round(s.quality));
@@ -614,6 +679,32 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     s.title = title.value;
     redraw();
   });
+  titleSize.addEventListener('input', () => {
+    s.titleSize = Number(titleSize.value);
+    redraw();
+  });
+  titleHome.addEventListener('click', () => {
+    delete s.titleAt;
+    titleHome.disabled = true;
+    redraw();
+  });
+  reshootAll.addEventListener('click', async () => {
+    document.body.append(wait);
+    try {
+      for (const p of s.pieces) {
+        if (!p.camera && !(p.panorama && opts.panorama)) continue;
+        say(`Mise à jour : ${p.name}…`);
+        const canvas = p.panorama && opts.panorama ? await renderPanorama(opts.panorama, p.panorama, say) : (await photograph(p.camera)).canvas;
+        useImage(p, canvas);
+        storeImage(p, canvas);
+      }
+    } catch {
+      alert('Impossible de mettre à jour toutes les vues.');
+    } finally {
+      wait.remove();
+    }
+    redraw();
+  });
   name.addEventListener('input', () => {
     if (selected) selected.name = name.value || 'Vue';
     renderList();
@@ -729,7 +820,10 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       p.width = Math.min(0.98, (0.92 * pageAspect(s)) / Math.max(0.1, p.aspect));
       p.y = pageAspect(s) * 0.53;
     }
-    if (!s.title) s.title = 'Plan des pistes';
+    if (!s.title) {
+      s.title = 'Plan des pistes';
+      title.value = s.title;
+    }
     select(p);
   };
   /** La vue de l'onglet « Perspective », peinte en grand et posée sur la page. */
@@ -862,7 +956,8 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     | { mode: 'move'; start: [number, number]; from: [number, number] }
     | { mode: 'turn'; dist: number; angle: number; width: number; rotation: number }
     | { mode: 'grid'; index: number }
-    | { mode: 'pinch'; dist: number; angle: number; width: number; rotation: number; mid: [number, number]; from: [number, number] };
+    | { mode: 'pinch'; dist: number; angle: number; width: number; rotation: number; mid: [number, number]; from: [number, number] }
+    | { mode: 'title'; start: [number, number]; from: [number, number] };
   let drag: Drag | undefined;
   const pointers = new Map<number, [number, number]>();
   const pagePoint = (e: PointerEvent): [number, number] => {
@@ -891,6 +986,12 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       return;
     }
     if (pointers.size > 1) return;
+    // Le titre se déplace au doigt (il passe devant les vues).
+    if (!(p && deform.checked) && titleHit(pageCanvas.getContext('2d')!, s, pt[0], pt[1])) {
+      const aspect = pageAspect(s);
+      drag = { mode: 'title', start: pt, from: s.titleAt ?? [0.5, aspect * 0.025] };
+      return;
+    }
     if (p && deform.checked) {
       const grid = pieceGrid(p);
       const index = grid.points.findIndex(([gx, gy]) => near(pieceToPage(p, gx, gy), pt, 22));
@@ -919,6 +1020,12 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     if (!pointers.has(e.pointerId)) return;
     const pt = pagePoint(e);
     pointers.set(e.pointerId, pt);
+    if (drag?.mode === 'title') {
+      s.titleAt = [drag.from[0] + pt[0] - drag.start[0], drag.from[1] + pt[1] - drag.start[1]];
+      titleHome.disabled = false;
+      redraw();
+      return;
+    }
     const p = selected;
     if (!drag || !p) return;
     if (drag.mode === 'move') {
@@ -949,8 +1056,9 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   const endPointer = (e: PointerEvent) => {
     pointers.delete(e.pointerId);
     if (pointers.size === 0 && drag) {
+      const wasTitle = drag.mode === 'title';
       drag = undefined;
-      syncPiece();
+      if (!wasTitle) syncPiece();
     }
   };
   overlay.addEventListener('pointerup', endPointer);

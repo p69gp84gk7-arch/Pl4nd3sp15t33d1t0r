@@ -8,7 +8,7 @@
  * - noms : sommets du fond, secteurs, villages (que l'on peut déplacer au doigt sur l'aperçu).
  */
 import { icon } from '../ui/glyphs';
-import type { PanoramaFrame } from './painter';
+import type { PanoramaFrame, PanoramaLabel } from './painter';
 import { renderPanorama, type PanoramaSource } from './panoramaDialog';
 import {
   DEFAULT_PANORAMA,
@@ -135,7 +135,15 @@ export function createPanoramaEditor(src: PanoramaSource, s: PanoramaSettings, o
   const haze = range(0, 1, 0.05, 'Brume au loin');
   const surroundings = check();
   const pistes = check();
+  const lifts = check();
   const labels = check();
+  const buildings = check();
+  const services = check();
+  const roads = check();
+  // Titre
+  const titleText = el('input', { type: 'text', placeholder: 'ex. Luchon-Superbagnères', 'aria-label': 'Titre' });
+  const titleSize = range(0.4, 3, 0.05, 'Taille du titre');
+  const titleHome = el('button', { type: 'button', title: 'Le titre revient en haut à gauche' }, icon('rotate-ccw'), 'Titre à sa place');
   // Couleurs
   const palette = el('select', { 'aria-label': 'Style de couleurs' });
   for (const p of PALETTES) palette.append(new Option(p.label, p.id));
@@ -227,8 +235,16 @@ export function createPanoramaEditor(src: PanoramaSource, s: PanoramaSettings, o
     haze.value = String(s.haze);
     surroundings.checked = s.surroundings;
     pistes.checked = s.pistes;
+    lifts.checked = s.lifts;
     labels.checked = s.labels;
-    labels.disabled = !s.pistes;
+    labels.disabled = !s.pistes && !s.lifts;
+    buildings.checked = s.buildings;
+    services.checked = s.services;
+    roads.checked = s.roads;
+    if (document.activeElement !== titleText) titleText.value = s.title;
+    titleSize.value = String(s.titleSize);
+    titleSize.disabled = !s.title.trim();
+    titleHome.disabled = !s.offsets.title;
     palette.value = s.palette;
     for (const [k, input] of colorInputs) input.value = s.colors[k];
     frost.value = String(s.frost);
@@ -291,17 +307,33 @@ export function createPanoramaEditor(src: PanoramaSource, s: PanoramaSettings, o
       row('Brume au loin', haze),
     ),
     section(
+      'Ce qui est affiché',
+      true,
+      el('label', { class: 'flat-check' }, pistes, ' Pistes (ski de rando en tirets)'),
+      el('label', { class: 'flat-check' }, lifts, ' Remontées (câble, pylônes, gares)'),
+      el('label', { class: 'flat-check' }, labels, ' Noms des pistes et remontées, le long des tracés'),
+      el('label', { class: 'flat-check' }, buildings, ' Bâtiments en relief'),
+      el('label', { class: 'flat-check' }, services, ' Services (restaurants, parkings, secours…)'),
+      el('label', { class: 'flat-check' }, roads, ' Routes'),
+    ),
+    section(
+      'Titre',
+      false,
+      row('Texte (vide = pas de titre)', titleText),
+      row('Taille du titre', titleSize),
+      el('p', { class: 'hint' }, 'Glissez le titre sur l’aperçu pour le placer où vous voulez.'),
+      titleHome,
+    ),
+    section(
       'Noms et repères',
       true,
-      el('label', { class: 'flat-check' }, pistes, ' Pistes et remontées'),
-      el('label', { class: 'flat-check' }, labels, ' Leurs noms'),
       el('label', { class: 'flat-check' }, peakLabels, ' Sommets du fond (nom et altitude)'),
       el('label', { class: 'flat-row' }, el('span', {}, 'Nombre de sommets ', peakCountOut), peakCount),
       peakList,
       el('label', { class: 'flat-check' }, sectorLabels, ' Noms des secteurs'),
       el('label', { class: 'flat-check' }, placeLabels, ' Villages et station (cartouches bleus)'),
       placeList,
-      el('p', { class: 'hint' }, 'Un nom mal placé ? Glissez-le sur l’aperçu.'),
+      el('p', { class: 'hint' }, 'Un nom mal placé ? Glissez-le sur l’aperçu. Le nom d’une piste ou d’une remontée glisse le long de son tracé ; lâché loin du tracé, il reste à plat à cet endroit.'),
       resetNames,
     ),
     row('Taille de l’image finale', size),
@@ -442,7 +474,7 @@ export function createPanoramaEditor(src: PanoramaSource, s: PanoramaSettings, o
 
   // Glisser (souris, un doigt) : déplacer la caméra ou un nom, ou tourner / incliner. Deux doigts : zoomer.
   const pointers = new Map<number, { x: number; y: number }>();
-  let drag: { x: number; y: number; s: PanoramaSettings; label?: { id: string; box: [number, number, number, number] } } | undefined;
+  let drag: { x: number; y: number; s: PanoramaSettings; label?: PanoramaLabel } | undefined;
   let pinch: { d: number; zoom: number } | undefined;
   const rel = (e: { clientX: number; clientY: number }): [number, number] => {
     const r = preview.getBoundingClientRect();
@@ -515,7 +547,7 @@ export function createPanoramaEditor(src: PanoramaSource, s: PanoramaSettings, o
       if (label) {
         // Décalage du nom, compté en largeurs d'image (le même quelle que soit la taille finale).
         const w = preview.getBoundingClientRect().width || 1;
-        const old = s.offsets[label.id] ?? [0, 0];
+        const old = s.offsets[label.id] ?? label.base ?? [0, 0];
         set({ offsets: { ...s.offsets, [label.id]: [old[0] + dx / w, old[1] + dy / w] } }, 0);
         return;
       }
@@ -547,7 +579,17 @@ export function createPanoramaEditor(src: PanoramaSource, s: PanoramaSettings, o
   slide(frost, 'frost');
   surroundings.addEventListener('change', () => set({ surroundings: surroundings.checked }, 0));
   pistes.addEventListener('change', () => set({ pistes: pistes.checked }, 0));
+  lifts.addEventListener('change', () => set({ lifts: lifts.checked }, 0));
   labels.addEventListener('change', () => set({ labels: labels.checked }, 0));
+  buildings.addEventListener('change', () => set({ buildings: buildings.checked }, 0));
+  services.addEventListener('change', () => set({ services: services.checked }, 0));
+  roads.addEventListener('change', () => set({ roads: roads.checked }, 0));
+  titleText.addEventListener('input', () => set({ title: titleText.value }));
+  slide(titleSize, 'titleSize');
+  titleHome.addEventListener('click', () => {
+    const { title: _t, ...rest } = s.offsets;
+    set({ offsets: rest }, 0);
+  });
   size.addEventListener('change', () => {
     s.width = Number(size.value);
     opts.onChange?.(s);

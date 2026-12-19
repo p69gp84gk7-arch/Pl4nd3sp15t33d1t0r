@@ -59,7 +59,9 @@ export function drawPage(ctx: CanvasRenderingContext2D, s: ComposeSettings, o: D
     ctx.restore();
   }
   if (o.texts !== false) {
-    if (s.legend !== 'none' && o.legend?.length) drawLegend(ctx, s, o.legend, W, H, ox, oy);
+    // Les lignes décochées dans « Lignes de la légende » ne sont pas écrites.
+    const legend = o.legend?.filter((e) => !s.legendHidden.includes(e.label));
+    if (s.legend !== 'none' && legend?.length) drawLegend(ctx, s, legend, W, H, ox, oy);
     drawTexts(ctx, s, W, H, ox, oy, o.date ?? new Date());
   }
   ctx.restore();
@@ -151,7 +153,7 @@ function drawLegend(ctx: CanvasRenderingContext2D, s: ComposeSettings, entries: 
   const b = legendBox(entries.length, W, H, s.legendScale);
   const m = W * 0.02;
   const x = (s.legend === 'tl' || s.legend === 'bl' ? m : W - m - b.w) - ox;
-  const y = (s.legend === 'tl' || s.legend === 'tr' ? m + (s.title.trim() ? W * 0.05 : 0) : H - m - b.h - W * 0.015) - oy;
+  const y = (s.legend === 'tl' || s.legend === 'tr' ? m + (s.title.trim() && !s.titleAt ? W * 0.05 * s.titleSize : 0) : H - m - b.h - W * 0.015) - oy;
   const size = b.size;
   ctx.save();
   ctx.beginPath();
@@ -197,20 +199,44 @@ function drawLegend(ctx: CanvasRenderingContext2D, s: ComposeSettings, entries: 
   ctx.restore();
 }
 
-/** Titre en haut, mentions des sources en bas à droite. */
+/** Place du titre sur la page (en pixels) : milieu du texte, haut, taille des lettres. */
+export function titleLayout(s: ComposeSettings, W: number, H: number): { text: string; x: number; y: number; size: number } | undefined {
+  const text = s.title.trim();
+  if (!text) return undefined;
+  const size = W * 0.034 * s.titleSize;
+  const [x, y] = s.titleAt ? [s.titleAt[0] * W, s.titleAt[1] * W] : [W / 2, H * 0.025];
+  return { text, x, y, size };
+}
+
+/** Le titre (s'il y en a un) est-il sous ce point de la page (en largeurs de page) ? */
+export function titleHit(ctx: CanvasRenderingContext2D, s: ComposeSettings, px: number, py: number): boolean {
+  const W = 1000;
+  const t = titleLayout(s, W, W * pageAspect(s));
+  if (!t) return false;
+  ctx.save();
+  ctx.font = `700 ${t.size}px ${FONT}`;
+  const w = Math.min(W * 0.9, ctx.measureText(t.text).width);
+  ctx.restore();
+  const x = px * W;
+  const y = py * W;
+  const pad = t.size * 0.3;
+  return x >= t.x - w / 2 - pad && x <= t.x + w / 2 + pad && y >= t.y - pad && y <= t.y + t.size * 1.15 + pad;
+}
+
+/** Titre (en haut au centre, ou là où on l'a déplacé), mentions des sources en bas à droite. */
 function drawTexts(ctx: CanvasRenderingContext2D, s: ComposeSettings, W: number, H: number, ox: number, oy: number, date: Date): void {
   const font = FONT;
-  if (s.title.trim()) {
-    const size = W * 0.034;
-    ctx.font = `700 ${size}px ${font}`;
+  const t = titleLayout(s, W, H);
+  if (t) {
+    ctx.font = `700 ${t.size}px ${font}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = size * 0.18;
+    ctx.lineWidth = t.size * 0.18;
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.strokeText(s.title.trim(), W / 2 - ox, H * 0.025 - oy, W * 0.9);
+    ctx.strokeText(t.text, t.x - ox, t.y - oy, W * 0.9);
     ctx.fillStyle = '#0d3b66';
-    ctx.fillText(s.title.trim(), W / 2 - ox, H * 0.025 - oy, W * 0.9);
+    ctx.fillText(t.text, t.x - ox, t.y - oy, W * 0.9);
   }
   const small = Math.max(W * 0.0075, 6);
   ctx.font = `400 ${small}px ${font}`;
