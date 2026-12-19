@@ -685,7 +685,8 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     addMenu.hidden = true;
     dialog.hidden = true;
     try {
-      const result = await openPanoramaDialog(opts.panorama, piece?.panorama);
+      // Format « toute la feuille » : celui de la page, un peu moins haut pour laisser la place au titre.
+      const result = await openPanoramaDialog(opts.panorama, piece?.panorama, 1 / (pageAspect(s) * 0.92));
       if (!result) return;
       if (piece) {
         const oldAspect = piece.aspect;
@@ -704,6 +705,11 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
         p.feather = 0;
         p.x = 0.5;
         p.y = pageAspect(s) / 2;
+        // Toute la station sur une seule feuille : le panorama remplit la page.
+        if (result.settings.ratio > 0) {
+          p.width = Math.min(0.98, (0.92 * pageAspect(s)) / Math.max(0.1, p.aspect));
+          p.y = pageAspect(s) * 0.53;
+        }
         if (!s.title) s.title = 'Plan des pistes';
         select(p);
       }

@@ -343,11 +343,25 @@ comme un plan des pistes panoramique peint à la main, au lieu de photographier 
   crêtes cernées d'un trait, grain du papier ;
 - **par-dessus** : les pistes à leur couleur, les remontées et leurs noms, cachés derrière
   les crêtes comme sur un vrai plan ;
-- **les réglages**, avec un aperçu : zone (tout le domaine ou la zone visible sur la
-  carte), direction du regard (par défaut celle de la vue 3D, sinon vers le sud), premier
+- **les réglages**, avec un aperçu : zone, direction du regard (par défaut celle de la vue 3D, sinon vers le sud), premier
   plan vu d'en haut, fond vu de côté, hauteur du relief, sommets rehaussés, fond resserré,
   soleil, taille des sapins, brume, montagnes autour (au fond et sur les côtés, Espagne
   comprise), pistes et noms, taille de l'image (jusqu'à 3600 pixels de large).
+
+**La caméra du panorama**, pour mettre toute la station sur une seule feuille :
+
+- **zone** : le domaine skiable (pistes et remontées, par défaut), toute la station et ses
+  environs, ou la zone visible sur la carte ;
+- **orientation** (direction du regard), **inclinaison** (de côté ou d'en haut) et
+  **multi-perspective** (écart entre le premier plan vu d'en haut et le fond vu de face) ;
+  les deux angles séparés restent dans « Angles du premier plan et du fond » ;
+- **zoom** et **position** : sur l'aperçu, glisser déplace la caméra, la molette ou deux
+  doigts zooment autour du point visé ; avec **Tourner / incliner**, glisser de gauche à
+  droite tourne la caméra et de haut en bas l'incline ; boutons + et −, et
+  **Toute la station** pour revenir au cadrage complet ; une boussole montre le nord ;
+- **format de l'image** : par défaut celui de la feuille du plan composé (le panorama
+  remplit alors la page sous le titre), ou A paysage, A portrait, panoramique 2 : 1, carré,
+  ou automatique.
 
 Le panorama devient une vue de la page comme les autres (déplacer, agrandir, recadrer,
 imprimer, PDF). **Régler le panorama…** le rouvre avec ses réglages ; **Nouvelle photo** le
