@@ -134,7 +134,7 @@ export function unpackPlan(b64: string): unknown {
 // ---------- Test de la liaison ----------
 
 /** Version du script attendue (voir docs/registre-google-sheet.gs). */
-export const SCRIPT_VERSION = 3;
+export const SCRIPT_VERSION = 4;
 
 /** Ce qui ne va pas dans l'adresse collée (ou undefined si elle a la bonne forme). */
 export function sheetUrlProblem(raw: string): string | undefined {
@@ -220,7 +220,12 @@ export async function diagnoseSheet(cfg: SheetConfig, station: string, fetchFn: 
       return steps;
     }
     if (!r.ok || version < SCRIPT_VERSION) {
-      const lacks = r.ok && version === 2 ? 'l’identifiant admin n’est pas vérifié à la connexion' : 'les sauvegardes ne marcheront pas';
+      const lacks =
+        r.ok && version === 3
+          ? 'les modifications ne partent dans le tableur que toutes les 5 minutes, au lieu de quelques secondes après chacune'
+          : r.ok && version === 2
+            ? 'l’identifiant admin n’est pas vérifié à la connexion'
+            : 'les sauvegardes ne marcheront pas';
       steps.push({ ok: false, text: `Le script du tableur est une ancienne version : ${lacks}. ${UPDATE_HELP}` });
       return steps;
     }
@@ -258,6 +263,50 @@ export async function sheetRestore(cfg: SheetConfig, station: string, id: string
   const r = await sheetPost(cfg, { action: 'restore', station, id }, fetchFn);
   if (typeof r.data !== 'string') throw new Error('Sauvegarde vide.');
   return unpackPlan(r.data);
+}
+
+/** Le script du tableur est trop ancien pour l'enregistrement à chaque modification (version 3 ou moins). */
+export class OldScript extends Error {
+  constructor() {
+    super('Le script du tableur est une ancienne version.');
+  }
+}
+
+async function postV4(cfg: SheetConfig, body: Record<string, unknown>, fetchFn: typeof fetch): Promise<Reply> {
+  const res = await fetchFn(cfg.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ ...body, key: cfg.key }),
+    redirect: 'follow',
+  });
+  const r = await readReply(res);
+  if (!r.ok && r.error === 'Action inconnue.') throw new OldScript();
+  if (!r.ok) throw new Error(r.error ?? 'Le tableur a refusé l’envoi.');
+  return r;
+}
+
+/**
+ * Enregistre le projet actuel dans le tableur (à chaque modification).
+ * `base` : l'identifiant de la version du tableur dont cet appareil est parti ; si le tableur a
+ * entre-temps une autre version, il la range dans ses sauvegardes avant de la remplacer.
+ * Lance `OldScript` si le script n'est pas encore en version 4.
+ */
+export async function sheetSave(
+  cfg: SheetConfig,
+  station: string,
+  project: unknown,
+  meta: { who?: string; count?: number; base?: string },
+  fetchFn: typeof fetch = fetch,
+): Promise<string> {
+  const r = await postV4(cfg, { action: 'save', station, data: packPlan(project), who: meta.who ?? '', count: meta.count ?? 0, base: meta.base ?? '' }, fetchFn);
+  return String(r.id ?? '');
+}
+
+/** Le projet actuel du tableur (sans son contenu), ou undefined s'il n'y en a pas encore. Lance `OldScript`. */
+export async function sheetCurrent(cfg: SheetConfig, station: string, fetchFn: typeof fetch = fetch): Promise<SheetBackup | undefined> {
+  const r = await postV4(cfg, { action: 'current', station }, fetchFn);
+  const c = r.current as SheetBackup | null | undefined;
+  return c && typeof c.id === 'string' && c.id ? c : undefined;
 }
 
 /** Date d'une sauvegarde (en millisecondes), lue au début de son identifiant ; 0 si illisible. */

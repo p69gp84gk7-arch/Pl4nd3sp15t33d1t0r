@@ -20,7 +20,7 @@ import {
 } from '../src/ops/status';
 import { decodeLayout, defaultLayout, encodeLayout, normalizeLayout } from '../src/ops/screenLayout';
 import { parseScreen, screenUrl } from '../src/ops/screenUrl';
-import { diagnoseSheet, sheetUrlProblem } from '../src/ops/sheet';
+import { diagnoseSheet, OldScript, sheetCurrent, sheetSave, sheetUrlProblem, unpackPlan } from '../src/ops/sheet';
 import { orderAcross, panoramaLayout, splitDomain, viewBox } from '../src/flatten/sectorsPreset';
 import { newPiece } from '../src/flatten/page';
 import { liftGroupOf } from '../src/osm/categories';
@@ -194,7 +194,9 @@ describe('liaison au tableur : diagnostic en clair', () => {
     expect((await diagnoseSheet(cfg, 'sb', bad as unknown as typeof fetch)).at(-1)!.text).toMatch(/Mot de passe refusé/);
     const v2 = vi.fn().mockResolvedValueOnce(json({ ok: true, version: 2 })).mockResolvedValueOnce(json({ ok: true, version: 2 }));
     expect((await diagnoseSheet(cfg, 'sb', v2 as unknown as typeof fetch)).at(-1)!.text).toMatch(/identifiant admin/);
-    const good = vi.fn().mockResolvedValueOnce(json({ ok: true, version: 3 })).mockResolvedValueOnce(json({ ok: true, version: 3 }));
+    const v3 = vi.fn().mockResolvedValueOnce(json({ ok: true, version: 3 })).mockResolvedValueOnce(json({ ok: true, version: 3 }));
+    expect((await diagnoseSheet(cfg, 'sb', v3 as unknown as typeof fetch)).at(-1)!.text).toMatch(/toutes les 5 minutes/);
+    const good = vi.fn().mockResolvedValueOnce(json({ ok: true, version: 4 })).mockResolvedValueOnce(json({ ok: true, version: 4 }));
     const steps = await diagnoseSheet(cfg, 'sb', good as unknown as typeof fetch);
     expect(steps.every((s) => s.ok)).toBe(true);
     // Le mot de passe part dans le corps du message, pas dans l'adresse.
@@ -276,5 +278,29 @@ describe('secteurs préréglés (Téchous, Lac, Céciré)', () => {
     expect(normalizeOps({ size: 2 }).liftSize).toBe(2);
     expect(normalizeOps({ size: 2, liftSize: 0.6 }).liftSize).toBe(0.6);
     expect(normalizeOps({ liftSize: 99 }).liftSize).toBe(3);
+  });
+});
+
+describe('enregistrement à chaque modification', () => {
+  const cfg = { url: 'https://script.google.com/macros/s/x/exec', key: 'k' };
+  const json = (o: unknown) => new Response(JSON.stringify(o));
+  it('envoie le projet avec la version de départ, et lit le projet actuel', async () => {
+    const f = vi.fn().mockResolvedValueOnce(json({ ok: true, id: '2026-12-19T10:00:00.000Z-ab', version: 4 }));
+    const id = await sheetSave(cfg, 'sb', { features: [] }, { who: 'Jo', count: 2, base: 'b1' }, f as unknown as typeof fetch);
+    expect(id).toBe('2026-12-19T10:00:00.000Z-ab');
+    const body = JSON.parse(f.mock.calls[0][1].body);
+    expect(body).toMatchObject({ action: 'save', station: 'sb', who: 'Jo', count: 2, base: 'b1', key: 'k' });
+    expect(unpackPlan(body.data)).toEqual({ features: [] });
+    const cur = vi.fn().mockResolvedValueOnce(json({ ok: true, current: { id: 'x', date: 'd', who: '', count: 1, size: 1 }, version: 4 }));
+    expect(await sheetCurrent(cfg, 'sb', cur as unknown as typeof fetch)).toMatchObject({ id: 'x' });
+    const none = vi.fn().mockResolvedValueOnce(json({ ok: true, current: null, version: 4 }));
+    expect(await sheetCurrent(cfg, 'sb', none as unknown as typeof fetch)).toBeUndefined();
+  });
+  it('reconnaît un script trop ancien', async () => {
+    const old = vi.fn(async () => json({ ok: false, error: 'Action inconnue.', version: 3 }));
+    await expect(sheetSave(cfg, 'sb', {}, {}, old as unknown as typeof fetch)).rejects.toBeInstanceOf(OldScript);
+    await expect(sheetCurrent(cfg, 'sb', old as unknown as typeof fetch)).rejects.toBeInstanceOf(OldScript);
+    const refused = vi.fn(async () => json({ ok: false, error: 'Mot de passe incorrect.', version: 4 }));
+    await expect(sheetSave(cfg, 'sb', {}, {}, refused as unknown as typeof fetch)).rejects.toThrow(/Mot de passe/);
   });
 });

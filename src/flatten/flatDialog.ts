@@ -66,6 +66,8 @@ export interface ComposeOptions {
   perspective?: PanoramaSettings;
   /** Poser tout de suite la perspective sur la page (bouton « Mettre en page » de l'onglet). */
   addPerspective?: boolean;
+  /** Appelé (au plus une fois par seconde) quand la composition change, pour l'enregistrer sans attendre la fermeture. */
+  onChange?: (s: ComposeSettings) => void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: (Node | string)[]) {
@@ -436,7 +438,22 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     redraw();
   };
 
+  // Chaque changement de la page est enregistré sans attendre la fermeture de la fenêtre.
+  let lastSent = JSON.stringify(s);
+  let notifyTimer: number | undefined;
+  const notify = () => {
+    if (!opts.onChange) return;
+    window.clearTimeout(notifyTimer);
+    notifyTimer = window.setTimeout(() => {
+      const now = JSON.stringify(s);
+      if (now === lastSent) return;
+      lastSent = now;
+      opts.onChange?.(JSON.parse(now) as ComposeSettings);
+    }, 1000);
+  };
+
   const redraw = () => {
+    notify();
     const dpr = window.devicePixelRatio || 1;
     const ctx = pageCanvas.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -446,6 +463,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
 
   /** Contour de la vue choisie, rond de rotation, grille de déformation. */
   const drawOverlay = () => {
+    notify();
     const dpr = window.devicePixelRatio || 1;
     const ctx = overlay.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1187,6 +1205,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       dialog.remove();
       renderer.dispose();
       for (const id of removed) void dbDelete('images', `${opts.storeKey}/${id}`);
+      window.clearTimeout(notifyTimer);
       resolve(s);
     });
   });

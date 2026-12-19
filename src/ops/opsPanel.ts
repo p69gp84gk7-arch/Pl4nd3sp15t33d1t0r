@@ -608,9 +608,9 @@ export class OpsPanel {
       el(
         'p',
         { class: 'hint' },
-        'Une copie complète du projet est gardée dans le tableur (onglet « Sauvegardes ») : utile si le navigateur est effacé ou pour retrouver le plan sur un autre ordinateur. Les 20 dernières sont gardées.',
+        'Chaque modification (tracés, réglages, cadrages, mise en page, perspective, parcours…) part dans le tableur quelques secondes après (onglet « Projet actuel ») : le plan est le même sur l’ordinateur, la tablette et le téléphone. Une sauvegarde est aussi gardée toutes les 30 minutes pendant le travail (onglet « Sauvegardes », les 20 dernières).',
       ),
-      el('label', { class: 'ops-check' }, auto, ' Sauvegarde automatique (2 minutes après une modification) et reprise du plan le plus récent à l’ouverture'),
+      el('label', { class: 'ops-check' }, auto, ' Enregistrer chaque modification dans le tableur, et reprendre le plan le plus récent à l’ouverture'),
       el('div', { class: 'buttons' }, now, list),
       this.backupStatus,
       this.backupList,
