@@ -23,7 +23,23 @@ import { BubbleLayer } from './ops/bubbles';
 import { StatusCard } from './ops/statusCard';
 import { autoBackupOn, OpsPanel } from './ops/opsPanel';
 import { BubbleSection } from './ops/bubbleSection';
-import { canWrite, OldScript, packPlan, sheetBackup, sheetBackups, sheetCurrent, sheetPost, sheetRestore, sheetSave, type SheetBackup } from './ops/sheet';
+import {
+  canWrite,
+  OldScript,
+  packPlan,
+  sheetBackup,
+  sheetBackups,
+  sheetCurrent,
+  sheetPost,
+  sheetRestore,
+  sheetSave,
+  sheetTrackDelete,
+  sheetTrackGet,
+  sheetTrackPut,
+  sheetTracks,
+  type SheetBackup,
+} from './ops/sheet';
+import { syncTracks } from './tracker/trackSync';
 import { readMark, syncDecision, writeMark } from './ops/cloudSync';
 import type { Geometry, Point, Position } from 'geojson';
 import { TrackerPanel } from './tracker/trackerPanel';
@@ -136,7 +152,43 @@ async function sendLive(): Promise<void> {
   // Modifié pendant l'envoi : on renvoie.
   if (liveDirty) scheduleLive();
 }
-window.addEventListener('online', () => void liveSave());
+window.addEventListener('online', () => {
+  void liveSave();
+  void syncTracksNow();
+});
+
+// ---------- Sorties du Traqueur dans le tableur ----------
+let trackSyncing = false;
+let trackAgain = false;
+/** Envoie les sorties terminées, reprend celles des autres appareils, applique les suppressions. */
+async function syncTracksNow(): Promise<void> {
+  const cfg = opsModel.sheet;
+  if (!cfg || !canWrite(cfg) || !navigator.onLine || liveMode === false) return;
+  if (trackSyncing) {
+    trackAgain = true;
+    return;
+  }
+  trackSyncing = true;
+  const id = station.id;
+  try {
+    const r = await syncTracks({
+      list: () => sheetTracks(cfg, id),
+      put: (row, s) => sheetTrackPut(cfg, id, row, s),
+      get: (tid) => sheetTrackGet(cfg, id, tid),
+      remove: (tid) => sheetTrackDelete(cfg, id, tid),
+    });
+    if (r.changedHere) tracker.refresh();
+  } catch (err) {
+    // Script ancien : le message est déjà donné ; réseau : nouvel essai à la prochaine ouverture.
+    if (err instanceof OldScript) oldScript();
+  } finally {
+    trackSyncing = false;
+  }
+  if (trackAgain) {
+    trackAgain = false;
+    void syncTracksNow();
+  }
+}
 
 // Sauvegardes (script ancien, ou bouton « Sauvegarder maintenant »).
 let backupDirty = false;
@@ -243,6 +295,7 @@ async function syncWithSheet(): Promise<void> {
     syncing = false;
   }
   if (liveDirty) scheduleLive();
+  void syncTracksNow();
 }
 // En revenant sur l'application (autre onglet, téléphone rallumé…) : on regarde si le plan a changé ailleurs.
 document.addEventListener('visibilitychange', () => {
@@ -923,6 +976,7 @@ const tracker = new TrackerPanel(document.getElementById('tracker-panel')!, {
     return planCache.plan;
   },
   stationId: () => station.id,
+  sessionsChanged: () => void syncTracksNow(),
 });
 store.onChange(() => (planCache = undefined));
 

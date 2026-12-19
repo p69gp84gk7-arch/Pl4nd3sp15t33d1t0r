@@ -181,4 +181,24 @@ describe('script du tableur', () => {
     expect(post({ ...k, action: 'current' }).current).toMatchObject({ id: b.id, who: 'Tablette' });
     expect(post({ key: 'faux', station: 'sb', action: 'save', data: 'pirate' })).toMatchObject({ ok: false });
   });
+  it('garde les sorties du Traqueur, une seule fois chacune, et les efface', () => {
+    const { post, sheets } = load();
+    const k = { key: 'changez-moi', station: 'sb' };
+    const row = (id: string) => ({ id, start: '2026-12-19 09:00', end: '2026-12-19 12:30', duration: '3 h 30', km: '21,4', down: '4200', runs: '12', pistes: '7', maxSpeed: '68', points: '9000' });
+    expect(post({ ...k, action: 'tracks' })).toMatchObject({ ok: true, tracks: [] });
+    const big = 'T'.repeat(120_000); // plusieurs morceaux
+    expect(post({ ...k, action: 'trackPut', track: row('sortie-1'), data: big })).toMatchObject({ ok: true, id: 'sortie-1' });
+    // Renvoyée (réponse perdue) : pas de doublon.
+    post({ ...k, action: 'trackPut', track: row('sortie-1'), data: big });
+    post({ ...k, action: 'trackPut', track: row('sortie-2'), data: 'petite' });
+    expect(post({ ...k, action: 'tracks' }).tracks).toEqual(['sortie-1', 'sortie-2']);
+    expect(sheets.get('Sorties')!.rows[1]).toEqual(['2026-12-19 09:00', '2026-12-19 12:30', 'sb', '3 h 30', '21,4', '4200', '12', '7', '68', '9000', 'sortie-1']);
+    expect(post({ ...k, action: 'track', id: 'sortie-1' })).toMatchObject({ ok: true, data: big });
+    expect(post({ ...k, action: 'trackDelete', id: 'sortie-1' })).toMatchObject({ ok: true });
+    expect(post({ ...k, action: 'tracks' }).tracks).toEqual(['sortie-2']);
+    expect(post({ ...k, action: 'track', id: 'sortie-1' })).toMatchObject({ ok: false });
+    expect(post({ ...k, action: 'track', id: 'sortie-2' })).toMatchObject({ ok: true, data: 'petite' });
+    expect(sheets.get('Sorties (données)')!.getLastRow()).toBe(2);
+    expect(post({ key: 'faux', station: 'sb', action: 'tracks' })).toMatchObject({ ok: false });
+  });
 });

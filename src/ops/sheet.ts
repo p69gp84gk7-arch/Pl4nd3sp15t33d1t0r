@@ -309,6 +309,44 @@ export async function sheetCurrent(cfg: SheetConfig, station: string, fetchFn: t
   return c && typeof c.id === 'string' && c.id ? c : undefined;
 }
 
+// ---------- Sorties du Traqueur ----------
+
+/** Ce qu'on lit d'une sortie dans l'onglet « Sorties » du tableur. */
+export interface SheetTrackRow {
+  id: string;
+  start: string;
+  end: string;
+  station: string;
+  duration: string;
+  km: string;
+  down: string;
+  runs: string;
+  pistes: string;
+  maxSpeed: string;
+  points: string;
+}
+
+/** Les identifiants des sorties gardées dans le tableur. Lance `OldScript`. */
+export async function sheetTracks(cfg: SheetConfig, station: string, fetchFn: typeof fetch = fetch): Promise<string[]> {
+  const r = await postV4(cfg, { action: 'tracks', station }, fetchFn);
+  return Array.isArray(r.tracks) ? r.tracks.map(String) : [];
+}
+
+/** Envoie une sortie terminée (une seule fois : la renvoyer ne la double pas). */
+export async function sheetTrackPut(cfg: SheetConfig, station: string, row: SheetTrackRow, session: unknown, fetchFn: typeof fetch = fetch): Promise<void> {
+  await postV4(cfg, { action: 'trackPut', station, track: row, data: packPlan(session) }, fetchFn);
+}
+
+export async function sheetTrackGet(cfg: SheetConfig, station: string, id: string, fetchFn: typeof fetch = fetch): Promise<unknown> {
+  const r = await postV4(cfg, { action: 'track', station, id }, fetchFn);
+  if (typeof r.data !== 'string') throw new Error('Sortie vide.');
+  return unpackPlan(r.data);
+}
+
+export async function sheetTrackDelete(cfg: SheetConfig, station: string, id: string, fetchFn: typeof fetch = fetch): Promise<void> {
+  await postV4(cfg, { action: 'trackDelete', station, id }, fetchFn);
+}
+
 /** Date d'une sauvegarde (en millisecondes), lue au début de son identifiant ; 0 si illisible. */
 export function backupTime(id: string): number {
   const t = Date.parse(id.slice(0, 24));

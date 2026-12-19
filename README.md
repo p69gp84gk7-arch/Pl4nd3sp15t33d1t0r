@@ -155,9 +155,13 @@ Le tableur Google Sheet de la station est **relié d'office** : son adresse est 
 - Modifié des deux côtés ? Le plus récent gagne, et l'autre version est d'abord rangée
   dans les sauvegardes (onglet Ouverture des pistes → Tableur → Voir les sauvegardes) :
   rien ne se perd.
+- Les **sorties du Traqueur** partent dès qu'on appuie sur « Terminer » (onglet
+  **« Sorties »** du tableur : début, fin, durée, distance à ski, dénivelé, descentes,
+  pistes, vitesse max) ; on les retrouve dans « Mes sorties » sur les autres appareils. Une
+  sortie supprimée l'est aussi dans le tableur.
 - Restent seulement sur l'appareil : les photos des vues du Composer (trop lourdes, on les
-  reprend avec « Mettre à jour toutes les vues »), les sorties du Traqueur et la mise en
-  page de chaque écran de diffusion.
+  reprend avec « Mettre à jour toutes les vues ») et la mise en page de chaque écran de
+  diffusion.
 
 > Il faut la **version 4** du script pour l'envoi à chaque modification. Avec la version 3,
 > un message le rappelle à l'ouverture et les modifications partent toutes les 5 minutes.

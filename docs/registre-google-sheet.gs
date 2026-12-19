@@ -29,7 +29,9 @@
  *    secondes après chaque modification faite dans l'application).
  *  - « Sauvegardes » : la liste des sauvegardes du projet (date, opérateur, taille) : une toutes
  *    les 30 minutes pendant le travail, plus celles faites à la main.
- *  - « Données », « Projet (données) » et « Sauvegardes (données) » : contenu compressé (ne pas modifier).
+ *  - « Sorties » : les sorties du Traqueur (date, durée, distance à ski, dénivelé, vitesse max…).
+ *  - « Données », « Projet (données) », « Sauvegardes (données) » et « Sorties (données) » :
+ *    contenu compressé (ne pas modifier).
  *
  * L'écriture et les sauvegardes demandent le mot de passe. La lecture de l'état des pistes et
  * du plan publié (pour les écrans) est publique pour qui connaît l'adresse.
@@ -211,6 +213,53 @@ function save_(station, data) {
   return { ok: true, id: id };
 }
 
+// ---------- Sorties du Traqueur ----------
+
+var TRACK_HEADER = ['Début', 'Fin', 'Station', 'Durée', 'À ski (km)', 'Dénivelé descendu (m)', 'Descentes', 'Pistes', 'Vitesse max (km/h)', 'Points', 'Identifiant'];
+
+function trackIds_() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Sorties');
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 11, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }).filter(function (id) { return id; });
+}
+
+/** Ajoute une sortie terminée (une seule fois : la renvoyer ne la double pas). */
+function trackPut_(station, data) {
+  var t = data.track || {};
+  var id = String(t.id || '').replace(/[^a-z0-9_-]/gi, '').slice(0, 60);
+  if (!id || typeof data.data !== 'string' || !data.data) return { ok: false, error: 'Sortie vide.' };
+  if (trackIds_().indexOf(id) >= 0) return { ok: true, id: id };
+  var store = sheet_('Sorties (données)', ['Identifiant', 'Partie', 'Contenu']);
+  var rows = chunks_(id, data.data);
+  store.getRange(store.getLastRow() + 1, 1, rows.length, 3).setValues(rows);
+  var index = sheet_('Sorties', TRACK_HEADER);
+  index
+    .getRange(index.getLastRow() + 1, 1, 1, TRACK_HEADER.length)
+    .setNumberFormat('@')
+    .setValues([[
+      String(t.start || ''), String(t.end || ''), String(t.station || station), String(t.duration || ''), String(t.km || ''),
+      String(t.down || ''), String(t.runs || ''), String(t.pistes || ''), String(t.maxSpeed || ''), String(t.points || ''), id,
+    ]]);
+  return { ok: true, id: id };
+}
+
+/** Efface une sortie (ses lignes dans « Sorties » et « Sorties (données) »). */
+function trackDelete_(id) {
+  ['Sorties', 'Sorties (données)'].forEach(function (name) {
+    var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+    if (!sh || sh.getLastRow() < 2) return;
+    var width = name === 'Sorties' ? TRACK_HEADER.length : 3;
+    var col = name === 'Sorties' ? width - 1 : 0;
+    var last = sh.getLastRow();
+    var all = sh.getRange(2, 1, last - 1, width).getValues();
+    var keep = all.filter(function (r) { return String(r[col]) !== id; });
+    if (keep.length === all.length) return;
+    sh.getRange(2, 1, last - 1, width).clearContent();
+    if (keep.length) sh.getRange(2, 1, keep.length, width).setValues(keep);
+  });
+  return { ok: true };
+}
+
 // ---------- Entrées du script ----------
 
 function doPost(e) {
@@ -233,6 +282,11 @@ function doPost(e) {
 
   // Lectures protégées par le mot de passe (pas besoin de verrou).
   if (data.action === 'backups') return reply_({ ok: true, backups: backups_(station) });
+  if (data.action === 'tracks') return reply_({ ok: true, tracks: trackIds_() });
+  if (data.action === 'track') {
+    var track = readBlobFrom_('Sorties (données)', String(data.id || ''));
+    return track ? reply_({ ok: true, data: track }) : reply_({ ok: false, error: 'Sortie introuvable.' });
+  }
   if (data.action === 'current') {
     var cur = current_(station);
     if (cur) delete cur.row;
@@ -288,6 +342,8 @@ function doPost(e) {
     }
     if (data.action === 'backup') return reply_(backup_(station, data));
     if (data.action === 'save') return reply_(save_(station, data));
+    if (data.action === 'trackPut') return reply_(trackPut_(station, data));
+    if (data.action === 'trackDelete') return reply_(trackDelete_(String(data.id || '')));
     return reply_({ ok: false, error: 'Action inconnue.' });
   } finally {
     lock.releaseLock();

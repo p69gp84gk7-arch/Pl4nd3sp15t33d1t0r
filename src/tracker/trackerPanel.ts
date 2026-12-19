@@ -7,7 +7,8 @@ import { LIFT_GROUPS, LIFT_TYPES, liftGroupOf, PISTE_DIFFICULTIES } from '../osm
 import { button, el } from '../ui/dom';
 import { glyphNode, icon, type IconName } from '../ui/glyphs';
 import { SubTabs } from '../ui/subTabs';
-import { deleteSession, listSessions, Recorder, type StoredSession, type TrackSummary } from './recorder';
+import { listSessions, Recorder, type StoredSession, type TrackSummary } from './recorder';
+import { removeTrack } from './trackSync';
 import { Replay } from './replay';
 import { formatDistance, formatDuration, timeline, toGpx, type TrackPlan, type TrackStats, trackStats } from './track';
 import type { TrackLayer } from './trackLayer';
@@ -17,6 +18,8 @@ export interface TrackerDeps {
   /** Les pistes et remontées du domaine (pour reconnaître les descentes). */
   plan(): TrackPlan;
   stationId(): string;
+  /** Une sortie a été terminée ou supprimée (pour l'envoyer au tableur). */
+  sessionsChanged?(): void;
 }
 
 const FOLLOW_KEY = 'plan-des-pistes:traqueur:suivre';
@@ -229,7 +232,13 @@ export class TrackerPanel {
       this.viewing = s;
       this.tabs.show('sorties');
       void this.renderSessions();
+      this.deps.sessionsChanged?.();
     }
+  }
+
+  /** Les sorties ont changé ailleurs (reprises du tableur) : on remet la liste à jour. */
+  refresh(): void {
+    if (this.tabs.current === 'sorties' && !this.viewing) void this.renderSessions();
   }
 
   private onRecord(): void {
@@ -267,7 +276,13 @@ export class TrackerPanel {
   // ---------- Mes sorties ----------
 
   private sessionsSection(): HTMLElement {
-    return el('section', {}, el('h2', {}, 'Mes sorties'), this.list);
+    return el(
+      'section',
+      {},
+      el('h2', {}, 'Mes sorties'),
+      el('p', { class: 'hint' }, 'Chaque sortie terminée est gardée aussi dans le tableur (onglet « Sorties ») : on la retrouve sur les autres appareils.'),
+      this.list,
+    );
   }
 
   private async renderSessions(): Promise<void> {
@@ -324,7 +339,8 @@ export class TrackerPanel {
     }, 'mini', 'download');
     const del = button('Supprimer', 'Supprimer cette sortie', async () => {
       if (!confirm('Supprimer définitivement cette sortie ?')) return;
-      await deleteSession(s.id);
+      await removeTrack(s.id);
+      this.deps.sessionsChanged?.();
       this.closeReplay();
       this.viewing = undefined;
       this.deps.layer.show(undefined);
