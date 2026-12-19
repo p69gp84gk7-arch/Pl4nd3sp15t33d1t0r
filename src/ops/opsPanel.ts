@@ -543,11 +543,11 @@ export class OpsPanel {
     return el(
       'section',
       {},
-      el('h2', {}, 'Tableur Google Sheet (facultatif)'),
+      el('h2', {}, 'Tableur Google Sheet'),
       el(
         'p',
         { class: 'hint' },
-        'Le registre est toujours gardé dans ce navigateur. Relié à un tableur Google Sheet, il y est aussi recopié (une ligne par événement), avec l’état des pistes en direct. ',
+        'Le tableur de la station est relié d’office : il suffit d’y taper le mot de passe une fois par appareil. Le registre y est recopié (une ligne par événement), avec l’état des pistes en direct, et le plan y est sauvegardé pour le retrouver sur tous vos appareils. ',
         help,
         '.',
       ),
@@ -610,7 +610,7 @@ export class OpsPanel {
         { class: 'hint' },
         'Une copie complète du projet est gardée dans le tableur (onglet « Sauvegardes ») : utile si le navigateur est effacé ou pour retrouver le plan sur un autre ordinateur. Les 20 dernières sont gardées.',
       ),
-      el('label', { class: 'ops-check' }, auto, ' Sauvegarde automatique (toutes les 10 minutes s’il y a eu des modifications)'),
+      el('label', { class: 'ops-check' }, auto, ' Sauvegarde automatique (2 minutes après une modification) et reprise du plan le plus récent à l’ouverture'),
       el('div', { class: 'buttons' }, now, list),
       this.backupStatus,
       this.backupList,

@@ -10,6 +10,7 @@ import type { ComposeSettings } from '../flatten/page';
 import type { LegendEntry } from '../flatten/compose';
 import type { SectorBox } from '../flatten/sectorsPreset';
 import type { PanoramaSource } from '../panorama/panoramaDialog';
+import type { PanoramaSettings } from '../panorama/projection';
 
 /** Un cadrage enregistré : où regarde la caméra. */
 export interface Cadrage {
@@ -29,6 +30,8 @@ export interface ViewSettings {
   cadrages: Cadrage[];
   /** La page composée : papier, orientation, vues posées dessus (étape 5 : une seule vue). */
   flat?: ComposeSettings;
+  /** La vue réglée dans l'onglet « Perspective ». */
+  perspective?: PanoramaSettings;
 }
 
 export const DEFAULT_VIEW: ViewSettings = { ambiance: 'winter', view3d: false, exaggeration: 1.3, cadrages: [] };
@@ -181,18 +184,7 @@ export class ViewSection {
     flatBtn.addEventListener('click', async () => {
       flatBtn.disabled = true;
       try {
-        this.beforeCapture?.();
-        const result = await openFlatDialog(this.planMap, this.settings.flat, {
-          storeKey: this.storeKey(),
-          cadrages: this.settings.cadrages,
-          beforeCapture: () => this.beforeCapture?.(),
-          legend: () => this.legendEntries(),
-          sectors: () => this.sectorBoxes(),
-          domain: this.domainOf(),
-          panorama: this.panoramaSource(),
-        });
-        this.settings.flat = result;
-        this.changed();
+        await this.openComposer();
       } finally {
         flatBtn.disabled = false;
       }
@@ -217,6 +209,34 @@ export class ViewSection {
     map.on('move', () => this.syncCamera());
     this.syncCamera();
     this.render();
+  }
+
+  /** Ouvre « Composer le plan » ; avec `addPerspective`, la vue de l'onglet Perspective y est posée tout de suite. */
+  async openComposer(addPerspective = false): Promise<void> {
+    this.beforeCapture?.();
+    const result = await openFlatDialog(this.planMap, this.settings.flat, {
+      storeKey: this.storeKey(),
+      cadrages: this.settings.cadrages,
+      beforeCapture: () => this.beforeCapture?.(),
+      legend: () => this.legendEntries(),
+      sectors: () => this.sectorBoxes(),
+      domain: this.domainOf(),
+      panorama: this.panoramaSource(),
+      perspective: this.settings.perspective,
+      addPerspective,
+    });
+    this.settings.flat = result;
+    this.changed();
+  }
+
+  /** La vue de l'onglet « Perspective » (absente tant qu'on ne l'a pas réglée). */
+  get perspective(): PanoramaSettings | undefined {
+    return this.settings.perspective ? structuredClone(this.settings.perspective) : undefined;
+  }
+
+  set perspective(p: PanoramaSettings | undefined) {
+    this.settings.perspective = p ? structuredClone(p) : undefined;
+    this.changed();
   }
 
   /** Recopie l'angle de la caméra dans les curseurs (quand on tourne la carte à la main). */

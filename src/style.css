@@ -2736,6 +2736,9 @@ button.rpl-seg.on {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* Les outils restent au-dessus de l'image, sans cacher le ciel et les noms des sommets. */
+  padding-top: 52px;
+  box-sizing: border-box;
   position: relative;
   overflow: hidden;
   touch-action: none;
@@ -2835,6 +2838,124 @@ button.rpl-seg.on {
   font-size: 12px;
   color: var(--muted);
   min-height: 2.6em;
+}
+
+/* Réglages du panorama rangés en groupes repliables */
+.pano-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pano-group {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.pano-group > summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.pano-group[open] > summary {
+  margin-bottom: 10px;
+}
+.pano-group > :not(summary) + :not(summary) {
+  margin-top: 10px;
+}
+.pano-colors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+}
+.pano-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.pano-color input[type='color'] {
+  width: 34px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  flex: none;
+}
+.pano-names {
+  max-height: 170px;
+  overflow-y: auto;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+}
+.pano-names .flat-check {
+  display: block;
+  padding: 2px 0;
+}
+.pano-stage.over-label {
+  cursor: move;
+}
+.pano-ghost {
+  position: absolute;
+  border: 2px dashed #1d4f9c;
+  border-radius: 4px;
+  background: rgba(29, 79, 156, 0.12);
+  pointer-events: none;
+}
+
+/* ---------- Onglet Perspective ---------- */
+.persp {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  background: #e9eef4;
+}
+.persp[hidden] {
+  display: none;
+}
+body.mode-perspective #side,
+body.mode-perspective #map {
+  display: none;
+}
+.persp .pano-side {
+  width: 320px;
+  flex: none;
+}
+.persp-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: sticky;
+  bottom: -14px;
+  margin: 0 -16px -14px;
+  padding: 10px 16px 14px;
+  background: #fff;
+  border-top: 1px solid var(--line);
+}
+.persp-wait {
+  margin: auto;
+  color: var(--muted);
+}
+@media (max-width: 800px) {
+  .persp {
+    flex-direction: column;
+  }
+  .persp .pano-side {
+    width: auto;
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+  .persp .pano-stage {
+    flex: none;
+    height: 48%;
+    margin: 6px;
+  }
 }
 
 /* ---------- Parcours d'orientation ---------- */
@@ -3052,4 +3173,63 @@ button.rpl-seg.on {
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* ---------- Liaison automatique avec le tableur ---------- */
+.sync-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92vw, 560px);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #12355b;
+  color: #fff;
+  font-size: 14px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+.sync-card {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  /* Sous les fenêtres plein écran (Composer, panorama). */
+  z-index: 35;
+  width: min(92vw, 340px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.22);
+  font-size: 14px;
+}
+.sync-card .hint {
+  margin: 0;
+}
+.sync-card input {
+  padding: 8px;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.sync-card .buttons {
+  display: flex;
+  gap: 8px;
+}
+.sync-card .buttons button {
+  flex: 1;
+}
+/* Téléphone : les outils de l'aperçu tiennent sur deux lignes, au-dessus de l'image. */
+@media (max-width: 520px) {
+  .pano-stage {
+    padding-top: 96px;
+  }
 }

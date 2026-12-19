@@ -21,7 +21,8 @@ import { BubbleLayer } from './ops/bubbles';
 import { StatusCard } from './ops/statusCard';
 import { autoBackupOn, OpsPanel } from './ops/opsPanel';
 import { BubbleSection } from './ops/bubbleSection';
-import { packPlan, sheetBackup, sheetPost, sheetRestore } from './ops/sheet';
+import { canWrite, packPlan, sheetBackup, sheetBackups, sheetPing, sheetPost, sheetRestore } from './ops/sheet';
+import { readMark, syncDecision, writeMark } from './ops/cloudSync';
 import type { Geometry, Position } from 'geojson';
 import { TrackerPanel } from './tracker/trackerPanel';
 import { TrackLayer } from './tracker/trackLayer';
@@ -32,6 +33,7 @@ import { shapeOf, statusImg } from './ops/bubbles';
 import { button, el } from './ui/dom';
 import { icon } from './ui/glyphs';
 import { OrientSection } from './orienteering/orientSection';
+import { PerspectiveView } from './panorama/perspectiveView';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
 let station: Station = findStation(localStorage.getItem(STORAGE_KEY) ?? '') ?? ACTIVE_STATIONS[0];
@@ -49,22 +51,29 @@ async function saveNow(): Promise<void> {
   saveTimer = undefined;
   const ok = await saveProject(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current));
   backupDirty = true;
+  scheduleBackup();
   panel.setProjectStatus(
     ok ? `Enregistré automatiquement à ${new Date().toLocaleTimeString('fr-FR')}` : 'Enregistrement automatique impossible',
   );
 }
 
-// ---------- Sauvegarde dans le tableur Google Sheet (si relié) ----------
+// ---------- Sauvegarde dans le tableur Google Sheet (relié d'office) ----------
 let backupDirty = false;
-const BACKUP_EVERY = 10 * 60_000;
+/** Une sauvegarde part 2 minutes après la dernière modification (au plus une toutes les 5 minutes). */
+const BACKUP_DELAY = 2 * 60_000;
+const BACKUP_SPACING = 5 * 60_000;
+let backupTimer: number | undefined;
+let lastAutoBackup = 0;
 
 async function backupToSheet(): Promise<string> {
   const cfg = opsModel.sheet;
   if (!cfg) return 'Reliez d’abord un tableur (adresse du script et mot de passe).';
+  if (!canWrite(cfg)) return 'Tapez d’abord le mot de passe du tableur (une fois sur cet appareil).';
   const project = makeProject(station.id, store.serialize(), viewSection.current, styleSection.current);
   try {
-    await sheetBackup(cfg, station.id, project, { who: opsModel.who, count: project.features.length });
+    const id = await sheetBackup(cfg, station.id, project, { who: opsModel.who, count: project.features.length });
     backupDirty = false;
+    if (id) writeMark(project.stationId, { id, at: project.savedAt });
     const msg = `Projet sauvegardé dans le tableur à ${new Date().toLocaleTimeString('fr-FR')}.`;
     panel.setProjectStatus(msg);
     return msg;
@@ -72,9 +81,112 @@ async function backupToSheet(): Promise<string> {
     return `Sauvegarde dans le tableur impossible : ${err instanceof Error ? err.message : String(err)}`;
   }
 }
-window.setInterval(() => {
-  if (backupDirty && !loading && opsModel.sheet && autoBackupOn() && navigator.onLine) void backupToSheet();
-}, BACKUP_EVERY);
+
+const autoBackupReady = () => backupDirty && !loading && canWrite(opsModel.sheet) && autoBackupOn() && navigator.onLine;
+
+function scheduleBackup(): void {
+  window.clearTimeout(backupTimer);
+  if (!canWrite(opsModel.sheet) || !autoBackupOn()) return;
+  const wait = Math.max(BACKUP_DELAY, lastAutoBackup + BACKUP_SPACING - Date.now());
+  backupTimer = window.setTimeout(() => void autoBackup(), wait);
+}
+
+async function autoBackup(): Promise<void> {
+  if (!autoBackupReady()) return;
+  lastAutoBackup = Date.now();
+  await backupToSheet();
+  if (backupDirty) scheduleBackup();
+}
+// Filet de sécurité (nouvel essai après une coupure de réseau…).
+window.setInterval(() => autoBackupReady() && Date.now() - lastAutoBackup > BACKUP_SPACING && void autoBackup(), 10 * 60_000);
+
+/**
+ * Met le plan de cet appareil d'accord avec le tableur : reprend la sauvegarde la plus récente
+ * si elle vient d'un autre appareil, ou envoie la sienne. Aussi l'état des pistes (ouverture).
+ */
+let syncing = false;
+let lastSync = 0;
+async function syncWithSheet(): Promise<void> {
+  const cfg = opsModel.sheet;
+  if (syncing || loading || !cfg || !navigator.onLine) return;
+  syncing = true;
+  lastSync = Date.now();
+  try {
+    await opsModel.pullState();
+    if (!canWrite(cfg)) return;
+    if (saveTimer !== undefined) await saveNow();
+    const id = station.id;
+    const list = await sheetBackups(cfg, id);
+    const local = await loadSavedProject(id);
+    const newest = list[0];
+    const action = syncDecision(newest, local?.savedAt, readMark(id));
+    if (action === 'upload') {
+      backupDirty = true;
+      lastAutoBackup = Date.now();
+      await backupToSheet();
+    } else if (newest && (action === 'download' || action === 'upload-then-download')) {
+      // Le plan de cet appareil est d'abord mis de côté dans le tableur : rien n'est perdu.
+      if (action === 'upload-then-download') await backupToSheet();
+      const project = parseProject(JSON.stringify(await sheetRestore(cfg, id, newest.id)));
+      if (project.stationId !== station.id) return;
+      await loadProject(project);
+      backupDirty = false;
+      window.clearTimeout(backupTimer);
+      writeMark(id, { id: newest.id, at: Date.now() });
+      const who = newest.who ? ` par ${newest.who}` : '';
+      const msg = `Plan mis à jour depuis le tableur (enregistré le ${newest.date}${who}).`;
+      panel.setProjectStatus(msg);
+      showNotice(msg);
+    }
+  } catch (err) {
+    panel.setProjectStatus(`Tableur injoignable pour l’instant (${err instanceof Error ? err.message : String(err)}).`);
+  } finally {
+    syncing = false;
+  }
+}
+// En revenant sur l'application (autre onglet, téléphone rallumé…) : on regarde si le plan a changé ailleurs.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && Date.now() - lastSync > 60_000) void syncWithSheet();
+  // En quittant : on envoie tout de suite ce qui n'est pas encore parti.
+  if (document.visibilityState === 'hidden' && autoBackupReady()) void autoBackup();
+});
+
+/** Petit message en bas de l'écran, qui s'efface tout seul. */
+function showNotice(text: string): void {
+  document.querySelector('.sync-notice')?.remove();
+  const n = el('div', { class: 'sync-notice', role: 'status' }, icon('history', 16), el('span', {}, text));
+  document.body.append(n);
+  setTimeout(() => n.remove(), 8000);
+}
+
+/** Tableur relié d'office mais sans mot de passe sur cet appareil : on le demande une fois. */
+function askSheetPassword(): void {
+  const cfg = opsModel.sheet;
+  if (!cfg || canWrite(cfg) || sessionStorage.getItem('plan-des-pistes:mdp-plus-tard')) return;
+  const key = el('input', { type: 'password', placeholder: 'Mot de passe du tableur', 'aria-label': 'Mot de passe du tableur' }) as HTMLInputElement;
+  const msg = el('p', { class: 'hint' }, 'Le plan, les réglages et l’ouverture des pistes sont gardés dans le tableur Google Sheet de la station et suivent sur tous vos appareils. Tapez son mot de passe une seule fois sur cet appareil.');
+  const ok = button('Relier', 'Vérifier le mot de passe et relier cet appareil au tableur', async () => {
+    ok.disabled = true;
+    const next = { url: cfg.url, key: key.value };
+    try {
+      await sheetPing(next);
+      opsModel.setSheet(next);
+      card.remove();
+      showNotice('Appareil relié au tableur : le plan sera gardé à jour partout.');
+      void syncWithSheet();
+    } catch (err) {
+      msg.textContent = `Mot de passe refusé ou tableur injoignable (${err instanceof Error ? err.message : String(err)}).`;
+      ok.disabled = false;
+    }
+  }, 'primary', 'link');
+  const later = button('Plus tard', 'Ne pas relier cet appareil pour le moment', () => {
+    sessionStorage.setItem('plan-des-pistes:mdp-plus-tard', '1');
+    card.remove();
+  });
+  key.addEventListener('keydown', (e) => e.key === 'Enter' && ok.click());
+  const card = el('div', { class: 'sync-card', role: 'dialog', 'aria-label': 'Relier au tableur' }, el('strong', {}, 'Garder le plan à jour sur tous vos appareils'), msg, key, el('div', { class: 'buttons' }, ok, later));
+  document.body.append(card);
+}
 
 /** Ouvre un projet complet (fichier ou sauvegarde du tableur). */
 async function loadProject(project: ReturnType<typeof makeProject>): Promise<void> {
@@ -88,6 +200,7 @@ async function loadProject(project: ReturnType<typeof makeProject>): Promise<voi
   editor.select(undefined);
   store.reset(project.features, project.deletedOsm);
   viewSection.apply(project.settings);
+  perspective.apply(viewSection.perspective);
   styleSection.apply(project.style);
   await saveNow();
 }
@@ -128,6 +241,7 @@ async function openStation(s: Station): Promise<void> {
     await opsModel.open(s.id);
     const saved = await loadSavedProject(s.id);
     viewSection.apply(saved?.settings);
+    perspective.apply(viewSection.perspective);
     styleSection.apply(saved?.style);
     if (saved) {
       store.reset(saved.features, saved.deletedOsm);
@@ -143,6 +257,9 @@ async function openStation(s: Station): Promise<void> {
   } finally {
     loading = false;
   }
+  // Le plan de la station a peut-être changé sur un autre appareil : on le reprend du tableur.
+  askSheetPassword();
+  await syncWithSheet();
 }
 
 /** Change de station (depuis le panneau de l'éditeur ou le choix du domaine de l'onglet Ouverture). */
@@ -644,9 +761,40 @@ viewSection.panoramaSource = () => ({
       lifts: opsModel.targets.filter((t) => t.layer === 'lifts').map(way).filter((w) => inArea(w.lines)),
       forests: fc.features.filter((f) => f.properties.layer === 'forest' && !isClearing(f)).flatMap(polys),
       clearings: fc.features.filter(isClearing).flatMap(polys),
+      sectors: sectorCenters(),
+      ...(station.resort ? { resort: station.resort } : {}),
     };
   },
 });
+
+/** Centre de chaque secteur (moyenne des points des pistes qui en font partie), dans l'ordre des listes. */
+function sectorCenters(): { name: string; at: [number, number] }[] {
+  const sums = new Map<string, { x: number; y: number; n: number; rank: number }>();
+  for (const t of opsModel.targets) {
+    if (t.layer !== 'pistes' || !t.sector) continue;
+    const e = sums.get(t.sector) ?? { x: 0, y: 0, n: 0, rank: t.sectorRank ?? 99 };
+    e.x += t.anchor[0];
+    e.y += t.anchor[1];
+    e.n++;
+    sums.set(t.sector, e);
+  }
+  return [...sums.entries()]
+    .sort((a, b) => a[1].rank - b[1].rank)
+    .map(([name, e]) => ({ name, at: [e.x / e.n, e.y / e.n] }));
+}
+
+// ---------- Onglet Perspective ----------
+const perspective = new PerspectiveView(document.getElementById('perspective')!, {
+  source: () => viewSection.panoramaSource(),
+  onChange: (s) => (viewSection.perspective = s),
+  onCompose: (s) => {
+    viewSection.perspective = s;
+    void viewSection.openComposer(true);
+  },
+  fileName: () => `perspective-${station.id}`,
+});
+perspective.apply(viewSection.perspective);
+store.onChange(() => perspective.invalidate());
 let planCache: { at: number; plan: TrackPlan } | undefined;
 const tracker = new TrackerPanel(document.getElementById('tracker-panel')!, {
   layer: new TrackLayer(planMap),
@@ -686,6 +834,10 @@ const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
       // Le projet actuel est d'abord mis de côté dans le tableur (on peut revenir en arrière).
       await backupToSheet();
       await loadProject(project);
+      // Cet appareil a maintenant cette sauvegarde : on ne la renvoie pas.
+      backupDirty = false;
+      window.clearTimeout(backupTimer);
+      writeMark(station.id, { id, at: Date.now() });
       return `Sauvegarde reprise (${project.features.length} objets).`;
     } catch (err) {
       return `Reprise impossible : ${err instanceof Error ? err.message : String(err)}`;
@@ -701,11 +853,12 @@ store.onChange(() => {
 });
 store.onEdit((changes) => opsModel.logEdits(changes));
 
-type Mode = 'editor' | 'ops' | 'tracker';
+type Mode = 'editor' | 'perspective' | 'ops' | 'tracker';
 const MODE_KEY = 'plan-des-pistes:onglet';
 const tabButtons = new Map<Mode, HTMLButtonElement>();
 for (const [mode, label, glyph] of [
   ['editor', 'Éditeur', 'pencil'],
+  ['perspective', 'Perspective', 'mountain-snow'],
   ['ops', 'Ouverture des pistes', 'circle-check'],
   ['tracker', 'Traqueur', 'locate'],
 ] as const) {
@@ -722,11 +875,12 @@ function setMode(mode: Mode): void {
   localStorage.setItem(MODE_KEY, mode);
   const ops = mode === 'ops';
   const tracking = mode === 'tracker';
+  const persp = mode === 'perspective';
   for (const [m, b] of tabButtons) {
     b.classList.toggle('on', m === mode);
     b.setAttribute('aria-selected', String(m === mode));
   }
-  if (ops || tracking) {
+  if (ops || tracking || persp) {
     // L'ouverture des pistes ne concerne que les domaines prévus (pour l'instant Superbagnères).
     if (ops && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
     if (editor.shapeEditId) editor.cancelShapeEdit();
@@ -738,15 +892,17 @@ function setMode(mode: Mode): void {
   bubbles.setEditable(mode === 'editor');
   document.body.classList.toggle('mode-ops', ops);
   document.body.classList.toggle('mode-tracker', tracking);
+  document.body.classList.toggle('mode-perspective', persp);
   document.getElementById('panel')!.hidden = mode !== 'editor';
   document.getElementById('ops-panel')!.hidden = !ops;
   document.getElementById('tracker-panel')!.hidden = !tracking;
   tracker.setActive(tracking);
+  perspective.setActive(persp);
   syncBubbles();
   planMap.map.resize();
 }
 const savedMode = localStorage.getItem(MODE_KEY);
-const startMode: Mode = savedMode === 'ops' || savedMode === 'tracker' ? savedMode : 'editor';
+const startMode: Mode = savedMode === 'ops' || savedMode === 'tracker' || savedMode === 'perspective' ? savedMode : 'editor';
 const startOps = startMode === 'ops';
 // Ouvert directement sur l'onglet Ouverture : on va tout de suite sur un domaine géré.
 if (startOps && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);

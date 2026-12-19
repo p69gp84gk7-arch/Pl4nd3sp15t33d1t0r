@@ -9,6 +9,7 @@
  * Google directement, sans demande d'autorisation préalable (CORS).
  */
 import { gunzipSync, gzipSync, strFromU8, strToU8 } from 'fflate';
+import { DEFAULT_SHEET_URL } from '../stations';
 import { LOG_COLUMNS, type LogEntry, logRow, type OpsState } from './status';
 
 export interface SheetConfig {
@@ -20,18 +21,35 @@ export interface SheetConfig {
 
 const CONFIG_KEY = 'plan-des-pistes:sheet';
 
-export function loadSheetConfig(): SheetConfig | undefined {
+/** Marque « tableur délié volontairement » (on ne revient pas alors au tableur de la station). */
+const UNLINKED = 'off';
+
+/**
+ * Tableur enregistré dans ce navigateur ; sinon celui de la station, relié d'office
+ * (sans mot de passe : il reste à le taper une fois pour pouvoir écrire).
+ */
+export function loadSheetConfig(fallbackUrl: string | undefined = DEFAULT_SHEET_URL): SheetConfig | undefined {
   try {
-    const c = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? 'null') as SheetConfig | null;
-    return c && isSheetUrl(c.url) ? { url: c.url, key: c.key ?? '' } : undefined;
+    const raw = localStorage.getItem(CONFIG_KEY);
+    if (raw === UNLINKED) return undefined;
+    const c = JSON.parse(raw ?? 'null') as SheetConfig | null;
+    if (c && isSheetUrl(c.url)) return { url: c.url, key: c.key ?? '' };
   } catch {
-    return undefined;
+    /* rien d'enregistré de lisible */
   }
+  return isSheetUrl(fallbackUrl) ? { url: fallbackUrl, key: '' } : undefined;
 }
 
 export function saveSheetConfig(c: SheetConfig | undefined): void {
-  if (c) localStorage.setItem(CONFIG_KEY, JSON.stringify(c));
-  else localStorage.removeItem(CONFIG_KEY);
+  localStorage.setItem(CONFIG_KEY, c ? JSON.stringify(c) : UNLINKED);
+}
+
+/** Le mot de passe a été donné : on peut écrire dans le tableur. */
+export const canWrite = (c: SheetConfig | undefined): boolean => !!c && c.key.length > 0;
+
+/** Vérifie le mot de passe (sans rien écrire). */
+export async function sheetPing(cfg: SheetConfig, fetchFn: typeof fetch = fetch): Promise<void> {
+  await sheetPost(cfg, { action: 'ping' }, fetchFn);
 }
 
 /** On n'accepte que des adresses de scripts Google (rien d'autre ne reçoit les données). */
@@ -239,4 +257,10 @@ export async function sheetRestore(cfg: SheetConfig, station: string, id: string
   const r = await sheetPost(cfg, { action: 'restore', station, id }, fetchFn);
   if (typeof r.data !== 'string') throw new Error('Sauvegarde vide.');
   return unpackPlan(r.data);
+}
+
+/** Date d'une sauvegarde (en millisecondes), lue au début de son identifiant ; 0 si illisible. */
+export function backupTime(id: string): number {
+  const t = Date.parse(id.slice(0, 24));
+  return Number.isFinite(t) ? t : 0;
 }
