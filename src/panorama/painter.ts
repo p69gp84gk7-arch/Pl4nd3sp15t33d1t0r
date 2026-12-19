@@ -198,6 +198,12 @@ interface Mesh {
 }
 const STRIDE = 11;
 
+/** Taille du cadre peint par rapport au cadre automatique (pour déplacer la caméra au doigt). */
+export interface PanoramaFrame {
+  fx: number;
+  fy: number;
+}
+
 export interface PaintResult {
   canvas: HTMLCanvasElement;
 }
@@ -211,6 +217,7 @@ export async function paintPanorama(
   S: PanoramaSettings,
   width: number,
   say: (msg: string) => void = () => {},
+  frameOut?: PanoramaFrame,
 ): Promise<HTMLCanvasElement> {
   const W = Math.round(width);
   const { main } = terrain;
@@ -309,11 +316,23 @@ export async function paintPanorama(
       if (x >= xmin && x <= xmax && m.data[i + 7] >= tNear) ymin = Math.min(ymin, m.data[i + 1]);
     }
   }
-  const skyPad = 0.07 * W;
-  const s = W / (xmax - xmin);
-  const H = Math.round(Math.min(1.25 * W, Math.max(0.45 * W, (ymax - ymin) * s + skyPad)));
-  const xc = (xmin + xmax) / 2;
-  const toPx = (x: number, y: number): [number, number] => [W / 2 + (x - xc) * s, H - (ymax - y) * s];
+  // Cadre automatique (en mètres dessinés) : toute la zone, un peu de ciel au-dessus.
+  const autoW = xmax - xmin;
+  const s0 = W / autoW;
+  const autoH = Math.min(1.25 * W, Math.max(0.45 * W, (ymax - ymin) * s0 + 0.07 * W)) / s0;
+  // Format choisi (ex. celui de la feuille) : le cadre automatique y tient en entier, puis la caméra zoome et se déplace.
+  const ratio = S.ratio > 0 ? S.ratio : autoW / autoH;
+  const visW = Math.max(autoW, autoH * ratio) / S.zoom;
+  const visH = visW / ratio;
+  const s = W / visW;
+  const H = Math.round(Math.min(2 * W, W / ratio));
+  const xc = (xmin + xmax) / 2 + S.panX * autoW;
+  const yc = ymax - autoH / 2 + S.panY * autoH;
+  const toPx = (x: number, y: number): [number, number] => [W / 2 + (x - xc) * s, H / 2 + (y - yc) * s];
+  if (frameOut) {
+    frameOut.fx = visW / autoW;
+    frameOut.fy = visH / autoH;
+  }
 
   // Profondeurs : de la plus proche à la plus lointaine, ramenées entre -1 et 1.
   const tmin = tMainMin;

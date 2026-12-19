@@ -8,6 +8,8 @@ import {
   groundAt,
   makeView,
   normalizePanorama,
+  fromTilt,
+  tiltOf,
   project,
   projectDisplay,
 } from '../src/panorama/projection';
@@ -78,7 +80,9 @@ describe('panorama : projection', () => {
     expect(s.far).toBe(6);
     expect(s.exaggeration).toBe(3);
     expect(s.width).toBe(DEFAULT_PANORAMA.width);
-    expect(s.area).toBe('domain');
+    // Zone visible invalide : on revient au domaine skiable.
+    expect(s.area).toBe('pistes');
+    expect(normalizePanorama({ area: 'domain' }).area).toBe('domain');
     const v = normalizePanorama({ area: 'view', bbox: [0.5, 42.7, 0.6, 42.8] });
     expect(v.area).toBe('view');
     expect(v.bbox).toEqual([0.5, 42.7, 0.6, 42.8]);
@@ -128,5 +132,31 @@ describe('panorama : relief', () => {
     expect(s.pieces[0].panorama?.bearing).toBe(90);
     expect(s.pieces[0].panorama?.near).toBe(70);
     expect(normalizeCompose({ version: 2, pieces: [{ id: 'b' }] }).pieces[0].panorama).toBeUndefined();
+  });
+});
+
+describe('panorama : caméra (inclinaison, multi-perspective, zoom, position)', () => {
+  it('passe des angles premier plan / fond à l’inclinaison et l’écart, et retour', () => {
+    expect(tiltOf({ near: 62, far: 22 })).toEqual({ tilt: 42, spread: 40 });
+    expect(fromTilt(42, 40)).toEqual({ near: 62, far: 22 });
+    // Écart nul : une seule perspective (même angle devant et au fond).
+    expect(fromTilt(40, 0)).toEqual({ near: 40, far: 40 });
+    // Hors limites : ramené dans les angles permis, le fond jamais plus plongeant que le premier plan.
+    const r = fromTilt(80, 60);
+    expect(r.near).toBe(88);
+    expect(r.far).toBeLessThanOrEqual(50);
+    expect(fromTilt(10, 0).far).toBeLessThanOrEqual(fromTilt(10, 0).near);
+  });
+
+  it('garde zoom, position et format, et rattrape les valeurs farfelues', () => {
+    const d = normalizePanorama({});
+    expect([d.zoom, d.panX, d.panY, d.ratio]).toEqual([1, 0, 0, 0]);
+    const s = normalizePanorama({ zoom: 2.5, panX: 0.3, panY: -0.2, ratio: Math.SQRT2 });
+    expect([s.zoom, s.panX, s.panY]).toEqual([2.5, 0.3, -0.2]);
+    expect(s.ratio).toBeCloseTo(1.414, 3);
+    const bad = normalizePanorama({ zoom: 99, panX: -7, ratio: 40 });
+    expect(bad.zoom).toBe(4);
+    expect(bad.panX).toBe(-1);
+    expect(bad.ratio).toBe(3);
   });
 });

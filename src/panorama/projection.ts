@@ -36,10 +36,17 @@ export interface PanoramaSettings {
   labels: boolean;
   /** Largeur de l'image, en pixels. */
   width: number;
-  /** Zone peinte : tout le domaine, ou la zone visible sur la carte au moment du choix. */
-  area: 'domain' | 'view';
+  /** Zone peinte : le domaine skiable (pistes et remontées), toute la station, ou la zone visible sur la carte au moment du choix. */
+  area: 'pistes' | 'domain' | 'view';
   /** Zone visible enregistrée (ouest, sud, est, nord), si `area` = 'view'. */
   bbox?: [number, number, number, number];
+  /** Zoom de la caméra (1 = toute la zone dans l'image). */
+  zoom: number;
+  /** Position de la caméra : décalage vers la droite et vers le bas (en largeur / hauteur de la zone). */
+  panX: number;
+  panY: number;
+  /** Format de l'image, largeur / hauteur (0 = automatique, d'après le relief). */
+  ratio: number;
 }
 
 export const DEFAULT_PANORAMA: PanoramaSettings = {
@@ -56,8 +63,27 @@ export const DEFAULT_PANORAMA: PanoramaSettings = {
   pistes: true,
   labels: true,
   width: 2400,
-  area: 'domain',
+  area: 'pistes',
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  ratio: 0,
 };
+
+export const ZOOM_MIN = 0.5;
+export const ZOOM_MAX = 4;
+
+/** Inclinaison moyenne de la caméra et écart entre le premier plan et le fond (multi-perspective). */
+export function tiltOf(s: Pick<PanoramaSettings, 'near' | 'far'>): { tilt: number; spread: number } {
+  return { tilt: (s.near + s.far) / 2, spread: s.near - s.far };
+}
+
+/** Angles du premier plan et du fond pour une inclinaison et un écart donnés (dans les limites permises). */
+export function fromTilt(tilt: number, spread: number): { near: number; far: number } {
+  const near = Math.min(88, Math.max(30, tilt + spread / 2));
+  const far = Math.min(50, Math.max(6, Math.min(near, tilt - spread / 2)));
+  return { near: Math.round(near * 10) / 10, far: Math.round(far * 10) / 10 };
+}
 
 export const PANORAMA_WIDTHS = [1600, 2400, 3600] as const;
 
@@ -89,8 +115,12 @@ export function normalizePanorama(raw: unknown): PanoramaSettings {
     pistes: bool(r.pistes, d.pistes),
     labels: bool(r.labels, d.labels),
     width: PANORAMA_WIDTHS.includes(r.width as (typeof PANORAMA_WIDTHS)[number]) ? (r.width as number) : d.width,
-    area: r.area === 'view' && bbox ? 'view' : 'domain',
+    area: r.area === 'view' && bbox ? 'view' : r.area === 'domain' ? 'domain' : 'pistes',
     ...(bbox ? { bbox } : {}),
+    zoom: num(r.zoom, d.zoom, ZOOM_MIN, ZOOM_MAX),
+    panX: num(r.panX, d.panX, -1, 1),
+    panY: num(r.panY, d.panY, -1, 1),
+    ratio: r.ratio === 0 ? 0 : num(r.ratio, d.ratio, 0.5, 3),
   };
 }
 

@@ -608,6 +608,26 @@ viewSection.panoramaSource = () => ({
   domain: station.bbox,
   mapBounds: () => planMap.map.getBounds().toArray().flat() as [number, number, number, number],
   mapBearing: () => (planMap.map.getPitch() > 5 ? planMap.map.getBearing() : 180),
+  // Le domaine skiable : l'emprise des pistes et remontées, avec une petite marge.
+  skiArea: () => {
+    let [w, so, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
+    const [W, S, E, N] = station.bbox;
+    for (const t of opsModel.targets) {
+      if (t.layer !== 'pistes' && t.layer !== 'lifts') continue;
+      for (const l of wayOf(t).lines)
+        for (const [x, y] of l) {
+          if (x < W || x > E || y < S || y > N) continue;
+          w = Math.min(w, x);
+          e = Math.max(e, x);
+          so = Math.min(so, y);
+          n = Math.max(n, y);
+        }
+    }
+    if (!Number.isFinite(w)) return undefined;
+    const mx = (e - w) * 0.12;
+    const my = (n - so) * 0.12;
+    return [w - mx, so - my, e + mx, n + my];
+  },
   scene: (area) => {
     const fc = store.toCollection();
     const inArea = (lines: Position[][]) =>
