@@ -37,6 +37,7 @@ import { PieceRenderer } from './pieceRenderer';
 import { LngLat } from 'maplibre-gl';
 import { presetGrid, warpPoint } from './warp';
 import { orderAcross, panoramaLayout, type SectorBox, splitDomain, viewBox } from './sectorsPreset';
+import { openPanoramaDialog, renderPanorama, type PanoramaSource } from '../panorama/panoramaDialog';
 
 export type { ComposeSettings } from './page';
 
@@ -57,6 +58,8 @@ export interface ComposeOptions {
   /** Secteurs dessinés sur le plan, et emprise du domaine (pour « Plan des secteurs »). */
   sectors?: () => SectorBox[];
   domain?: SectorBox['bbox'] | undefined;
+  /** Relief, pistes et forêts pour peindre un panorama (absent : pas de panorama). */
+  panorama?: PanoramaSource;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: (Node | string)[]) {
@@ -121,7 +124,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     canvas.toBlob((b) => b && void dbPut('images', imageKey(p), b), 'image/jpeg', 0.92);
 
   /** Ajoute une vue (ou un encart) à partir d'une photo. */
-  const addPiece = (name: string, shot: { canvas: HTMLCanvasElement; camera: PieceCamera }, inset = false) => {
+  const addPiece = (name: string, shot: { canvas: HTMLCanvasElement; camera?: PieceCamera }, inset = false) => {
     const make = inset ? newInset : newPiece;
     const p = make(name, shot.canvas.height / shot.canvas.width, pageAspect(s), s.pieces.length, shot.camera);
     useImage(p, shot.canvas);
@@ -138,6 +141,17 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     if (blob) {
       try {
         useImage(p, await createImageBitmap(blob));
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok && p.panorama && opts.panorama) {
+      say(`Nouveau panorama « ${p.name} »…`);
+      try {
+        const canvas = await renderPanorama(opts.panorama, p.panorama, say);
+        useImage(p, canvas);
+        storeImage(p, canvas);
         ok = true;
       } catch {
         ok = false;
@@ -208,6 +222,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   const back = el('button', { type: 'button', title: 'Passer derrière les autres vues' }, icon('arrow-down-to-line'), 'Derrière');
   const reshoot = el('button', { type: 'button', title: 'Reprendre la photo avec le même cadrage (après des modifications du plan)' }, icon('camera'), 'Nouvelle photo');
   const remove = el('button', { type: 'button' }, icon('trash'), 'Retirer');
+  const panoEdit = el('button', { type: 'button', title: 'Changer le regard, le relief, le soleil… de ce panorama' }, icon('mountain-snow'), 'Régler le panorama…');
   const framed = el('input', { type: 'checkbox' });
   const frameShape = el('select', { 'aria-label': 'Forme de l’encart' });
   for (const [id, label] of [
@@ -271,6 +286,7 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     ),
     frameDetails,
     el('div', { class: 'flat-buttons' }, front, back),
+    el('div', { class: 'flat-buttons' }, panoEdit),
     el('div', { class: 'flat-buttons' }, reshoot, remove),
   );
 
@@ -436,6 +452,12 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
       preset.addEventListener('click', () => void addSectorsPlan());
       addMenu.append(preset);
     }
+    if (adding !== 'inset' && opts.panorama) {
+      const pano = el('button', { type: 'button' }, icon('mountain-snow'), 'Panorama peint (carte alpine à la gouache)…');
+      pano.title = 'Le relief repeint comme un plan des pistes à l’ancienne : premier plan vu d’en haut, sommets redressés, neige, ombres bleues, sapins';
+      pano.addEventListener('click', () => void addPanorama());
+      addMenu.append(pano);
+    }
     for (const c of opts.cadrages) {
       const b = el('button', { type: 'button' }, icon(c.view3d ? 'mountain' : 'map'), c.name);
       b.title = 'Photographier ce cadrage enregistré';
@@ -495,6 +517,8 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
     frameColor.value = f.color;
     frameWidth.value = String(f.width);
     frameLabel.value = f.label;
+    panoEdit.parentElement!.hidden = !(p.panorama && opts.panorama);
+    reshoot.title = p.panorama ? 'Repeindre le panorama avec les mêmes réglages (après des modifications du plan)' : 'Reprendre la photo avec le même cadrage (après des modifications du plan)';
   };
 
   const select = (p: Piece | undefined) => {
@@ -634,12 +658,12 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   });
   reshoot.addEventListener('click', async () => {
     const p = selected;
-    if (!p?.camera) return;
+    if (!p?.camera && !(p?.panorama && opts.panorama)) return;
     document.body.append(wait);
     try {
-      const shot = await photograph(p.camera);
-      useImage(p, shot.canvas);
-      storeImage(p, shot.canvas);
+      const canvas = p.panorama && opts.panorama ? await renderPanorama(opts.panorama, p.panorama, say) : (await photograph(p.camera)).canvas;
+      useImage(p, canvas);
+      storeImage(p, canvas);
     } catch {
       alert('Impossible de reprendre la photo.');
     } finally {
@@ -654,6 +678,41 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
   };
   addBtn.addEventListener('click', () => toggleMenu('view'));
   addInsetBtn.addEventListener('click', () => toggleMenu('inset'));
+
+  /** Panorama peint : réglé dans sa propre fenêtre, puis posé sur la page (ou à la place de l'ancien). */
+  const addPanorama = async (piece?: Piece) => {
+    if (!opts.panorama) return;
+    addMenu.hidden = true;
+    dialog.hidden = true;
+    try {
+      const result = await openPanoramaDialog(opts.panorama, piece?.panorama);
+      if (!result) return;
+      if (piece) {
+        const oldAspect = piece.aspect;
+        useImage(piece, result.canvas);
+        storeImage(piece, result.canvas);
+        piece.panorama = result.settings;
+        // La largeur reste ; la hauteur suit la nouvelle image.
+        if (Math.abs(piece.aspect - oldAspect) > 0.01) piece.offsets = [];
+        select(piece);
+      } else {
+        const p = addPiece(`Panorama ${s.pieces.filter((x) => x.panorama).length + 1}`, { canvas: result.canvas });
+        p.panorama = result.settings;
+        // L'image est déjà « déformée » comme un plan peint : on n'en rajoute pas.
+        p.perspective = 0;
+        p.curve = 0;
+        p.feather = 0;
+        p.x = 0.5;
+        p.y = pageAspect(s) / 2;
+        if (!s.title) s.title = 'Plan des pistes';
+        select(p);
+      }
+    } finally {
+      dialog.hidden = false;
+      layout();
+    }
+  };
+  panoEdit.addEventListener('click', () => selected?.panorama && void addPanorama(selected));
 
   /** Photographie un cadrage enregistré et l'ajoute à la page. */
   const addFromCamera = async (label: string, camera: PieceCamera, inset = false) => {

@@ -296,6 +296,35 @@ La composition est enregistrée avec le projet, et les photos dans la mémoire d
 navigateur. Chaque vue garde la position de sa caméra : le plan reste relié aux vraies
 coordonnées GPS. Les mises à plat de l'étape 5 deviennent une composition d'une vue.
 
+### Panorama peint
+
+Dans **Ajouter une vue**, **Panorama peint (carte alpine à la gouache)…** repeint le relief
+comme un plan des pistes panoramique peint à la main, au lieu de photographier la carte :
+
+- **plusieurs perspectives à la fois** : le premier plan est vu presque d'en haut (on y lit
+  les pistes), puis le regard se relève peu à peu, si bien que les versants du fond
+  s'ouvrent et se dressent face au lecteur ; le relief est rehaussé, et les sommets un peu
+  plus que les fonds de vallée ; le fond se resserre légèrement (profondeur). Les crêtes,
+  vallées et l'organisation du domaine restent celles du vrai relief (LiDAR IGN) ;
+- **la peinture** : neige ensoleillée lumineuse, ombres bleues nettes (y compris les ombres
+  portées par les montagnes), parois rocheuses texturées là où c'est trop raide pour la
+  neige (strates, couloirs, vires enneigées), forêts de sapins sombres peints un par un
+  avec leur ombre sur la neige (d'après la hauteur des arbres mesurée par l'IGN, moins les
+  zones de forêt effacées), brume bleutée sur les lointains, ciel dégradé à l'aérographe,
+  crêtes cernées d'un trait, grain du papier ;
+- **par-dessus** : les pistes à leur couleur, les remontées et leurs noms, cachés derrière
+  les crêtes comme sur un vrai plan ;
+- **les réglages**, avec un aperçu : zone (tout le domaine ou la zone visible sur la
+  carte), direction du regard (par défaut celle de la vue 3D, sinon vers le sud), premier
+  plan vu d'en haut, fond vu de côté, hauteur du relief, sommets rehaussés, fond resserré,
+  soleil, taille des sapins, brume, montagnes autour (au fond et sur les côtés, Espagne
+  comprise), pistes et noms, taille de l'image (jusqu'à 3600 pixels de large).
+
+Le panorama devient une vue de la page comme les autres (déplacer, agrandir, recadrer,
+imprimer, PDF). **Régler le panorama…** le rouvre avec ses réglages ; **Nouvelle photo** le
+repeint à l'identique après des modifications du plan. Les montagnes autour viennent du
+relief mondial « Terrarium », plus grossier que le LiDAR, ce qui suffit pour des lointains.
+
 ## PDF haute définition, panneaux et encarts (étape 6)
 
 Dans la fenêtre **Composer le plan** :
@@ -583,6 +612,11 @@ src/
     compose.ts       dessin de la page entière (vues, encarts, légende, titre, mentions)
     pdf.ts           fabrication du PDF, morceau par morceau
     flatDialog.ts    fenêtre « Composer le plan », image et impression
+  panorama/          panorama peint
+    projection.ts    vue à plusieurs perspectives (sol courbé, relief rehaussé)
+    terrain.ts       relief IGN et mondial, hauteur des arbres, ombres portées
+    painter.ts       peinture (WebGL) : neige, ombres, rochers, sapins, ciel, pistes
+    panoramaDialog.ts fenêtre de réglages et aperçu
   ops/               ouverture des pistes
     status.ts        statuts, pistes suivies, registre, fichier CSV
     opsModel.ts      état du jour, enregistrement, envoi au tableur

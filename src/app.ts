@@ -25,6 +25,7 @@ import { packPlan, sheetBackup, sheetPost, sheetRestore } from './ops/sheet';
 import type { Geometry, Position } from 'geojson';
 import { TrackerPanel } from './tracker/trackerPanel';
 import { TrackLayer } from './tracker/trackLayer';
+import { isClearing } from './map/clearings';
 import type { TrackPlan, TrackWay } from './tracker/track';
 import { bySector, EXTRA_MAX, extraSpot, type OpsTarget, sectorNames, sectorsOf, snapToLines, statusLabel, targetKey } from './ops/status';
 import { shapeOf, statusImg } from './ops/bubbles';
@@ -570,24 +571,50 @@ editor.blockPoint = (p) => bubbles.hit(p);
 // ---------- Traqueur ----------
 /** Les pistes (par nom) et remontées du domaine, avec leurs tracés, pour reconnaître la sortie. */
 function trackPlan(): TrackPlan {
-  const lines = (t: OpsTarget): Position[][] =>
-    t.featureIds.flatMap((id) => {
-      const g = store.get(id)?.geometry;
-      if (!g) return [];
-      if (g.type === 'LineString') return [g.coordinates];
-      if (g.type === 'MultiLineString') return g.coordinates;
-      // Une piste dessinée en zone (espace débutant) : son contour.
-      if (g.type === 'Polygon') return g.coordinates.slice(0, 1);
-      if (g.type === 'MultiPolygon') return g.coordinates.map((p) => p[0]);
-      return [];
-    });
-  const way = (t: OpsTarget): TrackWay => ({ key: t.key, name: t.name, kind: t.kind, lines: lines(t) });
   return {
     // Les tronçons sans nom (liaisons) ne comptent pas comme des pistes.
-    pistes: opsModel.targets.filter((t) => t.layer === 'pistes' && t.named && t.kind !== 'horspiste').map(way),
-    lifts: opsModel.targets.filter((t) => t.layer === 'lifts').map(way),
+    pistes: opsModel.targets.filter((t) => t.layer === 'pistes' && t.named && t.kind !== 'horspiste').map(wayOf),
+    lifts: opsModel.targets.filter((t) => t.layer === 'lifts').map(wayOf),
   };
 }
+/** Une piste ou une remontée avec ses tracés (lignes). */
+function wayOf(t: OpsTarget): TrackWay {
+  const lines = t.featureIds.flatMap((id): Position[][] => {
+    const g = store.get(id)?.geometry;
+    if (!g) return [];
+    if (g.type === 'LineString') return [g.coordinates];
+    if (g.type === 'MultiLineString') return g.coordinates;
+    // Une piste dessinée en zone (espace débutant) : son contour.
+    if (g.type === 'Polygon') return g.coordinates.slice(0, 1);
+    if (g.type === 'MultiPolygon') return g.coordinates.map((p) => p[0]);
+    return [];
+  });
+  return { key: t.key, name: t.name, kind: t.kind, lines };
+}
+/** Panorama peint : le domaine, la vue de la carte, et ce qu'on peint sur le relief. */
+viewSection.panoramaSource = () => ({
+  domain: station.bbox,
+  mapBounds: () => planMap.map.getBounds().toArray().flat() as [number, number, number, number],
+  mapBearing: () => (planMap.map.getPitch() > 5 ? planMap.map.getBearing() : 180),
+  scene: (area) => {
+    const fc = store.toCollection();
+    const inArea = (lines: Position[][]) =>
+      lines.some((l) => l.some((p) => p[0] >= area[0] && p[0] <= area[2] && p[1] >= area[1] && p[1] <= area[3]));
+    const way = (t: OpsTarget) => {
+      const w = wayOf(t);
+      return { name: t.named ? t.name : '', kind: t.kind, lines: w.lines };
+    };
+    const polys = (f: (typeof fc.features)[number]): Position[][][] =>
+      f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+    return {
+      area,
+      pistes: opsModel.targets.filter((t) => t.layer === 'pistes').map(way).filter((w) => inArea(w.lines)),
+      lifts: opsModel.targets.filter((t) => t.layer === 'lifts').map(way).filter((w) => inArea(w.lines)),
+      forests: fc.features.filter((f) => f.properties.layer === 'forest' && !isClearing(f)).flatMap(polys),
+      clearings: fc.features.filter(isClearing).flatMap(polys),
+    };
+  },
+});
 let planCache: { at: number; plan: TrackPlan } | undefined;
 const tracker = new TrackerPanel(document.getElementById('tracker-panel')!, {
   layer: new TrackLayer(planMap),
@@ -696,4 +723,4 @@ setMode(startMode);
 
 // Pour les essais automatiques : « ?debug » dans l'adresse donne accès aux objets de l'app.
 if (new URLSearchParams(location.search).has('debug'))
-  Object.assign(window, { __plan: { planMap, store, editor, opsModel, bubbles, tracker } });
+  Object.assign(window, { __plan: { planMap, store, editor, opsModel, bubbles, tracker, viewSection } });

@@ -41,28 +41,29 @@ export function lngLatToTile(lng: number, lat: number, z: number): [number, numb
 /** Valeur considérée comme « pas de donnée ». */
 export const isNoData = (v: number): boolean => !Number.isFinite(v) || v < -500 || v > 9000;
 
-export function wmsGridUrl(layer: string, bbox: [number, number, number, number], size: number): string {
+export function wmsGridUrl(layer: string, bbox: [number, number, number, number], size: number, rows = size): string {
   return (
     `${WMS}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${layer}&STYLES=` +
-    `&CRS=EPSG:3857&BBOX=${bbox.join(',')}&WIDTH=${size}&HEIGHT=${size}` +
+    `&CRS=EPSG:3857&BBOX=${bbox.join(',')}&WIDTH=${size}&HEIGHT=${rows}` +
     '&FORMAT=image/x-bil;bits=32'
   );
 }
 
-/** Télécharge une grille d'altitudes (ou de hauteurs) de `size` × `size` points. */
+/** Télécharge une grille d'altitudes (ou de hauteurs) de `size` × `rows` points (carrée par défaut). */
 export async function fetchGrid(
   layer: string,
   bbox: [number, number, number, number],
   size: number,
   signal?: AbortSignal,
+  rows = size,
 ): Promise<Float32Array> {
-  const res = await fetch(wmsGridUrl(layer, bbox, size), { signal });
+  const res = await fetch(wmsGridUrl(layer, bbox, size, rows), { signal });
   if (!res.ok) throw new Error(`Altitudes IGN indisponibles (${res.status})`);
   const buf = await res.arrayBuffer();
-  if (buf.byteLength !== size * size * 4) throw new Error('Réponse IGN inattendue');
+  if (buf.byteLength !== size * rows * 4) throw new Error('Réponse IGN inattendue');
   // Les nombres arrivent en « petit-boutiste » : on les lit explicitement ainsi.
   const view = new DataView(buf);
-  const out = new Float32Array(size * size);
+  const out = new Float32Array(size * rows);
   for (let i = 0; i < out.length; i++) out[i] = view.getFloat32(i * 4, true);
   return out;
 }
