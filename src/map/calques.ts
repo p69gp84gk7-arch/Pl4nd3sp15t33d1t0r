@@ -18,6 +18,7 @@ import {
   POI_CATEGORIES,
 } from '../osm/categories';
 import type { PlanLayerId } from '../osm/convert';
+import { COURSE_COLORS } from '../orienteering/course';
 import { LIDAR_ATTRIBUTION, LIDAR_CLASS_TILES, lidarTiles } from './lidar';
 import { DEFAULT_SHADING, hillshadePaint } from './shading';
 
@@ -89,6 +90,22 @@ export const zoomWidth = (a: number, b: number): ExpressionSpecification => [
   b,
 ];
 
+/** Couleur d'un parcours d'orientation (violet par défaut). */
+const orientColor: ExpressionSpecification = ['downcase', ['coalesce', ['get', 'color'], COURSE_COLORS[0]]];
+/** Taille selon le zoom, multipliée par la taille choisie pour le parcours. */
+const byMarkScale = (a: number, b: number): ExpressionSpecification => {
+  const k: ExpressionSpecification = ['coalesce', ['get', 'markScale'], 1];
+  return ['interpolate', ['linear'], ['zoom'], 12, ['*', a, k], 17, ['*', b, k]];
+};
+const legWidth: ExpressionSpecification = [
+  'interpolate',
+  ['exponential', 1.6],
+  ['zoom'],
+  12,
+  ['*', 1.2, ['coalesce', ['get', 'legWidth'], 1]],
+  17,
+  ['*', 3, ['coalesce', ['get', 'legWidth'], 1]],
+];
 const textHalo = { 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 };
 
 export const CALQUES: Calque[] = [
@@ -769,6 +786,69 @@ export const CALQUES: Calque[] = [
           'text-optional': true,
         },
         paint: { 'text-color': '#333333', ...textHalo },
+      },
+    ],
+  },
+  {
+    // Parcours d'orientation : pastilles numérotées, départ, arrivée et tracé.
+    id: 'orienteering',
+    label: "Parcours d'orientation",
+    group: 'Services',
+    defaultVisible: true,
+    items: [
+      { kind: 'control', label: 'Balises numérotées', color: COURSE_COLORS[0], icon: '1' },
+      { kind: 'start', label: 'Départ', color: COURSE_COLORS[0], icon: 'i:triangle' },
+      { kind: 'finish', label: 'Arrivée', color: COURSE_COLORS[0], icon: 'i:circle' },
+      { kind: 'leg', label: 'Tracé du parcours', color: COURSE_COLORS[0] },
+    ],
+    layers: [
+      {
+        id: 'orienteering-leg',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('orienteering'), ['==', ['get', 'kind'], 'leg'], ['!=', ['get', 'legDash'], true]),
+        layout: { 'line-cap': 'round' },
+        paint: { 'line-color': orientColor, 'line-width': legWidth, 'line-opacity': 0.85 },
+      },
+      {
+        // Variante en pointillés (le motif ne peut pas changer d'un objet à l'autre dans une même couche).
+        id: 'orienteering-leg-dash',
+        type: 'line',
+        source: SOURCE_ID,
+        filter: all(isLayer('orienteering'), ['==', ['get', 'kind'], 'leg'], ['==', ['get', 'legDash'], true]),
+        paint: { 'line-color': orientColor, 'line-width': legWidth, 'line-opacity': 0.85, 'line-dasharray': [2, 1.6] },
+      },
+      {
+        // La pastille (ou le triangle / double rond) et le numéro de la balise.
+        id: 'orienteering-mark',
+        type: 'symbol',
+        source: SOURCE_ID,
+        filter: all(isLayer('orienteering'), ['==', ['geometry-type'], 'Point']),
+        layout: {
+          'symbol-sort-key': ['coalesce', ['get', 'num'], 0] as ExpressionSpecification,
+          'icon-image': [
+            'concat',
+            'orient-',
+            [
+              'match',
+              ['get', 'kind'],
+              ['start', 'finish'],
+              ['get', 'kind'],
+              ['case', ['==', ['get', 'markShape'], 'square'], 'square', 'control'],
+            ],
+            '-',
+            ['slice', orientColor, 1],
+          ] as ExpressionSpecification,
+          'icon-size': byMarkScale(0.5, 0.9),
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'text-field': ['case', ['==', ['get', 'kind'], 'control'], ['to-string', ['coalesce', ['get', 'num'], '?']], ''] as ExpressionSpecification,
+          'text-font': FONT_BOLD,
+          'text-size': byMarkScale(11, 19),
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+        },
+        paint: { 'text-color': ['coalesce', ['get', 'numColor'], '#ffffff'] as ExpressionSpecification },
       },
     ],
   },

@@ -45,6 +45,10 @@ export interface Tool {
   finishAfter?: number;
   /** Type toujours utilisé par cet outil (ex. « forêt effacée »). */
   fixedKind?: string;
+  /** L'outil reste actif après chaque objet posé (balises d'orientation 1, 2, 3…). */
+  keep?: boolean;
+  /** Outil sans bouton propre : c'est le bouton de cet outil-là qui s'allume. */
+  parent?: string;
   hint: string;
 }
 
@@ -110,6 +114,36 @@ export const TOOLS: Tool[] = [
     shape: 'point',
     defaultKind: 'luge',
     hint: 'Touchez la carte pour poser une pastille d’information (luge, snowpark…).',
+  },
+  {
+    id: 'orient',
+    label: 'Balise numérotée',
+    icon: 'compass',
+    layer: 'orienteering',
+    shape: 'point',
+    fixedKind: 'control',
+    keep: true,
+    hint: 'Touchez la carte pour poser les balises du parcours d’orientation, une par une : elles se numérotent toutes seules. Échap ou « Sélection » pour arrêter.',
+  },
+  {
+    id: 'orient-start',
+    label: 'Départ du parcours',
+    icon: 'triangle',
+    layer: 'orienteering',
+    shape: 'point',
+    fixedKind: 'start',
+    parent: 'orient',
+    hint: 'Touchez la carte pour placer le départ du parcours (triangle).',
+  },
+  {
+    id: 'orient-finish',
+    label: 'Arrivée du parcours',
+    icon: 'circle',
+    layer: 'orienteering',
+    shape: 'point',
+    fixedKind: 'finish',
+    parent: 'orient',
+    hint: 'Touchez la carte pour placer l’arrivée du parcours (double rond).',
   },
   {
     id: 'clearing',
@@ -186,6 +220,11 @@ export class Editor {
   private lastKind = new Map<string, string>();
   /** false quand l'onglet « Ouverture des pistes » est affiché : la carte n'est plus éditable. */
   active = true;
+  /**
+   * Complète un objet qui vient d'être dessiné avant de l'ajouter (numéro et parcours
+   * d'une balise d'orientation). Renvoie null si l'objet a été traité autrement.
+   */
+  prepare?: (feature: EditableFeature) => EditableFeature | null;
   /** Vrai si ce point de l'écran appartient à autre chose (une bulle de statut) : l'éditeur l'ignore. */
   blockPoint?: (p: { x: number; y: number }) => boolean;
   /** Point sélectionné (canon, service…) en train d'être déplacé au doigt ou à la souris. */
@@ -356,16 +395,21 @@ export class Editor {
     if (!f || !tool.layer || !tool.shape) return;
     const key = `${tool.layer}/${tool.shape}`;
     const kind = tool.fixedKind ?? this.lastKind.get(key) ?? tool.defaultKind ?? kindsFor(tool.layer, tool.shape)[0]?.kind ?? 'other';
-    const id = newUserId();
-    const feature: EditableFeature = {
+    const drawn: EditableFeature = {
       type: 'Feature',
       geometry: f.geometry as Geometry,
-      properties: { id, layer: tool.layer, kind, area: tool.shape === 'area', source: 'user' },
+      properties: { id: newUserId(), layer: tool.layer, kind, area: tool.shape === 'area', source: 'user' },
     };
-    this.store.add(feature);
+    const feature = this.prepare ? this.prepare(drawn) : drawn;
+    if (feature) this.store.add(feature);
+    // Pose en série (balises) : l'outil reste actif pour l'objet suivant.
+    if (tool.keep) {
+      this.events.onToolChange(tool);
+      return;
+    }
     // On revient à la sélection pour que la fiche du nouvel objet s'ouvre.
     this.setTool('select');
-    this.select(id);
+    if (feature) this.select(feature.properties.id);
   }
 
   /** Mémorise le type choisi pour le proposer au prochain tracé. */

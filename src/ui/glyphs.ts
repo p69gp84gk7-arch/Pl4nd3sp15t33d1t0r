@@ -122,6 +122,11 @@ import {
   TrendingUp,
   Moon,
   ChevronLeft,
+  Compass,
+  ChevronUp,
+  Triangle,
+  Circle,
+  ListOrdered,
 } from 'lucide';
 
 type IconNode = [tag: string, attrs: Record<string, string | number | undefined>][];
@@ -287,6 +292,11 @@ const ICONS = {
   'trending-up': TrendingUp,
   moon: Moon,
   'chevron-left': ChevronLeft,
+  compass: Compass,
+  'chevron-up': ChevronUp,
+  triangle: Triangle,
+  circle: Circle,
+  'list-ordered': ListOrdered,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

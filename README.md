@@ -268,6 +268,35 @@ revient tout seul à son cadrage au bout d'un moment.
   cliquez sur **Publier le plan pour les écrans**, puis ouvrez l'adresse de l'écran
   (bouton « maillon » pour la copier). L'état des pistes s'y met à jour toutes les 30 secondes.
 
+## Parcours d'orientation (pastilles numérotées)
+
+Pour préparer une course d'orientation sur le fond du plan des pistes.
+
+- **Poser les balises** : l'outil **Balise numérotée** (boussole, dans la barre
+  d'outils à droite) ou l'onglet **Orientation** du panneau. Chaque toucher sur la
+  carte pose une pastille : 1, 2, 3… L'outil reste actif ; **Échap** ou
+  **Sélection** pour arrêter. **Ctrl+Z** retire la dernière.
+- **Départ** (triangle) et **Arrivée** (double rond) : boutons de l'onglet
+  Orientation. Poser un second départ déplace le premier.
+- **Trait** : les points sont reliés dans l'ordre (départ → 1 → 2 … → arrivée).
+  Case à cocher pour le cacher.
+- **Ordre** : flèches ▲▼ dans la liste. Dans la fiche d'une balise, on peut aussi
+  taper un **numéro** : elle prend cette place et les autres se décalent.
+  **Renuméroter** remet les numéros à la suite après une suppression.
+- **Plusieurs parcours** : **Nouveau** crée un autre parcours, avec une autre
+  couleur. On peut le renommer. **Montrer seulement ce parcours** cache les autres
+  pour imprimer un parcours à la fois.
+- **Apparence** (pour chaque parcours) : couleur, taille des pastilles, forme
+  (rond ou carré), couleur des numéros (blanc, noir ou autre), épaisseur du trait,
+  trait continu ou en pointillés.
+- **Fiche de chaque balise** : description du poste (ex. « pylône 12 ») et remarque.
+- **Fiche du parcours** : une page à imprimer avec le numéro, la description,
+  la distance de chaque tronçon, le cumul (à vol d'oiseau) et la position GPS.
+- **Carte du parcours** : par **Vue › Composer le plan et imprimer** (PDF compris).
+  La légende montre chaque parcours dans sa couleur.
+
+Les parcours sont enregistrés avec le projet, comme les autres objets.
+
 ## Déplacer un canon (ou un autre point)
 
 Dans l'éditeur, touchez le canon pour le sélectionner, puis **faites-le glisser** à sa
@@ -617,6 +646,10 @@ src/
     terrain.ts       relief IGN et mondial, hauteur des arbres, ombres portées
     painter.ts       peinture (WebGL) : neige, ombres, rochers, sapins, ciel, pistes
     panoramaDialog.ts fenêtre de réglages et aperçu
+  orienteering/      parcours d'orientation
+    course.ts        ordre et numéros des balises, tracé, distances, apparence
+    orientSection.ts onglet « Orientation » et numérotation des balises posées
+    sheet.ts         fiche du parcours à imprimer
   ops/               ouverture des pistes
     status.ts        statuts, pistes suivies, registre, fichier CSV
     opsModel.ts      état du jour, enregistrement, envoi au tableur

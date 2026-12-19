@@ -141,7 +141,84 @@ export function drawForestPattern(season: 'winter' | 'summer'): ImageData {
   return ctx.getImageData(0, 0, S, S);
 }
 
-export function registerIcons(map: MlMap): void {
+/**
+ * Parcours d'orientation, dans la couleur du parcours : balise (rond plein pour
+ * le numéro), départ (triangle) ou arrivée (double rond). Haute définition.
+ */
+export function drawOrientIcon(kind: 'control' | 'square' | 'start' | 'finish', color: string): ImageData {
+  const S = 96;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D indisponible');
+  const m = S / 2;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+  ctx.shadowBlur = 5;
+  ctx.shadowOffsetY = 2;
+  if (kind === 'start') {
+    const r = S / 2 - 8;
+    const pts = [0, 1, 2].map((i) => [m + r * Math.sin((i * 2 * Math.PI) / 3), m + 6 - r * Math.cos((i * 2 * Math.PI) / 3)]);
+    const path = (): void => {
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+    };
+    ctx.lineJoin = 'round';
+    path();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.shadowColor = 'transparent';
+    path();
+    ctx.fillStyle = color;
+    ctx.fill();
+  } else if (kind === 'finish') {
+    ctx.beginPath();
+    ctx.arc(m, m, S / 2 - 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = color;
+    for (const r of [S / 2 - 13, S / 2 - 26]) {
+      ctx.beginPath();
+      ctx.arc(m, m, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (kind === 'square') {
+    ctx.beginPath();
+    ctx.roundRect(8, 8, S - 16, S - 16, 12);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.beginPath();
+    ctx.roundRect(13, 13, S - 26, S - 26, 8);
+    ctx.fillStyle = color;
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.arc(m, m, S / 2 - 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.beginPath();
+    ctx.arc(m, m, S / 2 - 12, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  return ctx.getImageData(0, 0, S, S);
+}
+
+/** Nom de l'image d'un objet de parcours : `orient-control-b0189a`. */
+const ORIENT_IMAGE = /^orient-(control|square|start|finish)-([0-9a-f]{6})$/i;
+
+export function registerIcons(map: MlMap, missing?: string): void {
+  // Images des parcours d'orientation : créées à la demande, une par couleur.
+  const o = missing ? ORIENT_IMAGE.exec(missing) : null;
+  if (o && missing && !map.hasImage(missing)) {
+    map.addImage(missing, drawOrientIcon(o[1] as 'control' | 'square' | 'start' | 'finish', `#${o[2]}`), { pixelRatio: 2 });
+  }
   for (const season of ['winter', 'summer'] as const) {
     const id = `pattern-forest-${season}`;
     if (!map.hasImage(id)) map.addImage(id, drawForestPattern(season), { pixelRatio: 2 });

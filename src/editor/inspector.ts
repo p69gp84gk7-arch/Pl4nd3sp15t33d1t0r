@@ -25,6 +25,8 @@ export class Inspector {
   readonly root: HTMLElement;
   /** Bloc ajouté à la fiche par l'application (suivi de l'ouverture d'une piste). */
   extra?: (id: string) => HTMLElement | null;
+  /** Champs propres aux balises d'orientation (parcours, numéro, couleur). */
+  orientFields?: (id: string, field: (label: string, control: HTMLElement) => HTMLElement) => HTMLElement[];
   private extraBox = document.createElement('div');
 
   constructor(
@@ -95,12 +97,19 @@ export class Inspector {
       this.root.append(this.field('Type', kindSel));
     }
 
+    if (p.layer === 'orienteering' && this.orientFields) this.root.append(...this.orientFields(id, (l, c) => this.field(l, c)));
+
     for (const key of SCHEMA[p.layer].fields) {
       if (key === 'note') {
         const area = document.createElement('textarea');
         area.rows = 2;
         area.value = p.note ?? '';
-        area.placeholder = p.layer === 'fun' ? 'Texte de la pastille (ex. : ouvert de 10 h à 16 h)' : '';
+        area.placeholder =
+          p.layer === 'fun'
+            ? 'Texte de la pastille (ex. : ouvert de 10 h à 16 h)'
+            : p.layer === 'orienteering'
+              ? 'Indice, question à poser… (sur la fiche du parcours)'
+              : '';
         area.addEventListener('change', () => {
           const v = area.value.trim();
           this.store.update(id, { properties: { note: v === '' ? undefined : v } });
@@ -136,7 +145,13 @@ export class Inspector {
           this.store.update(id, { properties: { [key]: v === '' ? undefined : v } });
         }
       });
-      const label = key === 'height' && p.layer === 'lifts' ? 'Hauteur des pylônes en 3D (m)' : FIELD_LABELS[key];
+      if (key === 'name' && p.layer === 'orienteering') input.placeholder = 'ex. : pylône 12 du télésiège';
+      const label =
+        key === 'height' && p.layer === 'lifts'
+          ? 'Hauteur des pylônes en 3D (m)'
+          : key === 'name' && p.layer === 'orienteering'
+            ? 'Description du poste'
+            : FIELD_LABELS[key];
       this.root.append(this.field(label, input));
     }
 
