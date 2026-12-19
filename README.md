@@ -50,6 +50,41 @@ Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source :
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
 
+## Traqueur (étape 9)
+
+Troisième onglet, **Traqueur** : enregistrer ses sorties à ski avec le **GPS du téléphone**,
+en direct, et voir ses statistiques.
+
+- **En direct** : « Démarrer », « Pause », « Reprendre », « Terminer ». Pendant
+  l'enregistrement, la carte suit votre position (point bleu) et dessine la trace : orange à
+  ski, violette en remontée. Les chiffres se mettent à jour toutes les 2 secondes :
+  - vitesse actuelle, vitesse max, moyenne à ski ;
+  - dénivelé skié (descendu à ski) et dénivelé monté ;
+  - distance à ski, nombre de descentes et de remontées prises ;
+  - nombre de pistes différentes, par couleur (vertes, bleues, rouges, noires ; l'espace
+    débutant compte comme une verte), et combien de fois chacune ;
+  - **domaine skié** : la part de la longueur des pistes du domaine où vous êtes passé ;
+  - durée, temps en mouvement, altitude.
+- **Mes sorties** : les sorties terminées, avec leur résumé. « Voir » montre la trace sur la
+  carte et toutes les statistiques ; « Fichier GPX » télécharge la trace (lisible par les
+  applications de sport) ; « Supprimer ».
+- **Mode poche** : écran noir qui ignore les touchers (appui long pour revenir), pour mettre
+  le téléphone dans la poche sans rien toucher par erreur.
+
+Comment ça marche :
+- une **remontée** est reconnue quand on suit sa ligne en montant (au moins 40 % de sa
+  longueur, pendant au moins 30 secondes) ; une **descente** est le ski entre deux remontées ;
+- un passage sur une piste compte s'il fait au moins 150 m à moins de 35 m de son tracé (ou la
+  moitié d'une piste courte) ; les tronçons sans nom ne comptent pas comme des pistes ;
+- les points GPS trop imprécis (plus de 50 m) ou impossibles (plus de 160 km/h) sont écartés ;
+  le dénivelé ne compte que les variations de plus de 4 m (le GPS « tremble » en altitude).
+
+À savoir : **gardez la page ouverte**. Si l'écran se verrouille ou si vous passez à une autre
+application, le téléphone peut arrêter le GPS de la page. L'application garde l'écran allumé
+pendant l'enregistrement (case à cocher). Les points sont gardés sur le téléphone au fur et à
+mesure, même sans réseau : si la page se recharge, la sortie revient en pause, prête à
+reprendre. Le navigateur demande l'autorisation d'utiliser la position la première fois.
+
 ## Secteurs, liste en plein écran, bulles des remontées
 
 - **Secteurs du domaine** : les pistes et remontées sont rangées d'office dans les secteurs

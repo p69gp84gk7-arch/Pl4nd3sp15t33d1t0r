@@ -112,6 +112,16 @@ import {
   Expand,
   Users,
   GripVertical,
+  Play,
+  Pause,
+  CircleStop,
+  LocateFixed,
+  Route,
+  Gauge,
+  TrendingDown,
+  TrendingUp,
+  Moon,
+  ChevronLeft,
 } from 'lucide';
 
 type IconNode = [tag: string, attrs: Record<string, string | number | undefined>][];
@@ -267,6 +277,16 @@ const ICONS = {
   wrench: Wrench,
   x: X,
   zap: Zap,
+  play: Play,
+  pause: Pause,
+  stop: CircleStop,
+  locate: LocateFixed,
+  route: Route,
+  gauge: Gauge,
+  'trending-down': TrendingDown,
+  'trending-up': TrendingUp,
+  moon: Moon,
+  'chevron-left': ChevronLeft,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

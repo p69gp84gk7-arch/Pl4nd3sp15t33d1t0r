@@ -22,7 +22,10 @@ import { StatusCard } from './ops/statusCard';
 import { autoBackupOn, OpsPanel } from './ops/opsPanel';
 import { BubbleSection } from './ops/bubbleSection';
 import { packPlan, sheetBackup, sheetPost, sheetRestore } from './ops/sheet';
-import type { Geometry } from 'geojson';
+import type { Geometry, Position } from 'geojson';
+import { TrackerPanel } from './tracker/trackerPanel';
+import { TrackLayer } from './tracker/trackLayer';
+import type { TrackPlan, TrackWay } from './tracker/track';
 import { bySector, EXTRA_MAX, extraSpot, type OpsTarget, sectorNames, sectorsOf, snapToLines, statusLabel, targetKey } from './ops/status';
 import { shapeOf, statusImg } from './ops/bubbles';
 import { button, el } from './ui/dom';
@@ -450,6 +453,7 @@ const bubbleSection: BubbleSection = new BubbleSection(opsModel, {
 panel.tabs.add({ id: 'bulles', label: 'Bulles', title: 'Bulles d’ouverture des pistes : pistes suivies, place des bulles', icon: 'circle-check' }, bubbleSection.root);
 /** Les bulles sont toutes sur la carte dans la rubrique « Bulles » (et dans l'onglet Ouverture). */
 function bubblesShown(): boolean {
+  if (document.body.classList.contains('mode-tracker')) return false;
   const ops = document.body.classList.contains('mode-ops');
   return ops || (panel.tabs.current === 'bulles' && !document.body.classList.contains('panel-hidden'));
 }
@@ -563,6 +567,39 @@ inspector.extra = (id) => {
 };
 opsModel.onChange(() => inspector.refreshExtra());
 editor.blockPoint = (p) => bubbles.hit(p);
+// ---------- Traqueur ----------
+/** Les pistes (par nom) et remontées du domaine, avec leurs tracés, pour reconnaître la sortie. */
+function trackPlan(): TrackPlan {
+  const lines = (t: OpsTarget): Position[][] =>
+    t.featureIds.flatMap((id) => {
+      const g = store.get(id)?.geometry;
+      if (!g) return [];
+      if (g.type === 'LineString') return [g.coordinates];
+      if (g.type === 'MultiLineString') return g.coordinates;
+      // Une piste dessinée en zone (espace débutant) : son contour.
+      if (g.type === 'Polygon') return g.coordinates.slice(0, 1);
+      if (g.type === 'MultiPolygon') return g.coordinates.map((p) => p[0]);
+      return [];
+    });
+  const way = (t: OpsTarget): TrackWay => ({ key: t.key, name: t.name, kind: t.kind, lines: lines(t) });
+  return {
+    // Les tronçons sans nom (liaisons) ne comptent pas comme des pistes.
+    pistes: opsModel.targets.filter((t) => t.layer === 'pistes' && t.named && t.kind !== 'horspiste').map(way),
+    lifts: opsModel.targets.filter((t) => t.layer === 'lifts').map(way),
+  };
+}
+let planCache: { at: number; plan: TrackPlan } | undefined;
+const tracker = new TrackerPanel(document.getElementById('tracker-panel')!, {
+  layer: new TrackLayer(planMap),
+  // Le plan change rarement pendant une sortie : on le garde une minute.
+  plan: () => {
+    if (!planCache || Date.now() - planCache.at > 60_000) planCache = { at: Date.now(), plan: trackPlan() };
+    return planCache.plan;
+  },
+  stationId: () => station.id,
+});
+store.onChange(() => (planCache = undefined));
+
 const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
   planMap,
   bubbles,
@@ -605,12 +642,13 @@ store.onChange(() => {
 });
 store.onEdit((changes) => opsModel.logEdits(changes));
 
-type Mode = 'editor' | 'ops';
+type Mode = 'editor' | 'ops' | 'tracker';
 const MODE_KEY = 'plan-des-pistes:onglet';
 const tabButtons = new Map<Mode, HTMLButtonElement>();
 for (const [mode, label, glyph] of [
   ['editor', 'Éditeur', 'pencil'],
   ['ops', 'Ouverture des pistes', 'circle-check'],
+  ['tracker', 'Traqueur', 'locate'],
 ] as const) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -624,33 +662,38 @@ for (const [mode, label, glyph] of [
 function setMode(mode: Mode): void {
   localStorage.setItem(MODE_KEY, mode);
   const ops = mode === 'ops';
+  const tracking = mode === 'tracker';
   for (const [m, b] of tabButtons) {
     b.classList.toggle('on', m === mode);
     b.setAttribute('aria-selected', String(m === mode));
   }
-  if (ops) {
+  if (ops || tracking) {
     // L'ouverture des pistes ne concerne que les domaines prévus (pour l'instant Superbagnères).
-    if (!station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
+    if (ops && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
     if (editor.shapeEditId) editor.cancelShapeEdit();
     if (editor.tool.id !== 'select') editor.setTool('select');
-    editor.select(undefined);
-  } else {
-    card.close();
+    if (editor.selectedId) editor.select(undefined);
   }
-  editor.active = !ops;
-  bubbles.setEditable(!ops);
+  if (!ops) card.close();
+  editor.active = mode === 'editor';
+  bubbles.setEditable(mode === 'editor');
   document.body.classList.toggle('mode-ops', ops);
-  document.getElementById('panel')!.hidden = ops;
+  document.body.classList.toggle('mode-tracker', tracking);
+  document.getElementById('panel')!.hidden = mode !== 'editor';
   document.getElementById('ops-panel')!.hidden = !ops;
+  document.getElementById('tracker-panel')!.hidden = !tracking;
+  tracker.setActive(tracking);
   syncBubbles();
   planMap.map.resize();
 }
-const startOps = localStorage.getItem(MODE_KEY) === 'ops';
+const savedMode = localStorage.getItem(MODE_KEY);
+const startMode: Mode = savedMode === 'ops' || savedMode === 'tracker' ? savedMode : 'editor';
+const startOps = startMode === 'ops';
 // Ouvert directement sur l'onglet Ouverture : on va tout de suite sur un domaine géré.
 if (startOps && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
 else void openStation(station);
-setMode(startOps ? 'ops' : 'editor');
+setMode(startMode);
 
 // Pour les essais automatiques : « ?debug » dans l'adresse donne accès aux objets de l'app.
 if (new URLSearchParams(location.search).has('debug'))
-  Object.assign(window, { __plan: { planMap, store, editor, opsModel, bubbles } });
+  Object.assign(window, { __plan: { planMap, store, editor, opsModel, bubbles, tracker } });

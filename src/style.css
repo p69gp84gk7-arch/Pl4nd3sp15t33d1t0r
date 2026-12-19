@@ -107,7 +107,8 @@ body {
 }
 
 #panel,
-#ops-panel {
+#ops-panel,
+#tracker-panel {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1248,7 +1249,11 @@ button.mini {
 body.mode-ops .toolbar,
 body.mode-ops .inspector,
 body.mode-ops .vertex-palette,
-body.mode-ops .vertex-ring {
+body.mode-ops .vertex-ring,
+body.mode-tracker .toolbar,
+body.mode-tracker .inspector,
+body.mode-tracker .vertex-palette,
+body.mode-tracker .vertex-ring {
   display: none !important;
 }
 
@@ -2319,4 +2324,203 @@ button.ops-full-name small {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* ---------- Traqueur ---------- */
+.trk-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.trk-state.on {
+  color: #c62828;
+  font-weight: 600;
+}
+.trk-rec {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e53935;
+  animation: trk-blink 1.2s infinite;
+}
+@keyframes trk-blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+.trk-controls .buttons button {
+  flex: 1;
+  padding: 10px 8px;
+  font-size: 15px;
+}
+.trk-controls .buttons button.mini {
+  flex: none;
+  font-size: 12px;
+}
+.trk-gps {
+  margin: 4px 0;
+  font-size: 12px;
+  color: #2e7d32;
+}
+.trk-gps.bad {
+  color: #c62828;
+}
+.trk-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 6px;
+  margin: 8px 0;
+}
+.trk-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.trk-tile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.trk-tile strong {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.trk-tile.big strong {
+  font-size: 24px;
+  color: #d84315;
+}
+.trk-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  margin: 4px 0 8px;
+  font-size: 13px;
+}
+.trk-kinds-total {
+  font-weight: 700;
+}
+.trk-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.trk-kind i,
+.trk-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.trk-list summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin: 6px 0;
+}
+.trk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid #eef2f6;
+  font-size: 13px;
+}
+.trk-row span {
+  flex: 1;
+}
+.trk-row small {
+  color: var(--muted);
+}
+.trk-session {
+  margin-bottom: 6px;
+}
+button.trk-session-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  text-align: left;
+}
+button.trk-session-open strong::first-letter,
+.trk-day::first-letter {
+  text-transform: uppercase;
+}
+button.trk-session-open small {
+  color: var(--muted);
+}
+button.trk-session-open span {
+  font-size: 12px;
+}
+.trk-day {
+  margin: 8px 0 0;
+}
+.trk-pocket {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #000;
+  color: #555;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.trk-pocket[hidden] {
+  display: none;
+}
+.trk-pocket-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: #777;
+  text-align: center;
+}
+.trk-pocket-text strong {
+  font-size: 48px;
+  color: #999;
+}
+.trk-pocket-text .rec {
+  color: #8e2a2a;
+}
+.trk-pocket p {
+  margin: 0;
+  font-size: 12px;
+}
+.trk-pocket-bar {
+  width: 120px;
+  height: 3px;
+  background: #222;
+  position: relative;
+  overflow: hidden;
+}
+.trk-pocket-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 0;
+  background: #666;
+}
+.trk-pocket-bar.on::after {
+  width: 100%;
+  transition: width 1s linear;
 }
