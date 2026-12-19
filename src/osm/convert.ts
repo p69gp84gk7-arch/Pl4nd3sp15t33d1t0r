@@ -66,6 +66,8 @@ export interface PlanProperties {
   /** Parcours d'orientation : trait en pointillés. */
   legDash?: boolean;
   osmId?: string;
+  /** true : l'objet n'est pas dessiné sur le plan (il reste dans la liste d'ouverture). */
+  offPlan?: boolean;
 }
 
 export type PlanFeature = Feature<Geometry, PlanProperties>;
@@ -151,7 +153,10 @@ export function classify(tags: Tags, geometry: Geometry, osmId?: string): PlanFe
     const extra: Partial<PlanProperties> = {};
     if (pisteName) extra.name = pisteName;
     if (ref) extra.ref = ref;
-    if (pisteType === 'downhill') {
+    if (pisteType === 'skitour') {
+      // Ski de randonnée : rangé avec les pistes (tracé en tirets).
+      add('pistes', 'rando', geometry, extra);
+    } else if (pisteType === 'downhill') {
       add('pistes', pisteDifficultyFromOsm(tags['piste:difficulty']), geometry, extra);
       if (hasSnowmaking(tags) && isLine(geometry)) add('equipment', 'snowmaking_piste', geometry, extra);
     } else if (pisteType === 'snow_park' || pisteType === 'playground') {

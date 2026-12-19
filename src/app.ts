@@ -1,6 +1,7 @@
 /**
  * L'application : onglet « Éditeur » (le plan) et onglet « Ouverture des pistes ».
  */
+import { onPlan } from './map/offPlan';
 import { PlanMap } from './map/planMap';
 import { CALQUES } from './map/calques';
 import { Panel } from './ui/panel';
@@ -311,7 +312,7 @@ viewSection.beforeCapture = () => editor.select(undefined);
 viewSection.storeKey = () => `compose/${station.id}`;
 // Légende de la page composée : les éléments visibles qui existent vraiment sur le plan.
 viewSection.legendEntries = () => {
-  const present = new Set(store.toCollection().features.map((f) => `${f.properties.layer}/${f.properties.kind}`));
+  const present = new Set(onPlan(store.toCollection()).features.map((f) => `${f.properties.layer}/${f.properties.kind}`));
   return CALQUES.filter((c) => c.group !== 'Affichage' && planMap.isVisible(c.id)).flatMap((c) =>
     // Parcours d'orientation : une ligne par parcours affiché, dans sa couleur.
     c.id === 'orienteering' ? orient.legendEntries() : (c.items ?? [])
@@ -695,7 +696,7 @@ editor.blockPoint = (p) => bubbles.hit(p);
 function trackPlan(): TrackPlan {
   return {
     // Les tronçons sans nom (liaisons) ne comptent pas comme des pistes.
-    pistes: opsModel.targets.filter((t) => t.layer === 'pistes' && t.named && t.kind !== 'horspiste').map(wayOf),
+    pistes: opsModel.targets.filter((t) => t.layer === 'pistes' && t.named && t.kind !== 'horspiste' && t.kind !== 'rando').map(wayOf),
     lifts: opsModel.targets.filter((t) => t.layer === 'lifts').map(wayOf),
   };
 }
@@ -739,7 +740,9 @@ viewSection.panoramaSource = () => ({
     return [w - mx, so - my, e + mx, n + my];
   },
   scene: (area) => {
-    const fc = store.toCollection();
+    const fc = onPlan(store.toCollection());
+    // Pistes et remontées retirées du plan (« Afficher sur le plan » décoché) : pas peintes.
+    const drawn = (t: OpsTarget) => !t.featureIds.every((id) => store.get(id)?.properties.offPlan);
     const inArea = (lines: Position[][]) =>
       lines.some((l) => l.some((p) => p[0] >= area[0] && p[0] <= area[2] && p[1] >= area[1] && p[1] <= area[3]));
     const way = (t: OpsTarget) => {
@@ -750,8 +753,8 @@ viewSection.panoramaSource = () => ({
       f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
     return {
       area,
-      pistes: opsModel.targets.filter((t) => t.layer === 'pistes').map(way).filter((w) => inArea(w.lines)),
-      lifts: opsModel.targets.filter((t) => t.layer === 'lifts').map(way).filter((w) => inArea(w.lines)),
+      pistes: opsModel.targets.filter((t) => t.layer === 'pistes' && drawn(t)).map(way).filter((w) => inArea(w.lines)),
+      lifts: opsModel.targets.filter((t) => t.layer === 'lifts' && drawn(t)).map(way).filter((w) => inArea(w.lines)),
       forests: fc.features.filter((f) => f.properties.layer === 'forest' && !isClearing(f)).flatMap(polys),
       clearings: fc.features.filter(isClearing).flatMap(polys),
       sectors: sectorCenters(),
@@ -882,6 +885,7 @@ function setMode(mode: Mode): void {
   }
   if (!ops) card.close();
   editor.active = mode === 'editor';
+  planMap.showGhosts(mode === 'editor');
   bubbles.setEditable(mode === 'editor');
   document.body.classList.toggle('mode-ops', ops);
   document.body.classList.toggle('mode-tracker', tracking);

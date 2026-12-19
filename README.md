@@ -50,6 +50,20 @@ Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source :
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
 
+## Éditeur : pistes retirées du plan et ski de randonnée
+
+- **Afficher sur le plan** : dans la fiche d'une piste, décochez cette case pour ne plus
+  la dessiner. Elle disparaît du plan, des impressions (Composer), de la Perspective et
+  des écrans, mais **reste dans la liste d'ouverture**. Dans l'éditeur, elle reste visible
+  en pointillés gris : touchez-la pour rouvrir sa fiche et recocher la case.
+- **Ski de rando** : nouveau bouton dans la barre d'outils (montagne enneigée). Il trace
+  un itinéraire de ski de randonnée, rangé avec les pistes, dessiné en **tirets roses**
+  et présent dans la légende. Une piste existante peut aussi passer en « Ski de
+  randonnée » (Type, dans sa fiche). Les itinéraires d'OpenStreetMap
+  (`piste:type=skitour`) et ceux des anciens projets y sont rangés automatiquement.
+  Ils ne sont pas suivis d'office dans l'ouverture des pistes, ni comptés comme pistes
+  par le Traqueur.
+
 ## Perspective : la grande vue peinte de toute la station
 
 L'onglet **Perspective**, à côté de l'Éditeur, est un atelier à part pour régler la vue
@@ -716,6 +730,7 @@ src/
     threeShared.ts   outils communs aux objets 3D
     ambiance.ts      couleurs hiver / été
     planMap.ts       affichage, masquage, filtrage, vue 3D
+    offPlan.ts       pistes retirées du plan (fantômes dans l'éditeur)
   editor/            l'éditeur
     store.ts         liste des objets, annuler / rétablir, mise à jour OSM
     schema.ts        ce qu'on peut dessiner (catégories, types, champs)

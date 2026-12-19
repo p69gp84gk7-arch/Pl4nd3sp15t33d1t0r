@@ -52,7 +52,7 @@ export class Inspector {
     const shape = shapeOf(f.geometry.type);
 
     const title = document.createElement('h2');
-    title.textContent = p.name || SCHEMA[p.layer].label;
+    title.textContent = p.name || (p.layer === 'pistes' && p.kind === 'rando' ? 'Ski de randonnée' : SCHEMA[p.layer].label);
     this.root.append(title);
 
     if (this.editor.shapeEditId === id) {
@@ -95,6 +95,25 @@ export class Inspector {
         this.store.update(id, { properties: { kind: kindSel.value } });
       });
       this.root.append(this.field('Type', kindSel));
+    }
+
+    // Une piste peut être retirée du plan sans être supprimée (elle reste dans la liste d'ouverture).
+    if (p.layer === 'pistes') {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = !p.offPlan;
+      box.addEventListener('change', () => this.store.update(id, { properties: { offPlan: box.checked ? undefined : true } }));
+      const l = document.createElement('label');
+      l.className = 'inspector-check';
+      l.append(box, document.createTextNode('Afficher sur le plan'));
+      this.root.append(l);
+      if (p.offPlan) {
+        const help = document.createElement('p');
+        help.className = 'inspector-help';
+        help.textContent =
+          'Cette piste n’est pas dessinée sur le plan, ni à l’impression, ni sur les écrans. Elle reste dans la liste d’ouverture. Dans l’éditeur, elle apparaît en pointillés gris.';
+        this.root.append(help);
+      }
     }
 
     if (p.layer === 'orienteering' && this.orientFields) this.root.append(...this.orientFields(id, (l, c) => this.field(l, c)));
