@@ -31,7 +31,9 @@ import { LIFT_TYPES } from '../osm/categories';
 import { advanceRide, boardable, cableAt, liftLines, RIDE_FAST, type LiftLine, type Ride } from './lifts';
 import {
   buildLifts,
-  buildBorders,
+  buildBuildings,
+  buildPoles,
+  SkiTracks,
   buildCannons,
   buildTerrain,
   buildTrees,
@@ -44,11 +46,11 @@ import {
   SEAT_DROP,
   SkierModel,
   SnowSpray,
-  type Nozzle,
   type SkierLook,
 } from './scene';
 import { loadWorldTerrain } from './terrainLoad';
 import {
+  buildingAt,
   cellIndex,
   cellSize,
   departures,
@@ -58,6 +60,7 @@ import {
   groundOf,
   heightAt,
   landingSpot,
+  outsideRing,
   paintWorld,
   pisteAt,
   playBbox,
@@ -135,6 +138,9 @@ function makeFlag(): THREE.Group {
   return g;
 }
 
+/** Direction du soleil (vers le soleil), repère three.js. */
+const SUN_DIR = new THREE.Vector3(-0.55, 0.62, 0.55).normalize();
+
 export class GameView {
   private active = false;
   private stale = true;
@@ -148,6 +154,8 @@ export class GameView {
   private renderer?: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(60, 1, 0.5, 14000);
+  private sun = new THREE.DirectionalLight('#fff3e2', 2.4);
+  private tracks = new SkiTracks();
   private decor = new THREE.Group();
   private look = loadLook();
   private model = new SkierModel(this.look);
@@ -180,8 +188,6 @@ export class GameView {
   private flag = makeFlag();
   private spray = new SnowSpray();
   /** La neige que crachent les canons proches. */
-  private plume = new SnowSpray(900, 0.5, 1.4);
-  private nozzles: Nozzle[] = [];
   /** Ce qu'on peut percuter : canons, pylônes (x, y, rayon). */
   private obstacles: [number, number, number][] = [];
 
@@ -213,9 +219,9 @@ export class GameView {
     private root: HTMLElement,
     private opts: GameOptions,
   ) {
-    this.scene.add(this.decor, this.model.root, this.model.ground, this.flag, this.spray.points, this.plume.points);
+    this.scene.add(this.decor, this.model.root, this.model.ground, this.flag, this.spray.points, this.tracks.mesh);
     this.flag.visible = false;
-    this.root.replaceChildren(this.stage, this.hud, this.pads, el('div', { class: 'game-board-row' }, this.boardBtn, this.skipBtn), this.toastEl, this.menu);
+    this.root.replaceChildren(this.stage, this.hud, this.mini, this.pads, el('div', { class: 'game-board-row' }, this.boardBtn, this.skipBtn), this.toastEl, this.menu);
     this.toastEl.hidden = true;
     this.chronoEl.hidden = true;
     this.boardBtn.hidden = true;
@@ -228,7 +234,13 @@ export class GameView {
       this.hudButtons(),
     );
     this.buildPads();
+    this.mini.addEventListener('click', () => {
+      this.miniBig = !this.miniBig;
+      this.mini.classList.toggle('big', this.miniBig);
+      if (this.world && this.skier) this.drawMinimap(this.world, this.skier, 0, true);
+    });
     this.hud.hidden = true;
+    this.mini.hidden = this.hud.hidden;
     this.pads.hidden = true;
     window.addEventListener('keydown', (e) => this.onKey(e, true));
     window.addEventListener('keyup', (e) => this.onKey(e, false));
@@ -316,6 +328,11 @@ export class GameView {
       const r = new THREE.WebGLRenderer({ antialias: !coarse(), powerPreference: 'high-performance' });
       r.setPixelRatio(Math.min(devicePixelRatio || 1, coarse() ? 1.5 : 2));
       r.outputColorSpace = THREE.SRGBColorSpace;
+      // Rendu plus naturel : neige blanche sans être brûlée, ombres douces portées par le soleil.
+      r.toneMapping = THREE.NeutralToneMapping;
+      r.toneMappingExposure = 1.0;
+      r.shadowMap.enabled = true;
+      r.shadowMap.type = coarse() ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
       this.stage.append(r.domElement);
       new ResizeObserver(() => this.resize()).observe(this.stage);
       this.renderer = r;
@@ -340,17 +357,17 @@ export class GameView {
     this.ride = undefined;
     this.carriers = new LiftCarriers(this.lines);
     const cannons = buildCannons(w);
-    this.nozzles = cannons.nozzles;
     this.obstacles = [
-      ...w.cannons.map((c): [number, number, number] => [c.x, c.y, c.kind === 'snow_lance' ? 0.6 : 1.1]),
+      ...w.cannons.map((c): [number, number, number] => [c.x, c.y, c.kind === 'snow_lance' ? 0.6 : 0.7]),
       ...this.lines.flatMap((l) => l.pylons.map((i): [number, number, number] => [l.pts[i][0], l.pts[i][1], l.type === 'tbar' ? 0.35 : 0.6])),
     ];
     this.decor.add(
       buildTerrain(w, tex, coarse() ? 3 : 2),
-      buildTrees(w, coarse() ? 18000 : 50000),
+      buildTrees(w, coarse() ? 18000 : 50000, !coarse()),
       buildLifts(w, this.lines),
-      buildBorders(w, coarse() ? 3 : 2, coarse() ? 3000 : 8000),
-      cannons.group,
+      buildBuildings(w),
+      buildPoles(w, coarse() ? 3 : 2, coarse() ? 4000 : 9000),
+      cannons,
       this.carriers.group,
     );
     this.resize();
@@ -373,11 +390,25 @@ export class GameView {
     this.sky.renderOrder = -1;
     this.scene.add(this.sky);
     this.scene.fog = new THREE.Fog('#dbe8f4', 1500, 7500);
-    this.scene.add(new THREE.HemisphereLight('#eef5ff', '#7d8ea6', 1.7));
-    const sun = new THREE.DirectionalLight('#fff4e0', 2.2);
+    // Ciel bleu au-dessus, reflet bleuté de la neige dans les ombres.
+    this.scene.add(new THREE.HemisphereLight('#e6f0ff', '#8796b0', 1.5));
+    const sun = this.sun;
     // Soleil d'hiver, au sud-ouest, assez bas : les reliefs se lisent bien.
-    sun.position.set(-0.55, 0.62, 0.55);
-    this.scene.add(sun);
+    sun.position.copy(SUN_DIR);
+    // Ombres portées autour du skieur (la zone d'ombre le suit).
+    sun.castShadow = true;
+    const size = coarse() ? 1024 : 2048;
+    sun.shadow.mapSize.set(size, size);
+    const cam = sun.shadow.camera;
+    cam.left = -45;
+    cam.right = 45;
+    cam.top = 45;
+    cam.bottom = -45;
+    cam.near = 10;
+    cam.far = 600;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.04;
+    this.scene.add(sun, sun.target);
   }
 
   private resize(): void {
@@ -392,6 +423,7 @@ export class GameView {
   private showLoading(msg: string): void {
     this.say(msg);
     this.hud.hidden = true;
+    this.mini.hidden = this.hud.hidden;
     this.pads.hidden = true;
     this.menu.hidden = false;
     this.menu.replaceChildren(
@@ -405,6 +437,7 @@ export class GameView {
     this.paused = true;
     this.keys.clear();
     this.hud.hidden = !this.playing;
+    this.mini.hidden = this.hud.hidden;
     this.pads.hidden = true;
     this.menu.hidden = false;
     this.saveProgress();
@@ -488,57 +521,14 @@ export class GameView {
   /** La carte du domaine (relief ombré, pistes, forêts, remontées) : un toucher fait partir de là. */
   private mapImage?: { w: World; img: ImageData; scale: number };
   private freeMap(w: World): HTMLElement {
-    const longSide = 560;
-    if (this.mapImage?.w !== w) {
-      const scale = Math.min(1, longSide / Math.max(w.cols, w.rows));
-      const W = Math.max(1, Math.round(w.cols * scale));
-      const H = Math.max(1, Math.round(w.rows * scale));
-      const img = new ImageData(W, H);
-      const tints = w.pistes.map((p) => {
-        const n = parseInt(pisteColor(p.kind).slice(1), 16);
-        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-      });
-      for (let py = 0; py < H; py++)
-        for (let px = 0; px < W; px++) {
-          const c = Math.min(w.cols - 2, Math.floor(px / scale));
-          const r = Math.min(w.rows - 2, Math.floor(py / scale));
-          const i = r * w.cols + c;
-          // Ombrage : lumière du nord-ouest.
-          const dx = (w.h[i + 1] - w.h[i]) / w.cell;
-          const dy = (w.h[i + w.cols] - w.h[i]) / w.cell;
-          const light = Math.max(0.55, Math.min(1.08, 0.9 - dx * 0.9 + dy * 0.9));
-          let col = [238, 243, 250];
-          if (w.piste[i]) {
-            const t = tints[w.piste[i] - 1];
-            col = [t[0] * 0.55 + 255 * 0.45, t[1] * 0.55 + 255 * 0.45, t[2] * 0.55 + 255 * 0.45];
-          } else if (w.surf[i] === FOREST) col = [150, 178, 160];
-          const k = (py * W + px) * 4;
-          img.data[k] = Math.min(255, col[0] * light);
-          img.data[k + 1] = Math.min(255, col[1] * light);
-          img.data[k + 2] = Math.min(255, col[2] * light);
-          img.data[k + 3] = 255;
-        }
-      this.mapImage = { w, img, scale };
-    }
-    const { img, scale } = this.mapImage;
-    const canvas = el('canvas', { class: 'game-map', width: String(img.width), height: String(img.height) }) as HTMLCanvasElement;
+    if (this.mapImage?.w !== w) this.freeMapImage(w);
+    const base = this.mapBase(w);
+    const { scale } = this.mapImage!;
+    const canvas = el('canvas', { class: 'game-map', width: String(base.width), height: String(base.height) }) as HTMLCanvasElement;
     const ctx = canvas.getContext('2d');
     const toPx = (x: number, y: number): [number, number] => [((x - w.west) / w.cell) * scale, ((w.north - y) / w.cell) * scale];
     if (ctx) {
-      ctx.putImageData(img, 0, 0);
-      ctx.strokeStyle = '#2a2e33';
-      ctx.lineWidth = 1.5;
-      for (const l of this.lines) {
-        ctx.beginPath();
-        l.pts.forEach(([x, y], k) => (k ? ctx.lineTo(...toPx(x, y)) : ctx.moveTo(...toPx(x, y))));
-        ctx.stroke();
-      }
-      // Les canons à neige : de petits points bleus.
-      ctx.fillStyle = '#0288d1';
-      for (const c of w.cannons) {
-        const [px, py] = toPx(c.x, c.y);
-        ctx.fillRect(px - 1, py - 1, 2.2, 2.2);
-      }
+      ctx.drawImage(base, 0, 0);
       if (this.skier && this.playing) {
         const [px, py] = toPx(this.skier.x, this.skier.y);
         ctx.fillStyle = '#d62828';
@@ -560,6 +550,138 @@ export class GameView {
       this.go({ label: 'Ski libre', type: 'piste', kind: '', x, y, alt: heightAt(w, x, y) });
     });
     return canvas;
+  }
+
+  /** L'image du relief ombré, des pistes et des forêts. */
+  private freeMapImage(w: World): void {
+    const longSide = 1100;
+    const scale = Math.min(1, longSide / Math.max(w.cols, w.rows));
+    const W = Math.max(1, Math.round(w.cols * scale));
+    const H = Math.max(1, Math.round(w.rows * scale));
+    const img = new ImageData(W, H);
+    const tints = w.pistes.map((p) => {
+      const n = parseInt(pisteColor(p.kind).slice(1), 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    });
+    for (let py = 0; py < H; py++)
+      for (let px = 0; px < W; px++) {
+        const c = Math.min(w.cols - 2, Math.floor(px / scale));
+        const r = Math.min(w.rows - 2, Math.floor(py / scale));
+        const i = r * w.cols + c;
+        // Ombrage : lumière du nord-ouest.
+        const dx = (w.h[i + 1] - w.h[i]) / w.cell;
+        const dy = (w.h[i + w.cols] - w.h[i]) / w.cell;
+        const light = Math.max(0.55, Math.min(1.08, 0.9 - dx * 0.9 + dy * 0.9));
+        let col = [238, 243, 250];
+        if (w.piste[i]) {
+          const t = tints[w.piste[i] - 1];
+          col = [t[0] * 0.55 + 255 * 0.45, t[1] * 0.55 + 255 * 0.45, t[2] * 0.55 + 255 * 0.45];
+        } else if (w.surf[i] === FOREST) col = [150, 178, 160];
+        const k = (py * W + px) * 4;
+        img.data[k] = Math.min(255, col[0] * light);
+        img.data[k + 1] = Math.min(255, col[1] * light);
+        img.data[k + 2] = Math.min(255, col[2] * light);
+        img.data[k + 3] = 255;
+      }
+    this.mapImage = { w, img, scale };
+  }
+
+  /** Le fond de carte (relief, pistes, forêts, remontées, canons), dessiné une fois. */
+  private baseCanvas?: { w: World; canvas: HTMLCanvasElement };
+  private mapBase(w: World): HTMLCanvasElement {
+    if (this.baseCanvas?.w === w) return this.baseCanvas.canvas;
+    if (this.mapImage?.w !== w) this.freeMapImage(w);
+    const { img, scale } = this.mapImage!;
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext('2d');
+    const toPx = (x: number, y: number): [number, number] => [((x - w.west) / w.cell) * scale, ((w.north - y) / w.cell) * scale];
+    if (ctx) {
+      ctx.putImageData(img, 0, 0);
+      ctx.strokeStyle = '#2a2e33';
+      ctx.lineWidth = 1.5;
+      for (const l of this.lines) {
+        ctx.beginPath();
+        l.pts.forEach(([x, y], k) => (k ? ctx.lineTo(...toPx(x, y)) : ctx.moveTo(...toPx(x, y))));
+        ctx.stroke();
+      }
+      // Les canons à neige : de petits points bleus.
+      ctx.fillStyle = '#0288d1';
+      for (const c of w.cannons) {
+        const [px, py] = toPx(c.x, c.y);
+        ctx.fillRect(px - 0.8, py - 0.8, 1.8, 1.8);
+      }
+      // Les bâtiments.
+      ctx.fillStyle = '#8d7b6a';
+      for (const b of w.buildings) {
+        ctx.beginPath();
+        b.ring.forEach(([x, y], k) => (k ? ctx.lineTo(...toPx(x, y)) : ctx.moveTo(...toPx(x, y))));
+        ctx.fill();
+      }
+    }
+    this.baseCanvas = { w, canvas };
+    return canvas;
+  }
+
+  /** Le petit plan des pistes en jeu : autour du skieur (ou tout le domaine si on l'agrandit). */
+  private mini = el('canvas', { class: 'game-minimap', 'aria-label': 'Plan des pistes (toucher pour agrandir)' }) as HTMLCanvasElement;
+  private miniBig = false;
+  private miniClock = 0;
+  private drawMinimap(w: World, s: Skier, dt: number, force = false): void {
+    this.miniClock += dt;
+    if (!force && this.miniClock < 0.15) return;
+    this.miniClock = 0;
+    const c = this.mini;
+    const ratio = Math.min(2, devicePixelRatio || 1);
+    const cssW = c.clientWidth || 150;
+    const cssH = c.clientHeight || 150;
+    if (c.width !== Math.round(cssW * ratio) || c.height !== Math.round(cssH * ratio)) {
+      c.width = Math.round(cssW * ratio);
+      c.height = Math.round(cssH * ratio);
+    }
+    const ctx = c.getContext('2d');
+    if (!ctx || !this.mapImage) return;
+    const base = this.mapBase(w);
+    const { scale } = this.mapImage;
+    const W = c.width;
+    const H = c.height;
+    ctx.fillStyle = '#e9eef5';
+    ctx.fillRect(0, 0, W, H);
+    const sx = ((s.x - w.west) / w.cell) * scale;
+    const sy = ((w.north - s.y) / w.cell) * scale;
+    // Échelle : en petit, environ 1,4 km de large autour du skieur ; en grand, tout le domaine.
+    const k = this.miniBig ? Math.min(W / base.width, H / base.height) : W / ((1400 / w.cell) * scale);
+    const ox = this.miniBig ? (W - base.width * k) / 2 : W / 2 - sx * k;
+    const oy = this.miniBig ? (H - base.height * k) / 2 : H / 2 - sy * k;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(base, ox, oy, base.width * k, base.height * k);
+    // Le skieur : une flèche rouge dans sa direction.
+    const px = ox + sx * k;
+    const py = oy + sy * k;
+    const r = 7 * ratio;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(s.heading);
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 1.3);
+    ctx.lineTo(r * 0.85, r);
+    ctx.lineTo(0, r * 0.45);
+    ctx.lineTo(-r * 0.85, r);
+    ctx.closePath();
+    ctx.fillStyle = '#d62828';
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2 * ratio;
+    ctx.stroke();
+    ctx.fill();
+    ctx.restore();
+    // Le nord.
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillRect(W - 18 * ratio, 4 * ratio, 14 * ratio, 16 * ratio);
+    ctx.fillStyle = '#1d2a44';
+    ctx.font = `bold ${11 * ratio}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('N', W - 11 * ratio, 16 * ratio);
   }
 
   private challengesTab(): HTMLElement {
@@ -702,6 +824,7 @@ export class GameView {
     if (!w) return;
     const ground = groundOf(w);
     this.start = d;
+    this.tracks.clear();
     this.chrono = chrono ? { c: chrono, t: 0, started: false } : undefined;
     this.chronoEl.hidden = !chrono;
     this.flag.visible = !!chrono;
@@ -727,6 +850,7 @@ export class GameView {
     if (!this.skier) return;
     this.menu.hidden = true;
     this.hud.hidden = false;
+    this.mini.hidden = this.hud.hidden;
     this.pads.hidden = !coarse() || !!this.ride;
     this.paused = false;
     this.last = performance.now();
@@ -865,20 +989,35 @@ export class GameView {
         this.hitObstacle(this.skier);
       }
       this.drawSkier(w, this.skier, inp);
+      const sk = this.skier;
+      if (sk.air || sk.fallen || sk.speed < 0.8) this.tracks.lift();
+      else this.tracks.add(w, coarse() ? 3 : 2, sk.x, sk.y, sk.heading, this.look.board);
       if (!this.paused) this.placeCamera(false, dt);
       this.updateHud(w, this.skier);
+      this.drawMinimap(w, this.skier, dt);
       this.updateBoard(this.skier);
     } else this.orbitCamera(w, dt);
     this.carriers?.update(this.liftClock, this.ride);
     this.spray.update(dt);
-    this.snowmaking(dt);
-    this.plume.update(dt);
     const inCabin = !!this.ride && this.lines[this.ride.lift]?.type === 'cabin';
     this.model.root.visible = this.playing && !inCabin;
     this.model.ground.visible = this.playing && !inCabin;
     if (this.sky) this.sky.position.copy(this.camera.position);
+    this.followSun();
     this.renderer.render(this.scene, this.camera);
   };
+
+  /** La zone des ombres suit le skieur (ou, sans skieur, le point regardé par la caméra). */
+  private followSun(): void {
+    const t = this.playing ? this.model.root.position : this.camera.position;
+    // Calé sur une grille de texels pour que les ombres ne scintillent pas.
+    const snap = 90 / this.sun.shadow.mapSize.x;
+    const x = Math.round(t.x / snap) * snap;
+    const z = Math.round(t.z / snap) * snap;
+    this.sun.target.position.set(x, t.y, z);
+    this.sun.position.set(x, t.y, z).addScaledVector(SUN_DIR, 300);
+    this.sun.target.updateMatrixWorld();
+  }
 
   private drawSkier(w: World, s: Skier, inp: Input): void {
     const gz = heightAt(w, s.x, s.y);
@@ -919,6 +1058,20 @@ export class GameView {
   /** Percuter un canon ou un pylône : on tombe (ou on s'arrête net, si on allait doucement). */
   private hitObstacle(s: Skier): void {
     if (s.air || s.fallen) return;
+    const house = this.world && buildingAt(this.world, s.x, s.y);
+    if (house) {
+      [s.x, s.y] = outsideRing(house.ring, s.x, s.y);
+      if (s.speed > 5) {
+        s.fallen = FALL_TIME;
+        s.speed *= 0.15;
+        s.side = 0;
+        this.toast('Aïe ! Attention aux bâtiments.');
+      } else {
+        s.speed = 0;
+        s.side = 0;
+      }
+      return;
+    }
     for (const [x, y, r] of this.obstacles) {
       const dx = s.x - x;
       const dy = s.y - y;
@@ -937,23 +1090,6 @@ export class GameView {
         s.side = 0;
       }
       return;
-    }
-  }
-
-  /** Les canons proches du skieur soufflent de la neige. */
-  private plumeClock = 0;
-  private snowmaking(dt: number): void {
-    const s = this.skier;
-    if (!s || !this.nozzles.length || this.paused) return;
-    this.plumeClock += dt;
-    if (this.plumeClock < 1 / 30) return;
-    this.plumeClock = 0;
-    let n = 0;
-    for (const c of this.nozzles) {
-      if (Math.abs(c.x - s.x) > 220 || Math.abs(c.y - s.y) > 220) continue;
-      const v = 9;
-      this.plume.emit(3, c.x, c.y, c.z, Math.sin(c.heading) * v, Math.cos(c.heading) * v, 2.5);
-      if (++n >= 8) break;
     }
   }
 
@@ -1259,7 +1395,7 @@ export class GameView {
   }
 
   /** Pour les essais automatiques. */
-  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number; lifts: { name: string; type: string; bottom: number[] }[]; ride?: Ride; near: number; progress: Progress; challenges: number; cannons: number; cannon?: { x: number; y: number }; chrono?: { key: string; t: number } } {
+  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number; lifts: { name: string; type: string; bottom: number[] }[]; ride?: Ride; near: number; progress: Progress; challenges: number; cannons: number; cannon?: { x: number; y: number }; lance?: { x: number; y: number }; buildings: number; chrono?: { key: string; t: number } } {
     return {
       playing: this.playing,
       skier: this.skier,
@@ -1271,7 +1407,9 @@ export class GameView {
       progress: this.progress,
       challenges: this.chList.length,
       cannons: this.world?.cannons.length ?? 0,
-      cannon: this.world?.cannons.find((c) => c.kind === 'snow_lance') ?? this.world?.cannons[0],
+      cannon: this.world?.cannons.find((c) => c.kind === 'snow_cannon'),
+      lance: this.world?.cannons.find((c) => c.kind === 'snow_lance'),
+      buildings: this.world?.buildings.length ?? 0,
       chrono: this.chrono ? { key: this.chrono.c.key, t: this.chrono.t } : undefined,
     };
   }

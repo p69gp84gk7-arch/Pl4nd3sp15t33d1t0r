@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { advanceRide, arrival, boardable, cableAt, cableProfile, carriersAt, liftLines, liftSpec } from '../src/game/lifts';
 import { challenges, Discovery, discoverable, formatDistance, formatTime, medalFor, newAchievements, parseProgress, pisteKey, statsOf, trickName, trickPoints } from '../src/game/progress';
 import { downhill, judge, SKI, SNOWBOARD, SPIN_RATE, startSkier, step, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
-import { meshHeight } from '../src/game/scene';
+import { meshHeight, polePositions } from '../src/game/scene';
 import {
   borderPieces,
+  buildingAt,
+  cannonNumber,
+  outsideRing,
   cellCenter,
   cellSize,
   departures,
@@ -302,6 +305,83 @@ describe('jeu : le domaine', () => {
     expect(w.cannons[0]).toMatchObject({ kind: 'snow_lance', height: 9 });
     expect(w.cannons[0].x).toBeCloseTo(10, 0);
     expect(w.cannons[1]).toMatchObject({ kind: 'snow_cannon', height: 4 });
+  });
+
+  it('perches partout, ventilateurs pour les numéros du domaine', () => {
+    expect(cannonNumber('57')).toBe(57);
+    expect(cannonNumber('BP179')).toBe(179);
+    expect(cannonNumber('record')).toBeUndefined();
+    const src: GameSource = {
+      area: [...ll(-500, -500), ...ll(500, 500)] as [number, number, number, number],
+      pistes: [],
+      lifts: [],
+      forests: [],
+      cannons: [
+        { coord: ll(0, 0), kind: 'snow_cannon', height: 3, name: '12' },
+        { coord: ll(10, 0), kind: 'snow_cannon', height: 3, name: '57' },
+        { coord: ll(20, 0), kind: 'snow_lance', name: 'BP179' },
+        { coord: ll(30, 0), kind: 'snow_lance', height: 7, name: '221' },
+        { coord: ll(40, 0), kind: 'snow_lance', height: 7, name: '13' },
+      ],
+    };
+    const w = emptyWorld(frame, [-480, -480, 480, 480], 4);
+    paintWorld(w, src);
+    expect(w.cannons.map((c) => [c.num, c.kind, c.height])).toEqual([
+      [12, 'snow_lance', 9],
+      [57, 'snow_cannon', 3],
+      [179, 'snow_cannon', 4],
+      [221, 'snow_cannon', 4],
+      [13, 'snow_lance', 7],
+    ]);
+  });
+
+  it('les bâtiments de l’Éditeur : à leur hauteur, sans sapins dedans, et l’on ne passe pas au travers', () => {
+    const src: GameSource = {
+      area: [...ll(-500, -500), ...ll(500, 500)] as [number, number, number, number],
+      pistes: [],
+      lifts: [],
+      forests: [square(-200, -200, 200, 200)],
+      buildings: [{ ring: square(-10, -10, 10, 10)[0] }, { ring: square(50, 50, 60, 70)[0], height: 14 }],
+    };
+    const w = emptyWorld(frame, [-480, -480, 480, 480], 4);
+    paintWorld(w, src);
+    expect(w.buildings.map((b) => b.height)).toEqual([8, 14]);
+    expect(groundOf(w).surface(0, 0)).not.toBe('forest');
+    expect(groundOf(w).surface(100, -100)).toBe('forest');
+    expect(buildingAt(w, 2, 3)).toBe(w.buildings[0]);
+    expect(buildingAt(w, 30, 3)).toBeUndefined();
+    const [x, y] = outsideRing(w.buildings[0].ring, 8, 1);
+    expect(buildingAt(w, x, y)).toBeUndefined();
+    expect(x).toBeCloseTo(10.5, 1);
+  });
+
+  it('les jalons : au bord extérieur, jamais entre deux pistes voisines, haut orange à droite', () => {
+    // Deux pistes séparées de 6 m de neige : elles se skient comme une seule.
+    const src: GameSource = {
+      area: [...ll(-500, -500), ...ll(500, 500)] as [number, number, number, number],
+      pistes: [
+        { name: 'Ouest', kind: 'bleue', areas: [square(-100, -200, 0, 200)], lines: [] },
+        { name: 'Est', kind: 'rouge', areas: [square(6, -200, 80, 200)], lines: [] },
+      ],
+      lifts: [],
+      forests: [],
+    };
+    const w = emptyWorld(frame, [-480, -480, 480, 480], 4);
+    // Pente vers le sud.
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 2000 - r * 2;
+    paintWorld(w, src);
+    const poles = polePositions(w).filter((p) => Math.abs(p.y) < 150);
+    expect(poles.length).toBeGreaterThan(10);
+    // Aucun jalon dans l'espace entre les deux pistes, ni sur une piste.
+    expect(poles.some((p) => p.x > -10 && p.x < 16)).toBe(false);
+    expect(poles.some((p) => pisteAt(w, p.x, p.y))).toBe(false);
+    // En descendant vers le sud, la droite est à l'ouest.
+    const west = poles.filter((p) => p.x < -90);
+    const east = poles.filter((p) => p.x > 70);
+    expect(west.length).toBeGreaterThan(4);
+    expect(east.length).toBeGreaterThan(4);
+    expect(west.every((p) => p.right)).toBe(true);
+    expect(east.every((p) => !p.right)).toBe(true);
   });
 
   it('les bordures ne se croisent pas : seul le bord du domaine skiable est dessiné', () => {

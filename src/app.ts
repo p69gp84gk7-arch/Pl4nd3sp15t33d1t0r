@@ -1009,10 +1009,20 @@ function gameSource(): GameSource | undefined {
       .filter((f) => f.properties.layer === 'forest' && !isClearing(f))
       .flatMap((f) => (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [])),
     cannons: fc.features.flatMap((f) => {
-      const { layer, kind, height } = f.properties;
+      const { layer, kind, height, name, ref } = f.properties;
       if (layer !== 'equipment' || (kind !== 'snow_cannon' && kind !== 'snow_lance') || f.geometry.type !== 'Point') return [];
-      return [{ coord: f.geometry.coordinates, kind, height: typeof height === 'number' ? height : undefined }];
+      // Le numéro du canon (« 57 ») est gardé à part ; sinon dans son nom (« BP179 »).
+      const label = ref !== undefined && ref !== '' ? String(ref) : typeof name === 'string' ? name : undefined;
+      return [{ coord: f.geometry.coordinates, kind, height: typeof height === 'number' ? height : undefined, name: label }];
     }),
+    // Les bâtiments de l'Éditeur, avec leur hauteur.
+    buildings: fc.features
+      .filter((f) => f.properties.layer === 'buildings')
+      .flatMap((f) => {
+        const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+        const h = Number(f.properties.height);
+        return polys.map((p) => ({ ring: p[0], ...(h > 0 ? { height: h } : {}) }));
+      }),
   };
 }
 const game = new GameView(document.getElementById('game')!, { source: gameSource, stationId: () => station.id });

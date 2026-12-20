@@ -36,8 +36,28 @@ export interface GameSource {
   /** Forêts du plan (polygones). */
   forests: Position[][][];
   /** Canons à neige (perches « snow_lance » ou canons ventilateurs « snow_cannon »), hauteur en m si connue. */
-  cannons?: { coord: Position; kind: string; height?: number }[];
+  cannons?: { coord: Position; kind: string; height?: number; name?: string }[];
+  /** Bâtiments de l'Éditeur : contour et hauteur (m) si connue. */
+  buildings?: { ring: Position[]; height?: number }[];
 }
+
+/**
+ * Numéros des enneigeurs ventilateurs du domaine (type TR8) ; tous les autres canons sont des
+ * perches.
+ */
+export const FAN_GUNS = new Set([2, 7, 32, 33, 50, 57, 92, 120, 121, 179, 221]);
+
+/** Numéro d'un canon d'après son nom (« 57 », « BP179 »…), s'il en a un. */
+export function cannonNumber(name: string | undefined): number | undefined {
+  const m = /\d+/.exec(name ?? '');
+  return m ? Number(m[0]) : undefined;
+}
+
+/** Hauteur par défaut : perche de 9 m, ventilateur sur mât de 4 m. */
+const CANNON_HEIGHT = { snow_lance: 9, snow_cannon: 4 };
+
+/** Hauteur d'un bâtiment sans hauteur connue (comme dans l'Éditeur). */
+export const BUILDING_HEIGHT = 8;
 
 const EARTH = 6378137;
 const RAD = Math.PI / 180;
@@ -102,7 +122,9 @@ export interface World {
   pistes: { name: string; kind: string }[];
   lifts: { name: string; kind: string; pts: [number, number][] }[];
   /** Canons à neige (m, repère local). */
-  cannons: { x: number; y: number; kind: string; height: number }[];
+  cannons: { x: number; y: number; kind: string; height: number; num?: number }[];
+  /** Bâtiments (contour en m, hauteur en m). */
+  buildings: { ring: [number, number][]; height: number }[];
   /** Les bordures des pistes (contours des zones, en mètres) : `piste` = numéro + 1 dans `pistes`. */
   borders: { piste: number; ring: [number, number][]; open?: boolean }[];
 }
@@ -125,6 +147,7 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     pistes: [],
     lifts: [],
     cannons: [],
+    buildings: [],
     borders: [],
   };
 }
@@ -303,8 +326,22 @@ export function paintWorld(w: World, src: GameSource): void {
   w.cannons = (src.cannons ?? []).flatMap((c) => {
     const [x, y] = frame.toLocal(c.coord[0], c.coord[1]);
     if (x < W || x > E || y < S || y > N) return [];
-    const lance = c.kind === 'snow_lance';
-    return [{ x, y, kind: lance ? 'snow_lance' : 'snow_cannon', height: c.height && c.height > 0 ? c.height : lance ? 9 : 3 }];
+    // Sur le domaine, le numéro du canon dit si c'est une perche ou un ventilateur.
+    const num = cannonNumber(c.name);
+    const kind = num !== undefined ? (FAN_GUNS.has(num) ? 'snow_cannon' : 'snow_lance') : c.kind === 'snow_lance' ? 'snow_lance' : 'snow_cannon';
+    // La hauteur notée ne vaut que pour le type noté.
+    const height = c.kind === kind && c.height && c.height > 0 ? c.height : CANNON_HEIGHT[kind];
+    return [{ x, y, kind, height, ...(num !== undefined ? { num } : {}) }];
+  });
+  w.buildings = (src.buildings ?? []).flatMap((b) => {
+    if (b.ring.length < 3) return [];
+    const ring = local(b.ring);
+    if (!ring.some(([x, y]) => x >= W && x <= E && y >= S && y <= N)) return [];
+    // Pas de sapins dans un bâtiment.
+    fillPolygon(w, [ring], (i) => {
+      if (w.surf[i] === FOREST) w.surf[i] = SNOW;
+    });
+    return [{ ring, height: b.height && b.height > 0 ? Math.min(60, b.height) : BUILDING_HEIGHT }];
   });
 }
 
@@ -327,6 +364,9 @@ export function densify(ring: [number, number][], step: number, open = false): [
  * bordure de l'une passerait au milieu de l'autre : elle est cachée, pour ne pas se perdre
  * dans des lignes qui se croisent.
  */
+/** Distances regardées de part et d'autre d'une bordure (en multiples de la sonde, ~3 à 10 m). */
+const GAP_STEPS = [1, 2, 3.4];
+
 export function borderPieces(w: World, step = 3): { piste: number; pts: [number, number][] }[] {
   const out: { piste: number; pts: [number, number][] }[] = [];
   const probe = Math.max(3, w.cell * 0.8);
@@ -347,7 +387,10 @@ export function borderPieces(w: World, step = 3): { piste: number; pts: [number,
       const d = Math.hypot(dx, dy) || 1;
       const nx = (dy / d) * probe;
       const ny = (-dx / d) * probe;
-      return !(onPiste(p[0] + nx, p[1] + ny) && onPiste(p[0] - nx, p[1] - ny));
+      // Une piste juste à côté (quelques mètres de neige entre deux zones) compte comme la même :
+      // on ne plante pas de jalons au milieu de ce qui se skie comme une seule piste.
+      const side = (s: number) => GAP_STEPS.some((k) => onPiste(p[0] + nx * k * s, p[1] + ny * k * s));
+      return !(side(1) && side(-1));
     });
     if (show.every(Boolean)) {
       out.push({ piste: b.piste, pts: open ? pts : [...pts, pts[0]] });
@@ -556,4 +599,47 @@ export function playBbox(frame: Frame, src: GameSource, margin = 600): Bbox {
 /** Taille des cases : 4 m, ou plus grand pour ne pas dépasser `max` cases sur le grand côté. */
 export function cellSize(b: Bbox, max = 1100, min = 4): number {
   return Math.max(min, Math.max(b[2] - b[0], b[3] - b[1]) / max);
+}
+
+/** Le point est-il dans ce contour (règle pair-impair) ? */
+export function inRing(ring: [number, number][], x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Le bâtiment où se trouve ce point, s'il y en a un. */
+export function buildingAt(w: World, x: number, y: number): World['buildings'][number] | undefined {
+  return w.buildings.find((b) => inRing(b.ring, x, y));
+}
+
+/** Le point le plus proche juste à l'extérieur d'un contour (à `margin` m du mur). */
+export function outsideRing(ring: [number, number][], x: number, y: number, margin = 0.5): [number, number] {
+  let best: [number, number] = [x, y];
+  let bestD = Infinity;
+  let normal: [number, number] = [0, 0];
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[j];
+    const [bx, by] = ring[i];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+    const px = ax + dx * t;
+    const py = ay + dy * t;
+    const d = Math.hypot(x - px, y - py);
+    if (d < bestD) {
+      bestD = d;
+      best = [px, py];
+      const l = Math.sqrt(len2);
+      normal = [dy / l, -dx / l];
+    }
+  }
+  // La normale qui sort du bâtiment.
+  const out = inRing(ring, best[0] + normal[0] * 0.01, best[1] + normal[1] * 0.01) ? [-normal[0], -normal[1]] : normal;
+  return [best[0] + out[0] * margin, best[1] + out[1] * margin];
 }
