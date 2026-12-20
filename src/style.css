@@ -3633,3 +3633,230 @@ body.mode-game #map {
     bottom: 24px;
   }
 }
+.game-hud-mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0 auto;
+  max-width: 50%;
+  min-width: 0;
+}
+.game-hud-mid .game-where {
+  max-width: 100%;
+  margin: 0;
+}
+.game-chrono {
+  background: rgba(17, 24, 39, 0.82);
+  color: #fff;
+  border-radius: 10px;
+  padding: 6px 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.game-toast {
+  position: absolute;
+  left: 50%;
+  top: 120px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  background: rgba(17, 24, 39, 0.85);
+  color: #fff;
+  border-radius: 12px;
+  padding: 10px 16px;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+.game-toast.big {
+  background: rgba(31, 111, 209, 0.92);
+  font-size: 17px;
+}
+.game-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 12px 0 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.game-tabs button {
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.game-tabs button.on {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.game-chs {
+  grid-template-columns: 1fr;
+}
+.game-ch span small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.game-medal {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.game-medal.or {
+  color: #b8860b;
+  font-weight: 700;
+}
+.game-medal.argent {
+  color: #6b7280;
+  font-weight: 700;
+}
+.game-medal.bronze {
+  color: #a0522d;
+  font-weight: 700;
+}
+.game-big {
+  font-size: 17px;
+  font-weight: 600;
+  margin: 4px 0 8px;
+}
+.game-bar {
+  height: 10px;
+  border-radius: 5px;
+  background: #e5ebf2;
+  overflow: hidden;
+}
+.game-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #2e9e44, #1f6fd1);
+}
+.game-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 4px 10px;
+}
+.game-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  min-width: 0;
+}
+.game-list li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.game-list li.on {
+  color: var(--ink);
+  font-weight: 600;
+}
+.game-list li:not(.on) .game-dot {
+  opacity: 0.35;
+}
+.game-ach li.on svg {
+  color: #e0a800;
+  fill: #ffd54a;
+}
+.game-star-off {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid #c5ced8;
+  flex: none;
+}
+.game-seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 4px 0 12px;
+}
+.game-seg button {
+  border: none;
+  background: #fff;
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 18px;
+  cursor: pointer;
+}
+.game-seg button.on {
+  background: var(--accent);
+  color: #fff;
+}
+.game-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+}
+.game-swatch-row > span {
+  width: 80px;
+  flex: none;
+  font-weight: 600;
+}
+.game-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.game-swatches button {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+.game-swatches button.on {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.game-map {
+  display: block;
+  width: 100%;
+  max-height: 46vh;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  cursor: crosshair;
+  margin-bottom: 6px;
+  touch-action: manipulation;
+}
+.game-pad-group {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.game-pad.jump {
+  width: 96px;
+  height: 96px;
+  background: rgba(255, 236, 179, 0.7);
+}
+@media (max-width: 640px) {
+  .game-pad.jump {
+    width: 80px;
+    height: 80px;
+  }
+  .game-pad.left,
+  .game-pad.right {
+    width: 74px !important;
+    height: 74px !important;
+  }
+  .game-pad.push,
+  .game-pad.brake {
+    width: 62px;
+    height: 62px;
+  }
+  .game-pad-group {
+    gap: 6px;
+  }
+}

@@ -54,16 +54,38 @@ source brut, qu'il ne sait pas lire.)
 
 L'onglet **Jeu** fait descendre un skieur en 3D sur le **vrai relief** de la station (LiDAR
 de l'IGN), entre les **vraies bordures des pistes** (les zones de pistes du plan, par exemple
-importées d'un KMZ Google Earth ; sinon une bande d'une trentaine de mètres autour du tracé).
+importées d'un KMZ Google Earth). Une piste qui a ses bordures n'est que ses bordures (son tracé
+ne déborde pas) ; une piste sans bordures prend une bande d'une trentaine de mètres autour de son
+tracé. Dans la piste, la neige est damée et blanche ; seule la **bordure** est colorée : une ligne
+fine à la couleur de la piste, posée sur la neige le long du vrai contour (ou des deux côtés de la
+bande), avec des **jalons** plantés tous les 30 m environ.
 
 - **Départs** : au début, la caméra tourne au-dessus du domaine et une liste propose de partir
   du **haut d'une remontée** ou du **haut d'une piste**, de la plus haute à la plus basse.
-- **Hors-piste permis** : on peut sortir des pistes, mais la **poudreuse** freine, et la
-  **forêt** (là où l'IGN mesure des arbres, ou les forêts du plan) freine beaucoup.
-- **Sapins** à leur vraie hauteur, rochers dans les pentes très raides. Les bosses et les
-  ruptures de pente font **décoller**.
+- **Ski libre sur tout le domaine** : une carte du domaine (relief, pistes, forêts, remontées)
+  est en haut de l'onglet Départs ; on la touche pour partir de n'importe où. Le hors-piste est
+  permis : la **poudreuse** et la **forêt** freinent un peu plus que la piste damée.
+- **La glisse** : dans un virage, la trace suit en partie les skis (on « coupe ») et le reste
+  **dérape**, ce qui freine ; les carres finissent par accrocher, mieux sur piste damée qu'en
+  poudreuse. En traversée, on glisse un peu vers le bas. Freiner met les skis en travers. La
+  neige gicle dans les virages appuyés et les freinages.
+- **Sauts et figures** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche
+  pour sauter. En l'air, **gauche / droite** font tourner sur soi (180, 360, 540…), **accélérer**
+  fait un salto avant et **freiner** un salto arrière. À la réception, la figure est jugée : bien
+  reçue (skis dans le sens de la marche ou à l'envers), elle rapporte des points ; de travers,
+  c'est la chute. Les bosses et les ruptures de pente font aussi décoller.
+- **Sapins** à leur vraie hauteur, rochers dans les pentes très raides.
 - **Les remontées tournent** : sièges des télésièges, cabines, perches des téléskis avancent
-  sur leurs câbles, et les grandes roues des gares tournent.
+  sur leurs câbles, et les grandes roues des gares tournent. Elles sont détaillées :
+  - le **câble** est bas dans les gares et porté par des **pylônes** posés là où le relief
+    l'exige, avec une légère flèche entre deux pylônes ;
+  - les pylônes ont leur socle, leur traverse, leurs balanciers à galets, une échelle et une
+    passerelle ;
+  - les **gares** ont un quai, des poteaux, un toit au-dessus de la grande roue et la cabane du
+    conducteur (une gare vitrée pour la télécabine) ;
+  - les **sièges** ont une pince, une suspente, une assise, un dossier, des accoudoirs et un
+    garde-corps ; les **cabines** ont un toit arrondi et des vitres tout autour ; les **perches**
+    ont un enrouleur et leur archet.
 - **Prendre une remontée** : en arrivant doucement près du départ d'une remontée, un bouton
   **Monter : Télésiège …** apparaît (touche **E** ou **Entrée** au clavier). On s'assoit sur
   le télésiège, on se fait tirer par la perche du téléski, ou on monte en cabine. Pendant la
@@ -72,18 +94,40 @@ importées d'un KMZ Google Earth ; sinon une bande d'une trentaine de mètres au
 - **À l'écran** : la vitesse, l'altitude, et la piste où l'on est (sa couleur et son nom),
   ou « Hors-piste » / « Forêt ».
 - **Commandes** :
-  - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↓** (ou **S**, **Espace**)
-    pour freiner, **↑** (ou **Z**) pour pousser sur les bâtons à l'arrêt ou se mettre en
-    boule une fois lancé, **E** pour prendre une remontée, **R** pour repartir du même
-    départ, **Échap** pour le menu ;
-  - sur tablette et téléphone : de gros boutons en bas de l'écran (**Gauche**, **Droite**,
-    **Pousser**, **Freiner**), qu'on peut tenir à plusieurs doigts.
+  - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↑** (ou **Z**) pour
+    **accélérer** (pousser sur les bâtons, puis se mettre en boule une fois lancé), **↓** (ou
+    **S**) pour freiner, **Espace** pour sauter, **E** pour prendre une remontée, **R** pour
+    repartir du même départ, **Échap** pour le menu ;
+  - sur tablette et téléphone : de gros boutons en bas de l'écran, **Gauche** et **Droite**
+    sous le pouce gauche, **Accélérer**, **Freiner** et **Sauter** sous le pouce droit ; on
+    peut en tenir plusieurs à la fois ;
+  - à la **manette** : stick gauche (ou croix) pour tourner, **A** pour sauter, gâchette
+    droite pour accélérer, gâchette gauche pour freiner, **X** ou **Y** pour prendre une
+    remontée, **Start** pour le menu.
+- Plus on va vite, plus l'angle de vue de la caméra s'ouvre.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
 
-À venir : le choix entre skis et snowboard
-et de la tenue, les pistes découvertes et le pourcentage du domaine parcouru, les descentes
-chronométrées et des défis.
+Le menu du jeu a quatre onglets :
+
+- **Départs** : la liste des départs ci-dessus.
+- **Défis** : une descente chronométrée par piste nommée (assez longue), du haut jusqu'au
+  bas de la piste. Une banderole rouge marque l'arrivée, le chrono part au premier mouvement.
+  Médailles d'**or**, d'**argent** et de **bronze** selon le temps (calculé d'après la longueur
+  de la piste), et le meilleur temps est gardé.
+- **Découverte** : une piste est **découverte** quand on y a skié une centaine de mètres
+  (un message s'affiche). L'onglet montre le nombre de pistes découvertes, le **pourcentage du
+  domaine**, la liste des pistes (cochées ou non), la distance skiée, la vitesse maximale, le
+  plus long saut, la meilleure figure, et des **exploits** à réussir (toutes les couleurs, la
+  moitié du domaine, 80 km/h, un saut d'une seconde, un 360, un salto, une figure à 1 000
+  points, 10 km skiés, une médaille d'or…). Un bouton efface tout.
+- **Équipement** : **skis** ou **snowboard** (le snowboard va un peu moins vite sur piste
+  damée mais mieux dans la poudreuse, et tourne plus large), et les couleurs de la **veste**,
+  du **pantalon**, du **casque** et des **skis** (ou de la planche).
+
+À la fin d'une descente (quand on prend une remontée), un petit bilan s'affiche : distance,
+temps, vitesse maximale, points de figures. La tenue et la progression sont gardées dans l'appareil (une
+progression par domaine).
 
 ## Éditeur : pistes retirées du plan et ski de randonnée
 
@@ -827,9 +871,10 @@ src/
     planMap.ts       affichage, masquage, filtrage, vue 3D
     offPlan.ts       pistes retirées du plan (fantômes dans l'éditeur)
   game/              l'onglet Jeu
-    physics.ts       la glisse (pente, frottement de la neige, air, virages, sauts)
+    physics.ts       la glisse (pente, neige, air, virages coupés ou dérapés, sauts, figures)
     world.ts         le domaine : altitudes, pistes, forêt, remontées, départs
     lifts.ts         les remontées qui tournent (câble, sièges, trajet du skieur)
+    progress.ts      pistes découvertes, défis chronométrés, médailles, figures, exploits
     terrainLoad.ts   relief et hauteur des arbres de l'IGN sur la grille du jeu
     scene.ts         le décor 3D (relief, pistes, sapins, remontées) et le skieur
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage

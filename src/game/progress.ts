@@ -1,0 +1,234 @@
+/**
+ * Ce que le joueur a fait dans la station, en calcul pur : les pistes découvertes, les descentes
+ * chronométrées (défis), les exploits, et leur enregistrement dans l'appareil.
+ */
+import type { GameSource, World } from './world';
+import { heightAt } from './world';
+
+/** Une piste se reconnaît à sa couleur et à son nom (les pistes sans nom ne comptent pas). */
+export const pisteKey = (p: { name: string; kind: string }): string => (p.name ? `${p.kind}|${norm(p.name)}` : '');
+
+/** Nom simplifié (sans accents ni majuscules). */
+export const norm = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/** Ce qui est gardé dans l'appareil, par station. */
+export interface Progress {
+  /** Pistes découvertes (clés). */
+  found: string[];
+  /** Meilleur temps de chaque défi (secondes). */
+  best: Record<string, number>;
+  /** Exploits réussis (identifiants). */
+  done: string[];
+  /** Distance totale skiée (m). */
+  distance: number;
+  /** Vitesse la plus haute (m/s). */
+  maxSpeed: number;
+  /** Plus long saut (secondes en l'air). */
+  maxAir: number;
+  /** Meilleure figure (points). */
+  bestTrick: number;
+  /** Plus grande rotation réussie (degrés) et plus de saltos réussis d'un coup. */
+  maxSpin: number;
+  maxFlips: number;
+}
+
+export const emptyProgress = (): Progress => ({ found: [], best: {}, done: [], distance: 0, maxSpeed: 0, maxAir: 0, bestTrick: 0, maxSpin: 0, maxFlips: 0 });
+
+/** Relit un enregistrement (en ignorant ce qui serait abîmé). */
+export function parseProgress(text: string | null): Progress {
+  const p = emptyProgress();
+  if (!text) return p;
+  try {
+    const o = JSON.parse(text) as Partial<Progress>;
+    if (Array.isArray(o.found)) p.found = o.found.filter((x) => typeof x === 'string');
+    if (Array.isArray(o.done)) p.done = o.done.filter((x) => typeof x === 'string');
+    if (o.best && typeof o.best === 'object')
+      for (const [k, v] of Object.entries(o.best)) if (typeof v === 'number' && v > 0) p.best[k] = v;
+    for (const k of ['distance', 'maxSpeed', 'maxAir', 'bestTrick', 'maxSpin', 'maxFlips'] as const) if (typeof o[k] === 'number' && o[k]! >= 0) p[k] = o[k]!;
+  } catch {
+    /* enregistrement illisible : on repart de zéro */
+  }
+  return p;
+}
+
+/** Distance (m) à parcourir sur une piste pour qu'elle compte comme découverte. */
+export const DISCOVER_DIST = 80;
+
+/** Compte les mètres skiés sur chaque piste, et dit quand une piste devient découverte. */
+export class Discovery {
+  private meters = new Map<string, number>();
+
+  constructor(private found: Set<string>) {}
+
+  /** `key` : la piste sous les skis ('' hors piste) ; `d` : les mètres parcourus. Renvoie la clé d'une piste qui vient d'être découverte. */
+  add(key: string, d: number): string | undefined {
+    if (!key || this.found.has(key)) return undefined;
+    const m = (this.meters.get(key) ?? 0) + d;
+    this.meters.set(key, m);
+    if (m < DISCOVER_DIST) return undefined;
+    this.found.add(key);
+    return key;
+  }
+}
+
+/** Toutes les pistes à découvrir (nommées, sans les espaces ludiques), une fois chacune. */
+export function discoverable(pistes: { name: string; kind: string }[]): { key: string; name: string; kind: string }[] {
+  const seen = new Map<string, { key: string; name: string; kind: string }>();
+  for (const p of pistes) {
+    const key = pisteKey(p);
+    if (!key || p.kind.startsWith('fun:') || seen.has(key)) continue;
+    seen.set(key, { key, name: p.name, kind: p.kind });
+  }
+  return [...seen.values()];
+}
+
+/** Un défi chronométré : descendre une piste, du haut jusqu'en bas. */
+export interface Challenge {
+  key: string;
+  name: string;
+  kind: string;
+  start: [number, number];
+  finish: [number, number];
+  /** Dénivelé (m). */
+  drop: number;
+  /** Temps à battre pour l'or, l'argent, le bronze (secondes). */
+  medals: [number, number, number];
+}
+
+/** Rayon (m) autour de l'arrivée d'un défi. */
+export const FINISH_RADIUS = 30;
+
+/**
+ * Les défis : une descente par piste nommée assez longue (au moins 80 m de dénivelé), de son
+ * point le plus haut à son point le plus bas. Les temps des médailles dépendent de la distance.
+ */
+export function challenges(w: World, src: GameSource): Challenge[] {
+  const out = new Map<string, Challenge>();
+  for (const p of src.pistes) {
+    const key = pisteKey(p);
+    if (!key || p.kind.startsWith('fun:') || p.kind === 'horspiste') continue;
+    const pts = [...p.lines.flat(), ...p.areas.flatMap((a) => a[0] ?? [])].map((q) => w.frame.toLocal(q[0], q[1]));
+    let hi: [number, number] | undefined;
+    let lo: [number, number] | undefined;
+    let zHi = -Infinity;
+    let zLo = Infinity;
+    for (const q of pts) {
+      const z = heightAt(w, q[0], q[1]);
+      if (z > zHi) [zHi, hi] = [z, q];
+      if (z < zLo) [zLo, lo] = [z, q];
+    }
+    if (!hi || !lo || zHi - zLo < 80) continue;
+    const prev = out.get(key);
+    if (prev && prev.drop >= zHi - zLo) continue;
+    const length = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], zHi - zLo) * 1.25;
+    const at = (v: number) => Math.round(length / v);
+    out.set(key, { key, name: p.name, kind: p.kind, start: hi, finish: lo, drop: zHi - zLo, medals: [at(15), at(11.5), at(8.5)] });
+  }
+  return [...out.values()].sort((a, b) => b.drop - a.drop);
+}
+
+export type Medal = 'or' | 'argent' | 'bronze' | '';
+
+export function medalFor(time: number, c: Challenge): Medal {
+  return time <= c.medals[0] ? 'or' : time <= c.medals[1] ? 'argent' : time <= c.medals[2] ? 'bronze' : '';
+}
+
+/** Ce qui sert à juger les exploits. */
+export interface Stats {
+  found: number;
+  total: number;
+  colors: Set<string>;
+  distance: number;
+  maxSpeed: number;
+  maxAir: number;
+  medals: number;
+  gold: number;
+  bestTrick: number;
+  maxSpin: number;
+  maxFlips: number;
+}
+
+/** Les exploits à réussir. */
+export const ACHIEVEMENTS: { id: string; label: string; ok: (s: Stats) => boolean }[] = [
+  { id: 'first', label: 'Découvrir une première piste', ok: (s) => s.found >= 1 },
+  { id: 'ten', label: 'Découvrir 10 pistes', ok: (s) => s.found >= 10 },
+  { id: 'colors', label: 'Skier une verte, une bleue, une rouge et une noire', ok: (s) => ['verte', 'bleue', 'rouge', 'noire'].every((c) => s.colors.has(c)) },
+  { id: 'half', label: 'Découvrir la moitié du domaine', ok: (s) => s.total > 0 && s.found * 2 >= s.total },
+  { id: 'all', label: 'Découvrir tout le domaine', ok: (s) => s.total > 0 && s.found >= s.total },
+  { id: 'speed', label: 'Dépasser 80 km/h', ok: (s) => s.maxSpeed * 3.6 >= 80 },
+  { id: 'air', label: 'Rester une seconde en l’air', ok: (s) => s.maxAir >= 1 },
+  { id: 'ten-km', label: 'Skier 10 km au total', ok: (s) => s.distance >= 10000 },
+  { id: 'spin', label: 'Réussir un 360', ok: (s) => s.maxSpin >= 360 },
+  { id: 'flip', label: 'Réussir un salto', ok: (s) => s.maxFlips >= 1 },
+  { id: 'trick', label: 'Une figure à 1 000 points', ok: (s) => s.bestTrick >= 1000 },
+  { id: 'medal', label: 'Gagner une médaille à un défi', ok: (s) => s.medals >= 1 },
+  { id: 'gold', label: 'Gagner une médaille d’or', ok: (s) => s.gold >= 1 },
+];
+
+/** Les statistiques d'un enregistrement (pour les exploits). */
+export function statsOf(p: Progress, all: { key: string; kind: string }[], list: Challenge[]): Stats {
+  const found = new Set(p.found);
+  const colors = new Set(all.filter((x) => found.has(x.key)).map((x) => x.kind));
+  let medals = 0;
+  let gold = 0;
+  for (const c of list) {
+    const t = p.best[c.key];
+    if (t === undefined) continue;
+    const m = medalFor(t, c);
+    if (m) medals++;
+    if (m === 'or') gold++;
+  }
+  return { found: all.filter((x) => found.has(x.key)).length, total: all.length, colors, distance: p.distance, maxSpeed: p.maxSpeed, maxAir: p.maxAir, medals, gold, bestTrick: p.bestTrick, maxSpin: p.maxSpin, maxFlips: p.maxFlips };
+}
+
+/** Exploits nouvellement réussis (ajoutés à `p.done`). */
+export function newAchievements(p: Progress, s: Stats): string[] {
+  const fresh = ACHIEVEMENTS.filter((a) => !p.done.includes(a.id) && a.ok(s)).map((a) => a.id);
+  p.done.push(...fresh);
+  return fresh;
+}
+
+/** Temps lisible : 1:05,3 ou 42,7 s. */
+export function formatTime(t: number): string {
+  const tenths = Math.round(t * 10);
+  const m = Math.floor(tenths / 600);
+  const s = (tenths % 600) / 10;
+  const sec = s.toFixed(1).replace('.', ',');
+  return m ? `${m}:${s < 10 ? '0' : ''}${sec}` : `${sec} s`;
+}
+
+/** Distance lisible : 850 m ou 2,4 km. */
+export function formatDistance(m: number): string {
+  return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+}
+
+/** Une figure réussie : rotation (degrés, signée), saltos (signés), temps en l'air, reçue à l'envers. */
+export interface TrickLike {
+  spin: number;
+  flips: number;
+  air: number;
+  switch: boolean;
+}
+
+/** Nom d'une figure : « 360 », « Salto arrière », « 540 + double salto avant »… ou « Saut » tout court. */
+export function trickName(t: TrickLike): string {
+  const parts: string[] = [];
+  const spin = Math.abs(t.spin);
+  if (spin) parts.push(String(spin));
+  const f = Math.abs(t.flips);
+  if (f) parts.push(`${f === 1 ? '' : f === 2 ? 'double ' : f === 3 ? 'triple ' : `${f} × `}salto ${t.flips > 0 ? 'avant' : 'arrière'}`);
+  let name = parts.join(' + ') || (t.air >= 1.2 ? 'Grand saut' : 'Saut');
+  if (t.switch) name += ' (reçu à l’envers)';
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** Points d'une figure : les rotations et les saltos comptent beaucoup, le temps en l'air un peu. */
+export function trickPoints(t: TrickLike): number {
+  return Math.round((Math.abs(t.spin) / 180) * 150 + Math.abs(t.flips) * 500 + Math.min(4, t.air) * 60 + (t.switch ? 50 : 0));
+}
