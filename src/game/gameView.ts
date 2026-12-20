@@ -50,6 +50,7 @@ import {
 } from './scene';
 import { loadWorldTerrain } from './terrainLoad';
 import {
+  borderPieces,
   buildingAt,
   cellIndex,
   cellSize,
@@ -156,6 +157,7 @@ export class GameView {
   private camera = new THREE.PerspectiveCamera(60, 1, 0.5, 14000);
   private sun = new THREE.DirectionalLight('#fff3e2', 2.4);
   private tracks = new SkiTracks();
+  private poles?: THREE.Group;
   private decor = new THREE.Group();
   private look = loadLook();
   private model = new SkierModel(this.look);
@@ -366,7 +368,7 @@ export class GameView {
       buildTrees(w, coarse() ? 18000 : 50000, !coarse()),
       buildLifts(w, this.lines),
       buildBuildings(w),
-      buildPoles(w, coarse() ? 3 : 2, coarse() ? 4000 : 9000),
+      (this.poles = buildPoles(w, coarse() ? 3 : 2, coarse() ? 4000 : 9000)),
       cannons,
       this.carriers.group,
     );
@@ -1395,7 +1397,7 @@ export class GameView {
   }
 
   /** Pour les essais automatiques. */
-  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number; lifts: { name: string; type: string; bottom: number[] }[]; ride?: Ride; near: number; progress: Progress; challenges: number; cannons: number; cannon?: { x: number; y: number }; lance?: { x: number; y: number }; buildings: number; chrono?: { key: string; t: number } } {
+  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number; lifts: { name: string; type: string; bottom: number[] }[]; ride?: Ride; near: number; progress: Progress; challenges: number; cannons: number; cannon?: { x: number; y: number }; lance?: { x: number; y: number }; buildings: number; poles: unknown; chrono?: { key: string; t: number } } {
     return {
       playing: this.playing,
       skier: this.skier,
@@ -1410,6 +1412,7 @@ export class GameView {
       cannon: this.world?.cannons.find((c) => c.kind === 'snow_cannon'),
       lance: this.world?.cannons.find((c) => c.kind === 'snow_lance'),
       buildings: this.world?.buildings.length ?? 0,
+      poles: { ...this.poles?.userData, cell: this.world?.cell, pieces: this.world ? borderPieces(this.world).length : 0, borders: this.world?.borders.length },
       chrono: this.chrono ? { key: this.chrono.c.key, t: this.chrono.t } : undefined,
     };
   }

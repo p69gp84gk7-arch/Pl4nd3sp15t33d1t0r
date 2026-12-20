@@ -57,10 +57,12 @@ de l'IGN), entre les **vraies bordures des pistes** (les zones de pistes du plan
 importées d'un KMZ Google Earth). Dès que le plan a des zones de pistes, seules ces zones
 comptent : une piste qui n'a qu'un tracé (sans zone) n'est pas dessinée dans le jeu, pour ne pas
 ajouter de lignes en travers. Si le plan n'a aucune zone, chaque piste prend une bande d'une
-trentaine de mètres autour de son tracé. Les pistes sont en neige damée, blanche, et **balisées
-par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
+trentaine de mètres autour de son tracé. Les pistes sont en neige damée, lisse et bien blanche ;
+autour, la neige non damée est bosselée et un peu plus grise : le **bord de la piste se voit**
+sur la neige. Elles sont aussi **balisées par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
 25 m juste à l'extérieur du bord ; ceux du bord droit (en descendant) ont le haut **orange
-fluo**. Seul le bord du domaine skiable est jalonné : jamais de jalon au milieu d'une piste, ni
+fluo**. De loin, les jalons sont dessinés plus épais pour rester visibles. Seul le bord du
+domaine skiable est jalonné : jamais de jalon au milieu d'une piste, ni
 entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 
 - **Petit plan des pistes** : en haut à gauche, un plan autour du skieur (pistes, forêts,
