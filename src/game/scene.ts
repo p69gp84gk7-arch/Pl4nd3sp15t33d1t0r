@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FUN_ZONES, PISTE_DIFFICULTIES } from '../osm/categories';
 import { cableAt, carriersAt, type CarrierType, type LiftLine } from './lifts';
-import { borderPieces, cellCenter, FOREST, heightAt, PISTE, toCell, type World } from './world';
+import { borderPieces, cellCenter, cellIndex, FOREST, heightAt, PISTE, toCell, type World } from './world';
 
 /** Cases par côté d'un morceau de relief (pour ne dessiner que ce qui est à l'écran). */
 const CHUNK = 64;
@@ -41,9 +41,7 @@ const ROCK_RGB: [number, number, number] = [128, 124, 120];
 export function groundTexture(w: World): THREE.DataTexture {
   const { cols, rows, surf, piste, h, cell } = w;
   const data = new Uint8Array(cols * rows * 4);
-  // Seule la bordure de la piste est colorée ; dedans, la neige damée, un peu plus lisse et claire.
-  // Les pistes sont en neige damée, blanche : seules leurs bordures sont colorées (des lignes
-  // fines posées sur la neige, voir buildBorders).
+  // Les pistes sont en neige damée, blanche : elles sont balisées par des jalons (buildPoles).
   // Petites variations de la neige, toujours les mêmes (graine fixe).
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
@@ -101,89 +99,87 @@ export function meshHeight(w: World, x: number, y: number, step: number): number
   return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fy);
 }
 
+/** Écart entre deux jalons le long d'une piste (m). */
+export const POLE_SPACING = 25;
+
 /**
- * Les bordures des pistes : une ligne fine à la couleur de la piste, posée sur la neige le long
- * du vrai contour, et des jalons (piquets à la couleur de la piste) tous les 30 m environ.
- * Seul le bord du domaine skiable est dessiné (voir borderPieces) : les lignes ne se croisent pas.
+ * Les jalons des pistes, comme sur le terrain : des piquets à la couleur de la piste, plantés
+ * tous les 25 m juste à l'extérieur du bord. Ceux du bord droit (en descendant) ont le haut
+ * orange fluo. Seul le bord du domaine skiable est jalonné (voir borderPieces) : jamais de jalon
+ * au milieu d'une piste, ni entre deux pistes qui se touchent.
  */
-export function buildBorders(w: World, step: number, maxPoles = 6000): THREE.Group {
-  const group = new THREE.Group();
-  const HALF = 0.3;
-  const LIFT = 0.12;
-  const pos: number[] = [];
-  const col: number[] = [];
-  const idx: number[] = [];
-  const poles: [number, number, number][] = [];
-  const color = new THREE.Color();
+export function polePositions(w: World, maxPoles = 6000): { x: number; y: number; piste: number; right: boolean }[] {
+  const out: { x: number; y: number; piste: number; right: boolean }[] = [];
+  const onPiste = (x: number, y: number) => {
+    const i = cellIndex(w, x, y);
+    return i >= 0 && w.piste[i] !== 0;
+  };
   for (const b of borderPieces(w)) {
-    const kind = w.pistes[b.piste - 1]?.kind ?? '';
-    color.set(pisteColor(kind));
     const pts = b.pts;
-    const n = pts.length;
-    if (n < 2) continue;
-    const base = pos.length / 3;
-    // Deux bordures qui se touchent ne se mélangent pas : chaque piste un peu plus haut que l'autre.
-    const lift = LIFT + (b.piste % 5) * 0.04;
-    for (let i = 0; i < n; i++) {
-      const p = pts[i];
-      const prev = pts[Math.max(0, i - 1)];
-      const next = pts[Math.min(n - 1, i + 1)];
-      let dx = next[0] - prev[0];
-      let dy = next[1] - prev[1];
-      const d = Math.hypot(dx, dy) || 1;
-      dx /= d;
-      dy /= d;
-      // De part et d'autre du contour.
-      for (const s of [-1, 1]) {
-        const x = p[0] + dy * HALF * s;
-        const y = p[1] - dx * HALF * s;
-        pos.push(x, meshHeight(w, x, y, step) + lift, -y);
-        col.push(color.r, color.g, color.b);
-      }
-    }
-    for (let i = 0; i < n - 1; i++) {
-      const a = base + i * 2;
-      const c = a + 2;
-      idx.push(a, a + 1, c, c, a + 1, c + 1);
-    }
-    let walked = 0;
-    for (let i = 1; i < n && poles.length < maxPoles; i++) {
+    let walked = POLE_SPACING / 2;
+    for (let i = 1; i < pts.length && out.length < maxPoles; i++) {
       walked += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-      if (walked < 30) continue;
+      if (walked < POLE_SPACING) continue;
+      const prev = pts[Math.max(0, i - 2)];
+      const next = pts[Math.min(pts.length - 1, i + 2)];
+      const dx = next[0] - prev[0];
+      const dy = next[1] - prev[1];
+      const d = Math.hypot(dx, dy) || 1;
+      // Vers l'extérieur de la piste : du côté où il n'y a pas de piste.
+      let nx = dy / d;
+      let ny = -dx / d;
+      const probe = Math.max(3, w.cell);
+      if (onPiste(pts[i][0] + nx * probe, pts[i][1] + ny * probe)) [nx, ny] = [-nx, -ny];
+      const x = pts[i][0] + nx * 1.2;
+      const y = pts[i][1] + ny * 1.2;
+      if (onPiste(x, y) && onPiste(x + nx * probe, y + ny * probe)) continue;
       walked = 0;
-      poles.push([pts[i][0], pts[i][1], b.piste]);
+      // Côté droit en descendant : la pente descend vers (gx, gy) ; la droite du skieur est (gy, −gx).
+      const e = w.cell;
+      const gx = heightAt(w, x - e, y) - heightAt(w, x + e, y);
+      const gy = heightAt(w, x, y - e) - heightAt(w, x, y + e);
+      out.push({ x, y, piste: b.piste, right: nx * gy - ny * gx > 0 });
     }
   }
-  if (idx.length) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.setIndex(idx);
-    g.computeBoundingSphere();
-    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
-    const mesh = new THREE.Mesh(g, mat);
-    group.add(mesh);
-  }
-  if (poles.length) {
-    const geo = painted(new THREE.CylinderGeometry(0.035, 0.035, 1.6, 5).translate(0, 0.8, 0), '#ffffff');
-    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }), poles.length);
-    const m = new THREE.Matrix4();
-    poles.forEach(([x, y, p], n) => {
-      m.makeTranslation(x, heightAt(w, x, y) - 0.1, -y);
-      mesh.setMatrixAt(n, m);
-      // Chaque jalon prend la couleur de sa piste.
-      mesh.setColorAt(n, color.set(pisteColor(w.pistes[p - 1]?.kind ?? '')));
-    });
-    mesh.computeBoundingSphere();
-    group.add(mesh);
-  }
+  return out;
+}
+
+export function buildPoles(w: World, step: number, maxPoles = 6000): THREE.Group {
+  const group = new THREE.Group();
+  const poles = polePositions(w, maxPoles);
+  if (!poles.length) return group;
+  const H = 1.8;
+  // Le piquet (à la couleur de la piste) et, à droite, son haut orange fluo.
+  const body = new THREE.CylinderGeometry(0.022, 0.026, H, 6).translate(0, H / 2, 0);
+  const cap = new THREE.CylinderGeometry(0.03, 0.03, 0.32, 6).translate(0, H - 0.2, 0);
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0 });
+  const mesh = new THREE.InstancedMesh(body, mat, poles.length);
+  const rights = poles.filter((p) => p.right);
+  const caps = new THREE.InstancedMesh(cap, new THREE.MeshStandardMaterial({ color: '#ff6a00', emissive: '#ff3d00', emissiveIntensity: 0.35, roughness: 0.5 }), Math.max(1, rights.length));
+  caps.count = rights.length;
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const color = new THREE.Color();
+  let k = 0;
+  poles.forEach((p, n) => {
+    // Légèrement penché, comme planté à la main.
+    q.setFromEuler(new THREE.Euler(((n * 37) % 7) * 0.008 - 0.024, 0, ((n * 53) % 7) * 0.008 - 0.024));
+    m.compose(new THREE.Vector3(p.x, meshHeight(w, p.x, p.y, step) - 0.15, -p.y), q, new THREE.Vector3(1, 1, 1));
+    mesh.setMatrixAt(n, m);
+    mesh.setColorAt(n, color.set(pisteColor(w.pistes[p.piste - 1]?.kind ?? '')));
+    if (p.right) caps.setMatrixAt(k++, m);
+  });
+  mesh.computeBoundingSphere();
+  caps.computeBoundingSphere();
+  mesh.castShadow = true;
+  group.add(mesh, caps);
   return group;
 }
 
 /** Le relief, découpé en morceaux. `step` : une case sur `step` (2 = un point tous les 8 m). */
 export function buildTerrain(w: World, map: THREE.Texture, step: number): THREE.Group {
   const group = new THREE.Group();
-  const mat = new THREE.MeshLambertMaterial({ map });
+  const mat = snowMaterial(map);
   const { cols, rows, h, cell } = w;
   const at = (c: number, r: number) => h[Math.min(rows - 1, Math.max(0, r)) * cols + Math.min(cols - 1, Math.max(0, c))];
   const span = CHUNK * step;
@@ -230,16 +226,140 @@ export function buildTerrain(w: World, map: THREE.Texture, step: number): THREE.
       g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       g.setIndex(idx);
       g.computeBoundingSphere();
-      group.add(new THREE.Mesh(g, mat));
+      const mesh = new THREE.Mesh(g, mat);
+      mesh.receiveShadow = true;
+      group.add(mesh);
     }
   return group;
+}
+
+let snowDetail: THREE.DataTexture | undefined;
+
+/** Un grain de neige qui se répète : bruit doux à plusieurs échelles (valeurs autour de 0,5). */
+export function snowDetailTexture(size = 256): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  let seed = 3;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // Bruit de valeurs, périodique pour se raccorder sans couture.
+  const octave = (cells: number) => {
+    const grid = Array.from({ length: cells * cells }, rand);
+    const at = (i: number, j: number) => grid[((j + cells) % cells) * cells + ((i + cells) % cells)];
+    return (x: number, y: number) => {
+      const fx = (x / size) * cells;
+      const fy = (y / size) * cells;
+      const i = Math.floor(fx);
+      const j = Math.floor(fy);
+      const tx = fx - i;
+      const ty = fy - j;
+      const sx = tx * tx * (3 - 2 * tx);
+      const sy = ty * ty * (3 - 2 * ty);
+      const a = at(i, j) + (at(i + 1, j) - at(i, j)) * sx;
+      const b = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * sx;
+      return a + (b - a) * sy;
+    };
+  };
+  const o = [octave(4), octave(16), octave(64)];
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const v = o[0](x, y) * 0.5 + o[1](x, y) * 0.3 + o[2](x, y) * 0.2;
+      // Quelques paillettes qui brillent.
+      const sparkle = rand() > 0.996 ? 0.25 : 0;
+      const k = (y * size + x) * 4;
+      data[k] = Math.round(Math.min(1, v + sparkle) * 255);
+      data[k + 1] = data[k];
+      data[k + 2] = data[k];
+      data[k + 3] = 255;
+    }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * La matière du relief : l'image du sol (pistes, sous-bois, rochers) avec, de près, le grain de
+ * la neige (bosses douces, paillettes) qui s'efface au loin.
+ */
+export function snowMaterial(map: THREE.Texture): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({ map });
+  const detail = (snowDetail ??= snowDetailTexture());
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.detailMap = { value: detail };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSnowPos;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSnowPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D detailMap;\nvarying vec3 vSnowPos;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          float dist = length(vSnowPos - cameraPosition);
+          float near = 1.0 - smoothstep(60.0, 450.0, dist);
+          float g = texture2D(detailMap, vSnowPos.xz / 9.0).r * 0.6 + texture2D(detailMap, vSnowPos.xz / 41.0).r * 0.4;
+          diffuseColor.rgb *= mix(1.0, 0.9 + g * 0.17, near);
+        }`,
+      );
+  };
+  return mat;
+}
+
+/**
+ * Un sapin de 1 m de haut (mis ensuite à sa vraie hauteur) : tronc, et cinq étages de branches
+ * en cônes un peu irréguliers, vert sombre dessous, poudrés de neige sur le dessus.
+ */
+function firGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = painted(new THREE.CylinderGeometry(0.025, 0.04, 0.3, 6).translate(0, 0.15, 0), '#4a3627');
+  parts.push(trunk);
+  const tiers = 5;
+  const dark = new THREE.Color('#1c3a2a');
+  const mid = new THREE.Color('#2b5138');
+  const snow = new THREE.Color('#e9eff5');
+  for (let t = 0; t < tiers; t++) {
+    const f = t / (tiers - 1);
+    const r = 0.34 * (1 - f * 0.78);
+    const h = 0.36 - f * 0.12;
+    const y = 0.14 + f * 0.66;
+    const cone = new THREE.ConeGeometry(r, h, 9, 2, true).toNonIndexed();
+    cone.translate(0, y + h / 2, 0);
+    const pos = cone.getAttribute('position');
+    const col = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      // Branches qui retombent un peu au bout, et pointes irrégulières.
+      const px = pos.getX(i);
+      const pz = pos.getZ(i);
+      const rr = Math.hypot(px, pz);
+      const ang = Math.atan2(pz, px);
+      const wob = 1 + Math.sin(ang * 4 + t * 1.7) * 0.08;
+      pos.setX(i, px * wob);
+      pos.setZ(i, pz * wob);
+      pos.setY(i, pos.getY(i) - (rr / Math.max(r, 1e-3)) * 0.035);
+      // Le haut de chaque étage est enneigé, le dessous sombre.
+      const up = (pos.getY(i) - y) / h;
+      c.copy(dark).lerp(mid, Math.min(1, up * 1.4));
+      if (up > 0.55 && Math.sin(ang * 3 + t) > -0.4) c.lerp(snow, Math.min(1, (up - 0.55) * 2.4) * 0.85);
+      col.set([c.r, c.g, c.b], i * 3);
+    }
+    cone.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    cone.deleteAttribute('uv');
+    parts.push(cone);
+  }
+  trunk.deleteAttribute('uv');
+  const geo = mergeGeometries(parts)!;
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /**
  * Les sapins : un tous les 7 m environ là où l'IGN mesure des arbres (ou dans les forêts du plan),
  * à leur vraie hauteur. Regroupés par secteurs pour ne dessiner que ceux à l'écran.
  */
-export function buildTrees(w: World, max: number): THREE.Group {
+export function buildTrees(w: World, max: number, shadows = true): THREE.Group {
   const group = new THREE.Group();
   const { cols, rows, cell, surf, canopy } = w;
   let stride = Math.max(1, Math.round(7 / cell));
@@ -249,20 +369,8 @@ export function buildTrees(w: World, max: number): THREE.Group {
     return n;
   };
   while (count() > max) stride++;
-  const cone = new THREE.ConeGeometry(0.32, 0.82, 7, 1).translate(0, 0.59, 0);
-  const trunk = new THREE.CylinderGeometry(0.04, 0.05, 0.2, 5).translate(0, 0.1, 0);
-  const geom = mergeGeometries([trunk.toNonIndexed(), cone.toNonIndexed()])!;
-  // Tronc brun, branches vertes poudrées de neige en haut.
-  const colors = new Float32Array(geom.getAttribute('position').count * 3);
-  const posAttr = geom.getAttribute('position');
-  const trunkCount = trunk.toNonIndexed().getAttribute('position').count;
-  for (let i = 0; i < posAttr.count; i++) {
-    const y = posAttr.getY(i);
-    const c = i < trunkCount ? [0.36, 0.27, 0.2] : y > 0.85 ? [0.82, 0.88, 0.9] : [0.16, 0.33, 0.22];
-    colors.set(c, i * 3);
-  }
-  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const geom = firGeometry();
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   let seed = 11;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const REGION = 128;
@@ -283,6 +391,7 @@ export function buildTrees(w: World, max: number): THREE.Group {
         }
       if (!spots.length) continue;
       const mesh = new THREE.InstancedMesh(geom, mat, spots.length);
+      mesh.castShadow = shadows;
       spots.forEach(([x, y, tall], n) => {
         q.setFromAxisAngle(up, rand() * Math.PI * 2);
         const s = tall * (0.9 + rand() * 0.2);
@@ -293,6 +402,86 @@ export function buildTrees(w: World, max: number): THREE.Group {
       mesh.computeBoundingSphere();
       group.add(mesh);
     }
+  return group;
+}
+
+/** Couleur des murs des bâtiments, la même que dans l'Éditeur en hiver. */
+export const BUILDING_WALL = '#e2dbd2';
+
+/**
+ * Les bâtiments de l'Éditeur, comme dans sa vue 3D : leur contour monté à leur hauteur (8 m si
+ * elle n'est pas notée), murs clairs un peu plus sombres en bas, et un toit plat couvert de neige.
+ * Ils sont posés sur le relief (le bas des murs descend jusqu'au point le plus bas du terrain).
+ */
+export function buildBuildings(w: World): THREE.Group {
+  const group = new THREE.Group();
+  if (!w.buildings.length) return group;
+  const parts: THREE.BufferGeometry[] = [];
+  const wall = new THREE.Color(BUILDING_WALL);
+  const foot = wall.clone().multiplyScalar(0.72);
+  const snow = new THREE.Color('#f4f7fb');
+  for (const b of w.buildings) {
+    let ring = b.ring.slice();
+    if (ring.length > 3 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
+    if (ring.length < 3) continue;
+    if (THREE.ShapeUtils.isClockWise(ring.map(([x, y]) => new THREE.Vector2(x, y)))) ring = ring.reverse();
+    const grounds = ring.map(([x, y]) => heightAt(w, x, y));
+    const low = Math.min(...grounds) - 0.6;
+    const top = grounds.reduce((a, z) => a + z, 0) / grounds.length + b.height;
+    const pos: number[] = [];
+    const col: number[] = [];
+    const n = ring.length;
+    for (let i = 0; i < n; i++) {
+      const [ax, ay] = ring[i];
+      const [bx, by] = ring[(i + 1) % n];
+      // Les murs : un peu plus sombres au pied (comme le dégradé de l'Éditeur).
+      const quad: [number, number, number, THREE.Color][] = [
+        [ax, low, ay, foot],
+        [bx, low, by, foot],
+        [bx, top, by, wall],
+        [ax, top, ay, wall],
+      ];
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        const [x, z, y, c] = quad[k];
+        pos.push(x, z, -y);
+        col.push(c.r, c.g, c.b);
+      }
+    }
+    // Le toit plat, enneigé.
+    const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, y]) => new THREE.Vector2(x, y)), []);
+    for (const t of tris)
+      for (const k of [t[0], t[2], t[1]]) {
+        pos.push(ring[k][0], top + 0.25, -ring[k][1]);
+        col.push(snow.r, snow.g, snow.b);
+      }
+    // Le rebord de neige du toit.
+    for (let i = 0; i < n; i++) {
+      const [ax, ay] = ring[i];
+      const [bx, by] = ring[(i + 1) % n];
+      const quad: [number, number, number][] = [
+        [ax, top, ay],
+        [bx, top, by],
+        [bx, top + 0.25, by],
+        [ax, top + 0.25, ay],
+      ];
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        const [x, z, y] = quad[k];
+        pos.push(x, z, -y);
+        col.push(snow.r, snow.g, snow.b);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    parts.push(g);
+  }
+  if (!parts.length) return group;
+  const geo = mergeGeometries(parts)!;
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }));
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  group.add(mesh);
   return group;
 }
 
@@ -447,72 +636,118 @@ export function buildLifts(w: World, lines: LiftLine[]): THREE.Group {
   return group;
 }
 
-/** Une buse de canon : d'où sort la neige, et vers où (direction horizontale, radians). */
-export interface Nozzle {
-  x: number;
-  y: number;
-  z: number;
-  heading: number;
+/** Inclinaison des perches (radians). */
+const LANCE_TILT = 0.32;
+
+/** Pièce de révolution le long de l'axe Y (profil [rayon, hauteur]). */
+function lathe(profile: [number, number][], segs = 16): THREE.BufferGeometry {
+  return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segs);
 }
 
-/** Inclinaison des perches (radians). */
-const LANCE_TILT = 0.3;
+/**
+ * Perche à neige (dessinée pour 9 m) : socle béton, matelas de protection rouge avec bande
+ * blanche, coffret électrique, tube galvanisé incliné avec ses colliers, tête à buses.
+ * Tournée vers −Z (le nord à heading 0).
+ */
+function lanceGeometry(): THREE.BufferGeometry {
+  const H = 9;
+  const tilt = (g: THREE.BufferGeometry) => g.rotateX(-LANCE_TILT);
+  const parts: THREE.BufferGeometry[] = [
+    painted(new THREE.CylinderGeometry(0.45, 0.5, 0.35, 12).translate(0, 0.1, 0), '#a7a29a'),
+    // Matelas de protection, cylindre rouge avec une bande blanche.
+    painted(new THREE.CylinderGeometry(0.42, 0.42, 1.5, 16).translate(0, 1.0, 0), '#c62828'),
+    painted(new THREE.CylinderGeometry(0.425, 0.425, 0.16, 16).translate(0, 1.45, 0), '#f4f4f4'),
+    painted(new THREE.CylinderGeometry(0.425, 0.425, 0.08, 16).translate(0, 0.55, 0), '#8e1b1b'),
+    // Coffret (bornes eau / air / électricité) au pied.
+    painted(new THREE.BoxGeometry(0.5, 0.7, 0.32).translate(0.62, 0.35, 0.2), '#d8dbe0'),
+    painted(new THREE.BoxGeometry(0.52, 0.06, 0.34).translate(0.62, 0.72, 0.2), '#9aa1a9'),
+    painted(new THREE.CylinderGeometry(0.035, 0.035, 0.6, 6).rotateZ(Math.PI / 2).translate(0.3, 0.25, 0.2), '#2f3439'),
+    // Le tube, galvanisé, et ses colliers.
+    painted(tilt(new THREE.CylinderGeometry(0.055, 0.075, H, 8).translate(0, H / 2, 0)), '#b5bcc4'),
+    ...[0.35, 0.6, 0.82].map((t) => painted(tilt(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 8).translate(0, H * t, 0)), '#7d858e')),
+    // Tête : un bloc de buses et son petit chapeau.
+    painted(tilt(new THREE.CylinderGeometry(0.11, 0.09, 0.55, 10).translate(0, H + 0.2, 0)), '#3c4248'),
+    painted(tilt(new THREE.CylinderGeometry(0.14, 0.11, 0.08, 10).translate(0, H + 0.5, 0)), '#2b3035'),
+    // Tuyaux souples qui montent le long du tube.
+    painted(tilt(new THREE.CylinderGeometry(0.018, 0.018, H * 0.8, 5).translate(0.08, H * 0.42, 0.03)), '#1f2328'),
+  ];
+  return mergeGeometries(parts)!;
+}
 
 /**
- * Les canons à neige : perches (longue perche fine inclinée, matelas de protection rouge à la
- * base) et canons ventilateurs (châssis sur roues, mât, gros fût tourné vers le haut).
+ * Enneigeur ventilateur sur mât, dans le style d'un TR8 (dessiné pour un axe à 4 m) : mât
+ * galvanisé et son pied, tourelle pivotante, fourche, fût cylindrique blanc avec la couronne
+ * de buses à l'avant, grille du ventilateur à l'arrière, armoire électrique sur le mât.
  */
-export function buildCannons(w: World): { group: THREE.Group; nozzles: Nozzle[] } {
+function fanGeometry(): THREE.BufferGeometry {
+  const AX = 4;
+  const PITCH = 0.32;
+  // Le fût : axe horizontal vers −Z, relevé de PITCH, centré sur la tourelle.
+  const barrel = (g: THREE.BufferGeometry) => g.rotateX(-Math.PI / 2).rotateX(PITCH).translate(0, AX + 0.15, 0);
+  const R = 0.5;
+  const parts: THREE.BufferGeometry[] = [
+    // Pied et mât.
+    painted(new THREE.CylinderGeometry(0.55, 0.65, 0.3, 12).translate(0, 0.1, 0), '#a7a29a'),
+    painted(new THREE.CylinderGeometry(0.32, 0.32, 0.06, 12).translate(0, 0.28, 0), '#8f969e'),
+    painted(new THREE.CylinderGeometry(0.11, 0.13, AX - 0.35, 10).translate(0, (AX - 0.35) / 2 + 0.25, 0), '#b5bcc4'),
+    // Armoire électrique accrochée au mât.
+    painted(new THREE.BoxGeometry(0.45, 0.65, 0.25).translate(0, 1.4, 0.24), '#d9dce1'),
+    painted(new THREE.BoxGeometry(0.47, 0.05, 0.27).translate(0, 1.75, 0.24), '#8f969e'),
+    // Tourelle et fourche.
+    painted(new THREE.CylinderGeometry(0.2, 0.24, 0.3, 12).translate(0, AX - 0.25, 0), '#3c4248'),
+    ...[-1, 1].map((s) => painted(new THREE.BoxGeometry(0.07, 0.55, 0.22).translate(s * (R + 0.06), AX - 0.02, 0), '#3c4248')),
+    // Fût : corps blanc, légèrement bombé.
+    painted(barrel(lathe([[R * 0.98, -0.75], [R, -0.6], [R, 0.45], [R * 0.97, 0.62]], 20)), '#eceff2'),
+    // Bandeau gris foncé au milieu et liseré rouge.
+    painted(barrel(new THREE.CylinderGeometry(R + 0.012, R + 0.012, 0.16, 20, 1, true)), '#4a5057'),
+    painted(barrel(new THREE.CylinderGeometry(R + 0.014, R + 0.014, 0.05, 20, 1, true).translate(0, 0.12, 0)), '#c62828'),
+    // Couronne de buses à l'avant (sortie), et le cône intérieur sombre.
+    painted(barrel(new THREE.TorusGeometry(R * 0.92, 0.055, 6, 20).rotateX(Math.PI / 2).translate(0, -0.76, 0)), '#2b3035'),
+    painted(barrel(new THREE.CylinderGeometry(R * 0.86, R * 0.86, 0.02, 20).translate(0, -0.72, 0)), '#1b1e22'),
+    painted(barrel(new THREE.ConeGeometry(0.16, 0.3, 10).rotateX(Math.PI).translate(0, -0.6, 0)), '#5b6168'),
+    // Grille du ventilateur à l'arrière (entrée d'air).
+    painted(barrel(new THREE.CylinderGeometry(R * 0.95, R * 0.95, 0.03, 20).translate(0, 0.63, 0)), '#30353b'),
+    ...[0, 1, 2, 3].map((k) =>
+      painted(barrel(new THREE.BoxGeometry(R * 1.85, 0.035, 0.03).rotateY((k * Math.PI) / 4).translate(0, 0.66, 0)), '#8f969e'),
+    ),
+  ];
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * Les canons à neige, en décor : perches inclinées et enneigeurs ventilateurs sur mât.
+ * Chacun est mis à sa hauteur (perche : longueur du tube ; ventilateur : hauteur de l'axe).
+ */
+export function buildCannons(w: World): THREE.Group {
   const group = new THREE.Group();
-  const nozzles: Nozzle[] = [];
-  if (!w.cannons.length) return { group, nozzles };
-  // Perche dessinée pour 9 m de haut (mise à l'échelle ensuite), penchée vers −Z.
-  const H = 9;
-  const lance = mergeGeometries([
-    painted(new THREE.CylinderGeometry(0.5, 0.55, H / 5, 12).translate(0, H / 10, 0), '#d62828'),
-    painted(new THREE.CylinderGeometry(0.51, 0.51, 0.2, 12).translate(0, H / 5 - 0.35, 0), '#f5f5f5'),
-    painted(new THREE.CylinderGeometry(0.05, 0.08, H, 6).translate(0, H / 2, 0).rotateX(-LANCE_TILT), '#9aa3ad'),
-    painted(new THREE.CylinderGeometry(0.1, 0.1, 0.5, 8).translate(0, H, 0).rotateX(-LANCE_TILT), '#3d434b'),
-    painted(new THREE.BoxGeometry(0.4, 0.5, 0.3).translate(0.45, 0.6, 0.45), '#5b6470'),
-  ])!;
-  // Canon ventilateur dessiné pour 3 m de haut.
-  const fan = mergeGeometries([
-    painted(new THREE.BoxGeometry(1.8, 0.35, 1.1).translate(0, 0.55, 0), '#3d434b'),
-    ...[-0.75, 0.75].map((sx) => painted(new THREE.CylinderGeometry(0.33, 0.33, 0.22, 12).rotateZ(Math.PI / 2).translate(sx, 0.33, 0.35), '#1f2328')),
-    painted(new THREE.CylinderGeometry(0.5, 0.5, 1.2, 12).translate(0, 1.15, 0), '#d62828'),
-    painted(new THREE.CylinderGeometry(0.12, 0.14, 1.9, 8).translate(0, 1.6, 0), '#8a949f'),
-    painted(new THREE.CylinderGeometry(0.7, 0.62, 1.5, 16, 1, true).rotateX(Math.PI / 2 - 0.45).translate(0, 2.55, -0.2), '#eef0f2'),
-    painted(new THREE.CylinderGeometry(0.72, 0.72, 0.18, 16, 1, true).rotateX(Math.PI / 2 - 0.45).translate(0, 2.88, -0.85), '#f39c12'),
-    painted(new THREE.CylinderGeometry(0.55, 0.55, 0.06, 16).rotateX(Math.PI / 2 - 0.45).translate(0, 2.25, 0.4), '#2b2f35'),
-  ])!;
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-  const lances = w.cannons.filter((c) => c.kind === 'snow_lance');
-  const fans = w.cannons.filter((c) => c.kind !== 'snow_lance');
+  if (!w.cannons.length) return group;
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.15 });
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
-  for (const [list, geo, base] of [
-    [lances, lance, H],
-    [fans, fan, 3],
+  for (const [kind, geo, base] of [
+    ['snow_lance', lanceGeometry(), 9],
+    ['snow_cannon', fanGeometry(), 4],
   ] as const) {
+    const list = w.cannons.filter((c) => (kind === 'snow_lance') === (c.kind === 'snow_lance'));
     if (!list.length) continue;
     const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     list.forEach((c, k) => {
-      // Orientation variée mais toujours la même pour un canon donné.
-      const heading = ((Math.round(c.x * 7 + c.y * 13) * 137.5) % 360) * (Math.PI / 180);
-      const s = c.height / base;
-      const gz = heightAt(w, c.x, c.y);
+      // Orientés vers l'aval (là où l'on souffle la neige), un peu variés.
+      const e = w.cell;
+      const fall = Math.atan2(heightAt(w, c.x - e, c.y) - heightAt(w, c.x + e, c.y), heightAt(w, c.x, c.y - e) - heightAt(w, c.x, c.y + e));
+      const heading = fall + (((k * 61) % 9) - 4) * 0.12;
+      // Perche : seule la longueur du tube change ; ventilateur : toujours sur son mât de 4 m.
+      const s = kind === 'snow_lance' ? Math.max(0.5, Math.min(1.6, c.height / base)) : 1;
       q.setFromAxisAngle(up, -heading);
-      m.compose(new THREE.Vector3(c.x, gz - 0.05, -c.y), q, new THREE.Vector3(s, s, s));
+      m.compose(new THREE.Vector3(c.x, heightAt(w, c.x, c.y) - 0.1, -c.y), q, new THREE.Vector3(1, s, 1));
       mesh.setMatrixAt(k, m);
-      const reach = base === H ? Math.sin(LANCE_TILT) * c.height : 1.0 * s;
-      const top = base === H ? Math.cos(LANCE_TILT) * c.height : 2.9 * s;
-      nozzles.push({ x: c.x + Math.sin(heading) * reach, y: c.y + Math.cos(heading) * reach, z: gz + top, heading });
     });
     mesh.computeBoundingSphere();
+    mesh.castShadow = true;
     group.add(mesh);
   }
-  return { group, nozzles };
+  return group;
 }
 
 /** Ajoute des couleurs par sommet à une géométrie (pour fusionner des pièces de couleurs différentes). */
@@ -675,115 +910,247 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
 /** Hauteur des hanches du skieur debout (m). */
 const HIP = 0.85;
+/** Longueur de la cuisse et du tibia (m). */
+const THIGH = 0.41;
+const SHIN = 0.4;
+/** Hauteur de la cheville au-dessus de la semelle (m). */
+const ANKLE = 0.12;
 
-/** Le skieur (ou le snowboardeur) : un personnage simple, qui se penche dans les virages et se baisse avec la vitesse. */
+/** Un disque flou (blanc au centre, transparent au bord), pour le halo sous le skieur. */
+function softDisc(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+/** Un membre arrondi (capsule) qui part de son articulation vers le bas, sur `len` m. */
+function limb(r1: number, r2: number, len: number, mat: THREE.Material, segs = 10): THREE.Mesh {
+  const g = new THREE.CylinderGeometry(r1, r2, len, segs, 1).translate(0, -len / 2, 0);
+  const m = new THREE.Mesh(g, mat);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(r1, segs, 6), mat);
+  m.add(cap);
+  return m;
+}
+
+/**
+ * Le skieur (ou le snowboardeur) : casque et masque, veste, gants, pantalon, chaussures, skis
+ * à spatule relevée et bâtons à rondelle. Il plie vraiment les genoux, met les skis sur la carre
+ * dans les virages (tout le corps s'incline), garde le buste tourné vers la pente, et se
+ * penche en avant avec la vitesse.
+ */
 export class SkierModel {
   readonly root = new THREE.Group();
-  /** Inclinaison dans les virages et flexion (ne tourne pas avec la position de profil du snowboardeur). */
-  private lean = new THREE.Group();
+  /** Inclinaison dans les virages : skis sur la carre et corps penché, autour du point d'appui. */
+  private edge = new THREE.Group();
+  /** Le corps (tourné de profil sur un snowboard), descendu quand on plie les jambes. */
   private body = new THREE.Group();
-  /** Skis (ou planche) et chaussures (ils suivent les pieds quand on est assis). */
+  /** Le haut du corps, qui pivote aux hanches (buste face à la pente, penché en avant). */
+  private upper = new THREE.Group();
+  /** Skis (ou planche) : ils restent sous les pieds, ou pendent du télésiège. */
   private feet = new THREE.Group();
-  private legs: THREE.Group[] = [];
+  private hips: THREE.Group[] = [];
+  private knees: THREE.Group[] = [];
+  private shoulders: THREE.Group[] = [];
   private shadow: THREE.Mesh;
   private seated = false;
 
   constructor(readonly look: SkierLook = DEFAULT_LOOK) {
-    const lam = (c: string) => new THREE.MeshLambertMaterial({ color: c });
-    const gear = lam(look.skis);
-    const bootMat = lam('#2b2b2b');
-    // Snowboard : de profil, les pieds l'un devant l'autre sur la planche.
-    const feetAt: [number, number][] = look.board
-      ? [
-          [0, -0.22],
-          [0, 0.22],
-        ]
-      : [
-          [-0.13, 0],
-          [0.13, 0],
-        ];
+    const fabric = (c: string) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78, metalness: 0 });
+    const shiny = (c: string, rough = 0.32, metal = 0.1) => new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal });
+    const jacket = fabric(look.jacket);
+    const jacketDark = fabric(new THREE.Color(look.jacket).multiplyScalar(0.62).getStyle());
+    const pants = fabric(look.pants);
+    const gloves = fabric('#20242a');
+    const boots = shiny('#2a2e35', 0.4);
+    const bootCuff = shiny('#596270', 0.45);
+    const gear = shiny(look.skis, 0.28, 0.15);
+    const base = shiny('#15181c', 0.5);
+    const steel = shiny('#c9cfd6', 0.25, 0.8);
+    const skin = fabric('#e2b597');
+
+    // --- Skis ou planche ---
     if (look.board) {
-      const board = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.03, 1.5), gear);
-      board.position.set(0, 0.02, 0);
-      const nose = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.03, 0.16), gear);
-      nose.position.set(0, 0.05, -0.8);
-      nose.rotation.x = 0.4;
-      const tail = nose.clone();
-      tail.position.z = 0.8;
-      tail.rotation.x = -0.4;
-      this.feet.add(board, nose, tail);
-    } else
-      for (const [sx] of feetAt) {
-        const ski = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 1.7), gear);
-        ski.position.set(sx, 0.02, -0.05);
-        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 0.18), gear);
-        tip.position.set(sx, 0.06, -0.93);
-        tip.rotation.x = 0.45;
-        this.feet.add(ski, tip);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.022, 1.3), gear);
+      deck.position.set(0, 0.022, 0);
+      const baseBoard = new THREE.Mesh(new THREE.BoxGeometry(0.284, 0.01, 1.3), base);
+      baseBoard.position.set(0, 0.006, 0);
+      for (const z of [-1, 1]) {
+        // Spatule et talon arrondis, relevés.
+        const end = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.022, 16, 1, false, 0, Math.PI).rotateY(z < 0 ? Math.PI / 2 : -Math.PI / 2), gear);
+        end.position.set(0, 0.05, z * 0.68);
+        end.rotation.x = z * -0.35;
+        this.feet.add(end);
       }
-    for (const [sx, sz] of feetAt) {
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.16, 0.28), bootMat);
-      boot.position.set(sx, 0.1, sz);
-      if (look.board) boot.rotation.y = Math.PI / 2.4;
-      this.feet.add(boot);
-    }
-    const pants = lam(look.pants);
-    const jacket = lam(look.jacket);
-    // De profil sur la planche : le corps tourné d'un quart de tour (pied gauche devant).
+      for (const z of [-0.24, 0.24]) {
+        const binding = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.16), base);
+        binding.position.set(0, 0.06, z);
+        binding.rotation.y = z < 0 ? 0.25 : -0.1;
+        this.feet.add(binding);
+      }
+      this.feet.add(deck, baseBoard);
+    } else
+      for (const sx of [-0.12, 0.12]) {
+        const ski = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.018, 1.55), gear);
+        ski.position.set(sx, 0.018, 0.02);
+        const sole = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.008, 1.55), base);
+        sole.position.set(sx, 0.005, 0.02);
+        // Spatule relevée en deux morceaux, et talon légèrement relevé.
+        const tip1 = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.016, 0.14), gear);
+        tip1.position.set(sx, 0.03, -0.81);
+        tip1.rotation.x = 0.28;
+        const tip2 = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.014, 0.1), gear);
+        tip2.position.set(sx, 0.07, -0.91);
+        tip2.rotation.x = 0.7;
+        const tail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.016, 0.1), gear);
+        tail.position.set(sx, 0.026, 0.83);
+        tail.rotation.x = -0.25;
+        // Fixation : butée, talonnière et plaque.
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.025, 0.42), steel);
+        plate.position.set(sx, 0.04, 0.02);
+        const toe = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.07), base);
+        toe.position.set(sx, 0.07, -0.16);
+        const heel = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 0.09), base);
+        heel.position.set(sx, 0.075, 0.2);
+        this.feet.add(ski, sole, tip1, tip2, tail, plate, toe, heel);
+      }
+
+    // --- Jambes : hanche, cuisse, genou, tibia, chaussure ---
     this.body.rotation.y = look.board ? Math.PI / 2.3 : 0;
-    const legAt: [number, number][] = look.board
-      ? [
-          [-0.15, 0.04],
-          [0.15, 0.04],
-        ]
-      : [
-          [-0.13, 0.04],
-          [0.13, 0.04],
-        ];
-    for (const [sx, sz] of legAt) {
-      // La jambe pivote à la hanche (pour s'asseoir sur le télésiège).
+    const legX = look.board ? 0.2 : 0.12;
+    for (const sx of [-legX, legX]) {
       const hip = new THREE.Group();
-      hip.position.set(sx, HIP, sz);
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.07, 0.7, 6), pants);
-      leg.position.set(0, -0.35, 0);
-      hip.add(leg);
-      hip.rotation.x = -0.25;
-      if (look.board) hip.rotation.z = sx > 0 ? -0.18 : 0.18;
-      this.legs.push(hip);
+      hip.position.set(sx * (look.board ? 0.75 : 1), HIP, 0.02);
+      const thigh = limb(0.085, 0.07, THIGH, pants);
+      const knee = new THREE.Group();
+      knee.position.set(0, -THIGH, 0);
+      const shin = limb(0.07, 0.06, SHIN, pants);
+      // La chaussure : coque, collier, semelle.
+      const shell = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.3), boots);
+      shell.position.set(0, -SHIN - 0.02, -0.04);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.07, 0.17, 10), bootCuff);
+      cuff.position.set(0, -SHIN + 0.1, 0);
+      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.02, 0.06), steel);
+      buckle.position.set(0, -SHIN + 0.02, -0.12);
+      knee.add(shin, cuff, shell, buckle);
+      thigh.add(knee);
+      hip.add(thigh);
+      this.hips.push(hip);
+      this.knees.push(knee);
       this.body.add(hip);
     }
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.42, 4, 8), jacket);
-    torso.position.set(0, 1.12, 0);
-    torso.rotation.x = look.board ? -0.15 : -0.35;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), lam('#e9b99a'));
-    head.position.set(0, 1.55, -0.14);
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 8, 0, Math.PI * 2, 0, Math.PI / 1.9), lam(look.helmet));
-    helmet.position.copy(head.position).add(new THREE.Vector3(0, 0.02, 0));
-    const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.05), lam('#1f2937'));
-    goggles.position.set(0, 1.57, -0.26);
-    this.body.add(torso, head, helmet, goggles);
-    for (const sx of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.055, 0.55, 6), jacket);
-      if (look.board) {
-        // Bras écartés pour l'équilibre, pas de bâtons.
-        arm.position.set(sx * 0.34, 1.12, -0.05);
-        arm.rotation.set(0, 0, sx * 1.1);
-        this.body.add(arm);
-      } else {
-        arm.position.set(sx * 0.27, 1.1, -0.18);
-        arm.rotation.set(-0.9, 0, sx * 0.25);
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.15, 4), lam('#9aa3ad'));
-        pole.position.set(sx * 0.36, 0.62, 0.02);
-        pole.rotation.x = 0.55;
-        this.body.add(arm, pole);
-      }
-    }
-    this.lean.add(this.body);
-    this.root.add(this.feet, this.lean);
-    this.shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.9, 20).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: '#1d2a44', transparent: true, opacity: 0.22, depthWrite: false }),
+
+    // --- Haut du corps ---
+    this.upper.position.set(0, HIP, 0);
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.3, 6, 14), jacket);
+    torso.scale.set(1.05, 1, 0.78);
+    torso.position.set(0, 0.3, 0);
+    // Bas de veste plus sombre, ceinture, fermeture éclair et col montant.
+    const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.18, 0.12, 14), jacketDark);
+    hem.scale.set(1.02, 1, 0.8);
+    hem.position.set(0, 0.08, 0);
+    const zip = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.42, 0.01), jacketDark);
+    zip.position.set(0, 0.32, -0.145);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.1, 12), jacketDark);
+    collar.position.set(0, 0.6, 0);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 8), skin);
+    neck.position.set(0, 0.66, 0);
+    // Tête, casque (coque et visière), masque (cadre, verre miroir, sangle).
+    const head = new THREE.Group();
+    head.position.set(0, 0.79, -0.02);
+    const face = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), skin);
+    face.scale.set(0.95, 1.08, 1);
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.128, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), shiny(look.helmet, 0.25, 0.05));
+    shell.position.set(0, 0.02, 0.012);
+    // Le masque : verre miroir orangé sur le devant, sangle qui fait le tour par l'arrière.
+    const lens = new THREE.Mesh(
+      new THREE.SphereGeometry(0.118, 18, 6, Math.PI * 1.2, Math.PI * 0.6, Math.PI * 0.42, Math.PI * 0.17),
+      new THREE.MeshStandardMaterial({ color: '#ff8a1a', roughness: 0.08, metalness: 0.9, emissive: '#5a2200', emissiveIntensity: 0.3, side: THREE.DoubleSide }),
     );
+    const rim = new THREE.Mesh(
+      new THREE.SphereGeometry(0.114, 18, 6, Math.PI * 1.17, Math.PI * 0.66, Math.PI * 0.39, Math.PI * 0.23),
+      shiny('#1a1d21', 0.5),
+    );
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.016, 4, 20, Math.PI).rotateX(Math.PI / 2), shiny('#1a1d21', 0.6));
+    strap.position.set(0, -0.005, 0);
+    head.add(face, shell, strap, rim, lens);
+    this.upper.add(torso, hem, zip, collar, neck, head);
+    // Bras : épaule, bras, coude, avant-bras, gant (et bâton).
+    for (const sx of [-1, 1]) {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(sx * 0.21, 0.5, 0);
+      const arm = limb(0.06, 0.052, 0.28, jacket);
+      const elbow = new THREE.Group();
+      elbow.position.set(0, -0.28, 0);
+      const fore = limb(0.052, 0.045, 0.25, jacket);
+      const cuffW = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 10), gloves);
+      cuffW.position.set(0, -0.24, 0);
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), gloves);
+      glove.scale.set(0.9, 1.25, 0.95);
+      glove.position.set(0, -0.3, 0);
+      elbow.add(fore, cuffW, glove);
+      if (!look.board) {
+        // Le bâton, tenu dans le gant, pointe vers l'arrière et le bas.
+        const pole = new THREE.Group();
+        pole.position.set(0, -0.3, 0);
+        pole.rotation.x = -1.55;
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.018, 0.14, 8).translate(0, 0.02, 0), base);
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.006, 1.12, 6).translate(0, -0.56, 0), steel);
+        const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.01, 10).translate(0, -1.02, 0), base);
+        pole.add(grip, shaft, basket);
+        elbow.add(pole);
+      }
+      arm.add(elbow);
+      shoulder.add(arm);
+      this.shoulders.push(shoulder);
+      this.upper.add(shoulder);
+    }
+    this.body.add(this.upper);
+    this.edge.add(this.feet, this.body);
+    this.root.add(this.edge);
+    this.root.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.castShadow = true;
+    });
+    // Un léger halo sombre sous les pieds (l'ombre portée vient du soleil).
+    this.shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.75, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#1d2a44', map: softDisc(), transparent: true, opacity: 0.22, depthWrite: false }),
+    );
+    this.legs(0.08);
+    this.arms(0);
+  }
+
+  /** Plie les jambes pour que la cheville reste sur la chaussure, hanches descendues de `drop` m. */
+  private legs(drop: number): void {
+    const reach = Math.max(0.3, Math.min(THIGH + SHIN - 0.005, HIP - drop - ANKLE));
+    // Triangle cuisse / tibia : angle au genou (genou vers l'avant).
+    const a = Math.acos(Math.max(-1, Math.min(1, (THIGH * THIGH + reach * reach - SHIN * SHIN) / (2 * THIGH * reach))));
+    const k = Math.acos(Math.max(-1, Math.min(1, (THIGH * THIGH + SHIN * SHIN - reach * reach) / (2 * THIGH * SHIN))));
+    for (let i = 0; i < this.hips.length; i++) {
+      this.hips[i].rotation.x = a;
+      this.knees[i].rotation.x = -(Math.PI - k);
+    }
+  }
+
+  /** Bras en avant, coudes pliés ; `swing` : petit mouvement de planter de bâton (−1 à 1). */
+  private arms(swing: number): void {
+    this.shoulders.forEach((sh, i) => {
+      const side = i ? 1 : -1;
+      if (this.look.board) {
+        sh.rotation.set(0.2, 0, side * 1.0);
+        (sh.children[0].children[1] as THREE.Group).rotation.x = 0.4;
+      } else {
+        sh.rotation.set(0.45 + swing * side * 0.15, 0, side * 0.18);
+        (sh.children[0].children[1] as THREE.Group).rotation.x = 0.95;
+      }
+    });
   }
 
   /** La tache d'ombre au sol (à ajouter à la scène). */
@@ -797,10 +1164,17 @@ export class SkierModel {
     this.seated = on;
     // Assis, on fait face au câble, même en snowboard.
     this.body.rotation.y = on || !this.look.board ? 0 : Math.PI / 2.3;
-    for (const hip of this.legs) hip.rotation.x = on ? 1.45 : -0.25;
-    // Assis : les skis pendent au bout des jambes, devant le siège.
-    this.feet.position.set(0, on ? HIP - 0.15 : 0, on ? -0.72 : 0);
-    this.feet.rotation.x = on ? 0.35 : 0;
+    if (on) {
+      // Cuisses à l'horizontale, tibias pendants ; les skis au bout, un peu relevés.
+      for (const h of this.hips) h.rotation.x = Math.PI / 2;
+      for (const k of this.knees) k.rotation.x = -Math.PI / 2 + 0.25;
+      this.feet.position.set(0, HIP - SHIN - ANKLE + 0.02, -THIGH - 0.08);
+      this.feet.rotation.x = 0.3;
+    } else {
+      this.feet.position.set(0, 0, 0);
+      this.feet.rotation.x = 0;
+      this.legs(0.08);
+    }
   }
 
   /**
@@ -820,15 +1194,29 @@ export class SkierModel {
     const turned = this.v2.copy(pivot).applyQuaternion(q);
     this.root.position.set(x, z, -y).add(pivot.applyQuaternion(tilt.set(0, 0, 0, 1))).sub(turned);
     this.root.position.y += fallen * 0.18;
-    this.lean.rotation.z = -lean * 0.45;
-    this.lean.rotation.y = this.twist;
-    this.lean.position.y = -crouch * 0.28;
-    this.lean.scale.y = 1 - crouch * 0.12;
+    // Skis sur la carre et corps incliné dans le virage, autour du point d'appui.
+    this.edge.rotation.z = -lean * 0.5;
+    if (!this.seated) {
+      // On plie les genoux (pas le dos) : les hanches descendent jusqu'à 0,4 m en boule.
+      const drop = 0.06 + crouch * 0.36;
+      this.body.position.y = -drop;
+      this.legs(drop);
+      this.upper.position.y = HIP;
+      // Buste vers la pente, penché en avant (plus en boule), un peu dans le virage.
+      this.upper.rotation.set(-(0.22 + crouch * 0.55), this.twist, lean * 0.12);
+      this.swing += 0.08;
+      this.arms(crouch > 0.85 ? 0 : Math.sin(this.swing) * 0.3 * Math.min(1, Math.abs(lean) * 2));
+    } else {
+      this.body.position.y = 0;
+      this.upper.rotation.set(-0.1, 0, 0);
+      this.arms(0);
+    }
     this.shadow.position.set(x, groundZ + 0.06, -y);
     this.shadow.quaternion.setFromUnitVectors(Y_AXIS, normal);
     const above = Math.max(0, z - groundZ);
     (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.22 / (1 + above * 0.4);
   }
+  private swing = 0;
   /** Le haut du corps tourné vers la pente (radians, par rapport aux skis). */
   private twist = 0;
   setTwist(rad: number): void {
@@ -917,5 +1305,70 @@ export class SnowSpray {
       }
     }
     this.points.geometry.getAttribute('position').needsUpdate = true;
+  }
+}
+
+/**
+ * Les traces laissées dans la neige : deux sillons fins (un par ski), ou une large trace de
+ * snowboard, qui s'effacent au bout de quelques centaines de mètres.
+ */
+export class SkiTracks {
+  readonly mesh: THREE.Mesh;
+  private pts: { x: number; y: number; hx: number; hy: number; gap: boolean }[] = [];
+  private pos: Float32Array;
+  private geo = new THREE.BufferGeometry();
+  private lastX = NaN;
+  private lastY = NaN;
+  private broken = true;
+
+  constructor(private max = 500) {
+    // Deux skis × deux bords × points.
+    this.pos = new Float32Array(max * 4 * 3);
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    this.mesh = new THREE.Mesh(
+      this.geo,
+      new THREE.MeshBasicMaterial({ color: '#9fb2c9', transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
+    );
+    this.mesh.frustumCulled = false;
+  }
+
+  /** Oublie toutes les traces (nouveau départ). */
+  clear(): void {
+    this.pts = [];
+    this.broken = true;
+    this.lastX = this.lastY = NaN;
+    this.geo.setIndex([]);
+  }
+
+  /** Interrompt la trace (saut, arrêt, remontée). */
+  lift(): void {
+    this.broken = true;
+  }
+
+  /** Ajoute un point de trace sous le skieur (direction des skis `heading`). */
+  add(w: World, step: number, x: number, y: number, heading: number, board: boolean): void {
+    if (Math.hypot(x - this.lastX, y - this.lastY) < 0.6) return;
+    this.lastX = x;
+    this.lastY = y;
+    this.pts.push({ x, y, hx: Math.cos(heading), hy: -Math.sin(heading), gap: this.broken });
+    this.broken = false;
+    if (this.pts.length > this.max) this.pts.shift();
+    // Reconstruit la bande : chaque ski a ses deux bords.
+    const lanes = board ? [[-0.14, 0.14]] : [[-0.16, -0.08], [0.08, 0.16]];
+    const idx: number[] = [];
+    this.pts.forEach((p, i) => {
+      const z = meshHeight(w, p.x, p.y, step) + 0.03;
+      lanes.forEach(([a, b], l) => {
+        const k = (i * 2 + l) * 2;
+        this.pos.set([p.x + p.hx * a, z, -(p.y + p.hy * a)], k * 3);
+        this.pos.set([p.x + p.hx * b, z, -(p.y + p.hy * b)], (k + 1) * 3);
+        if (i > 0 && !p.gap) {
+          const q = ((i - 1) * 2 + l) * 2;
+          idx.push(q, q + 1, k, k, q + 1, k + 1);
+        }
+      });
+    });
+    this.geo.setIndex(idx);
+    this.geo.getAttribute('position').needsUpdate = true;
   }
 }

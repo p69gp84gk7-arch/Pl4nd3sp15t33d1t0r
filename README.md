@@ -57,12 +57,15 @@ de l'IGN), entre les **vraies bordures des pistes** (les zones de pistes du plan
 importées d'un KMZ Google Earth). Dès que le plan a des zones de pistes, seules ces zones
 comptent : une piste qui n'a qu'un tracé (sans zone) n'est pas dessinée dans le jeu, pour ne pas
 ajouter de lignes en travers. Si le plan n'a aucune zone, chaque piste prend une bande d'une
-trentaine de mètres autour de son tracé. Dans la piste, la neige est damée et blanche ; seule la
-**bordure extérieure** est colorée : une ligne fine à la couleur de la piste, posée sur la neige,
-avec des **jalons** plantés tous les 30 m environ. Là où deux pistes se touchent ou se
-chevauchent, les bordures intérieures sont cachées : on ne voit que le bord du domaine damé, et
-les lignes ne se croisent plus.
+trentaine de mètres autour de son tracé. Les pistes sont en neige damée, blanche, et **balisées
+par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
+25 m juste à l'extérieur du bord ; ceux du bord droit (en descendant) ont le haut **orange
+fluo**. Seul le bord du domaine skiable est jalonné : jamais de jalon au milieu d'une piste, ni
+entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 
+- **Petit plan des pistes** : en haut à gauche, un plan autour du skieur (pistes, forêts,
+  remontées, bâtiments, canons), le nord en haut, avec une flèche rouge pour le skieur. On le
+  touche pour voir tout le domaine, et on le touche encore pour le réduire.
 - **Départs** : au début, la caméra tourne au-dessus du domaine et une liste propose de partir
   du **haut d'une remontée** ou du **haut d'une piste**, de la plus haute à la plus basse.
 - **Ski libre sur tout le domaine** : une carte du domaine (relief, pistes, forêts, remontées)
@@ -77,13 +80,25 @@ les lignes ne se croisent plus.
     raide ou en poudreuse ;
   - **freiner** : lentement, c'est le **chasse-neige** ; plus vite, les skis se mettent en
     **travers** et l'on dérape jusqu'à l'arrêt ;
-  - le skieur **s'incline** dans le virage selon sa force, **plie les jambes** (plus en virage et
+  - le skieur **s'incline** dans le virage selon sa force, **plie les genoux** (plus en virage et
     en vitesse), et garde le **haut du corps tourné vers la pente** ;
   - la caméra suit la trace, et non les skis.
-- **Canons à neige** : les canons de l'Éditeur (couche Équipements, par exemple importés d'un
-  KML) sont posés dans le jeu, perches et canons à ventilateur, et **soufflent de la neige**
-  quand on passe près d'eux. On les voit en points bleus sur la carte du ski libre. Attention :
-  rentrer dedans (ou dans un pylône) fait tomber.
+- **Canons à neige**, en décor (ils ne soufflent pas) : les canons de l'Éditeur (couche
+  Équipements, par exemple importés d'un KML) sont posés dans le jeu, tournés vers l'aval. Ce
+  sont des **perches** (matelas rouge, coffret, tube incliné et tête à buses), sauf les numéros
+  2, 7, 32, 33, 50, 57, 92, 120, 121, 179 et 221 : des **enneigeurs ventilateurs sur mât**, dans
+  le style d'un TR8 (fût blanc, couronne de buses, grille du ventilateur, armoire électrique).
+  Le numéro est celui du canon dans l'Éditeur (ou dans son nom, « BP179 »). On les voit en points
+  bleus sur les plans. Rentrer dedans (ou dans un pylône) fait tomber.
+- **Bâtiments** : ceux de l'Éditeur, comme dans sa vue 3D (même contour, même hauteur, 8 m si
+  elle n'est pas notée, mêmes murs clairs), avec un toit enneigé. On ne passe pas au travers, et
+  il n'y a pas de sapins dedans.
+- **Le skieur** : casque et masque, veste, gants, pantalon, chaussures, skis à spatule relevée
+  avec leurs fixations, bâtons à rondelle. Il **plie vraiment les genoux**, met les skis **sur
+  la carre** dans les virages et laisse **ses traces dans la neige** derrière lui.
+- **Rendu** : lumière d'un soleil d'hiver avec de vraies **ombres** (skieur, jalons, canons,
+  bâtiments, remontées, et sapins sur ordinateur), grain de la neige visible de près, sapins à
+  étages poudrés de neige, reflet bleuté de la neige dans les ombres.
 - **Sauts et figures** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche
   pour sauter. En l'air, **gauche / droite** font tourner sur soi (180, 360, 540…), **accélérer**
   fait un salto avant et **freiner** un salto arrière. À la réception, la figure est jugée : bien
