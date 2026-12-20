@@ -1,0 +1,381 @@
+/**
+ * Le domaine du jeu, en calcul pur : une grille régulière (en mètres) qui donne en chaque point
+ * l'altitude, ce qu'il y a au sol (piste damée, neige hors-piste, forêt) et la piste où l'on est.
+ *
+ * Les pistes viennent du plan : les zones (vraies bordures, par exemple importées d'un KMZ
+ * Google Earth) en priorité, sinon une bande autour du tracé de la piste.
+ */
+import type { Position } from 'geojson';
+import type { Ground, Surface } from './physics';
+
+export type Bbox = [number, number, number, number];
+
+/** Une piste (ou un espace ludique) telle que le jeu la connaît. */
+export interface GamePiste {
+  name: string;
+  /** Couleur de la piste (verte, bleue…) ou espace ludique (« fun:luge »…). */
+  kind: string;
+  /** Zones (polygones : contour puis trous), en longitude, latitude. */
+  areas: Position[][][];
+  /** Tracés (lignes), en longitude, latitude. */
+  lines: Position[][];
+}
+
+export interface GameLift {
+  name: string;
+  kind: string;
+  line: Position[];
+}
+
+/** Ce que l'application donne au jeu. */
+export interface GameSource {
+  /** Emprise jouable (longitudes, latitudes). */
+  area: Bbox;
+  pistes: GamePiste[];
+  lifts: GameLift[];
+  /** Forêts du plan (polygones). */
+  forests: Position[][][];
+}
+
+const EARTH = 6378137;
+const RAD = Math.PI / 180;
+
+/**
+ * Repère local en mètres autour d'un point : x vers l'est, y vers le nord.
+ * On passe par la projection Web Mercator (celle des grilles IGN) ramenée à l'échelle réelle.
+ */
+export class Frame {
+  /** Centre en mètres Web Mercator. */
+  readonly cx: number;
+  readonly cy: number;
+  /** Échelle réelle de la projection à cette latitude. */
+  readonly k: number;
+
+  constructor(lng: number, lat: number) {
+    this.cx = EARTH * lng * RAD;
+    this.cy = EARTH * Math.log(Math.tan(Math.PI / 4 + (lat * RAD) / 2));
+    this.k = Math.cos(lat * RAD);
+  }
+
+  toLocal(lng: number, lat: number): [number, number] {
+    const X = EARTH * lng * RAD;
+    const Y = EARTH * Math.log(Math.tan(Math.PI / 4 + (lat * RAD) / 2));
+    return [(X - this.cx) * this.k, (Y - this.cy) * this.k];
+  }
+
+  toLngLat(x: number, y: number): [number, number] {
+    const X = x / this.k + this.cx;
+    const Y = y / this.k + this.cy;
+    return [X / EARTH / RAD, (2 * Math.atan(Math.exp(Y / EARTH)) - Math.PI / 2) / RAD];
+  }
+
+  /** Emprise locale (mètres) → emprise Web Mercator (mètres), pour demander les altitudes. */
+  toMercator(b: Bbox): Bbox {
+    return [b[0] / this.k + this.cx, b[1] / this.k + this.cy, b[2] / this.k + this.cx, b[3] / this.k + this.cy];
+  }
+}
+
+/** Codes du sol dans la grille. */
+export const SNOW = 0;
+export const PISTE = 1;
+export const FOREST = 2;
+
+export interface World {
+  frame: Frame;
+  cols: number;
+  rows: number;
+  /** Taille d'une case (m). */
+  cell: number;
+  /** Bord ouest et bord nord de la grille (m, repère local). */
+  west: number;
+  north: number;
+  /** Altitudes (m), ligne 0 au nord. */
+  h: Float32Array;
+  /** Hauteur des arbres (m), si connue. */
+  canopy?: Float32Array;
+  /** Sol : SNOW, PISTE ou FOREST. */
+  surf: Uint8Array;
+  /** Piste de chaque case : son numéro + 1 dans `pistes` (0 = aucune). */
+  piste: Uint16Array;
+  pistes: { name: string; kind: string }[];
+  lifts: { name: string; kind: string; pts: [number, number][] }[];
+}
+
+/** Grille vide (altitudes à remplir) couvrant une emprise locale, avec des cases de `cell` mètres. */
+export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
+  const cols = Math.max(4, Math.round((bbox[2] - bbox[0]) / cell));
+  const rows = Math.max(4, Math.round((bbox[3] - bbox[1]) / cell));
+  const n = cols * rows;
+  return {
+    frame,
+    cols,
+    rows,
+    cell,
+    west: bbox[0],
+    north: bbox[1] + rows * cell,
+    h: new Float32Array(n),
+    surf: new Uint8Array(n),
+    piste: new Uint16Array(n),
+    pistes: [],
+    lifts: [],
+  };
+}
+
+/** Emprise locale exacte de la grille (ouest, sud, est, nord). */
+export function worldBbox(w: World): Bbox {
+  return [w.west, w.north - w.rows * w.cell, w.west + w.cols * w.cell, w.north];
+}
+
+/** Position (colonne, ligne) fractionnaire d'un point : le centre de la case (0, 0) vaut (0, 0). */
+export function toCell(w: World, x: number, y: number): [number, number] {
+  return [(x - w.west) / w.cell - 0.5, (w.north - y) / w.cell - 0.5];
+}
+
+/** Centre d'une case, en mètres. */
+export function cellCenter(w: World, c: number, r: number): [number, number] {
+  return [w.west + (c + 0.5) * w.cell, w.north - (r + 0.5) * w.cell];
+}
+
+/** Altitude interpolée (les bords de la grille prolongent la dernière valeur). */
+export function heightAt(w: World, x: number, y: number): number {
+  return bilinear(w.h, w.cols, w.rows, ...toCell(w, x, y));
+}
+
+export function bilinear(a: Float32Array, cols: number, rows: number, c: number, r: number): number {
+  const cc = Math.max(0, Math.min(cols - 1.0001, c));
+  const rr = Math.max(0, Math.min(rows - 1.0001, r));
+  const c0 = Math.floor(cc);
+  const r0 = Math.floor(rr);
+  const fx = cc - c0;
+  const fy = rr - r0;
+  const i = r0 * cols + c0;
+  const top = a[i] + (a[i + 1] - a[i]) * fx;
+  const bottom = a[i + cols] + (a[i + cols + 1] - a[i + cols]) * fx;
+  return top + (bottom - top) * fy;
+}
+
+/** Case la plus proche d'un point (−1 en dehors). */
+export function cellIndex(w: World, x: number, y: number): number {
+  const c = Math.floor((x - w.west) / w.cell);
+  const r = Math.floor((w.north - y) / w.cell);
+  if (c < 0 || r < 0 || c >= w.cols || r >= w.rows) return -1;
+  return r * w.cols + c;
+}
+
+/** La piste sous un point (undefined hors piste). */
+export function pisteAt(w: World, x: number, y: number): { name: string; kind: string } | undefined {
+  const i = cellIndex(w, x, y);
+  return i < 0 || !w.piste[i] ? undefined : w.pistes[w.piste[i] - 1];
+}
+
+/** Le terrain vu par la glisse. Une marge de quelques cases au bord n'est pas jouable. */
+export function groundOf(w: World): Ground {
+  const [W, S, E, N] = worldBbox(w);
+  const m = w.cell * 3;
+  return {
+    height: (x, y) => heightAt(w, x, y),
+    surface: (x, y): Surface => {
+      const i = cellIndex(w, x, y);
+      const s = i < 0 ? SNOW : w.surf[i];
+      return s === PISTE ? 'piste' : s === FOREST ? 'forest' : 'snow';
+    },
+    inside: (x, y) => x > W + m && x < E - m && y > S + m && y < N - m,
+  };
+}
+
+/**
+ * Remplit les cases dont le centre est dans un polygone (contour puis trous, en mètres locaux).
+ * `paint(i)` est appelé pour chaque case couverte.
+ */
+export function fillPolygon(w: World, rings: [number, number][][], paint: (i: number) => void): void {
+  const pts = rings.map((ring) => ring.map(([x, y]) => toCell(w, x, y)));
+  let rMin = Infinity;
+  let rMax = -Infinity;
+  for (const ring of pts)
+    for (const [, r] of ring) {
+      rMin = Math.min(rMin, r);
+      rMax = Math.max(rMax, r);
+    }
+  const r0 = Math.max(0, Math.ceil(rMin));
+  const r1 = Math.min(w.rows - 1, Math.floor(rMax));
+  const xs: number[] = [];
+  for (let r = r0; r <= r1; r++) {
+    xs.length = 0;
+    for (const ring of pts) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [ca, ra] = ring[i];
+        const [cb, rb] = ring[j];
+        if (ra > r !== rb > r) xs.push(ca + ((r - ra) / (rb - ra)) * (cb - ca));
+      }
+    }
+    xs.sort((a, b) => a - b);
+    // Règle pair-impair : les trous (et les zones qui se recouvrent mal) restent vides.
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const c0 = Math.max(0, Math.ceil(xs[k]));
+      const c1 = Math.min(w.cols - 1, Math.floor(xs[k + 1]));
+      for (let c = c0; c <= c1; c++) paint(r * w.cols + c);
+    }
+  }
+}
+
+/** Peint une bande de `half` mètres de chaque côté d'une ligne (mètres locaux). */
+export function strokeLine(w: World, line: [number, number][], half: number, paint: (i: number) => void): void {
+  const rad = half / w.cell;
+  const reach = Math.ceil(rad);
+  for (let s = 0; s + 1 < line.length; s++) {
+    const [ca, ra] = toCell(w, ...line[s]);
+    const [cb, rb] = toCell(w, ...line[s + 1]);
+    const len = Math.hypot(cb - ca, rb - ra);
+    const steps = Math.max(1, Math.ceil(len / 0.7));
+    for (let t = 0; t <= steps; t++) {
+      const c = ca + ((cb - ca) * t) / steps;
+      const r = ra + ((rb - ra) * t) / steps;
+      const cr = Math.round(c);
+      const rr = Math.round(r);
+      for (let dr = -reach; dr <= reach; dr++)
+        for (let dc = -reach; dc <= reach; dc++) {
+          const C = cr + dc;
+          const R = rr + dr;
+          if (C < 0 || R < 0 || C >= w.cols || R >= w.rows) continue;
+          if ((C - c) ** 2 + (R - r) ** 2 > rad * rad) continue;
+          paint(R * w.cols + C);
+        }
+    }
+  }
+}
+
+/** Demi-largeur (m) d'une piste connue seulement par son tracé. */
+export const LINE_PISTE_HALF = 14;
+/** Au-dessus de cette hauteur d'arbres (m), c'est de la forêt. */
+export const TREE_MIN = 3;
+
+/**
+ * Remplit le sol de la grille d'après le plan : pistes (zones d'abord, puis bandes autour des
+ * tracés là où il n'y a pas de zone), forêts du plan et arbres mesurés, remontées.
+ */
+export function paintWorld(w: World, src: GameSource): void {
+  const { frame } = w;
+  const local = (ring: Position[]) => ring.map((p) => frame.toLocal(p[0], p[1]));
+  w.surf.fill(SNOW);
+  w.piste.fill(0);
+  w.pistes = src.pistes.map((p) => ({ name: p.name, kind: p.kind }));
+  // Forêt : arbres mesurés par l'IGN, puis forêts dessinées sur le plan.
+  if (w.canopy) for (let i = 0; i < w.canopy.length; i++) if (w.canopy[i] > TREE_MIN) w.surf[i] = FOREST;
+  for (const poly of src.forests) fillPolygon(w, poly.map(local), (i) => (w.surf[i] = FOREST));
+  // Les zones de pistes (vraies bordures), puis les tracés seuls.
+  src.pistes.forEach((p, n) => {
+    for (const poly of p.areas)
+      fillPolygon(w, poly.map(local), (i) => {
+        w.surf[i] = PISTE;
+        w.piste[i] = n + 1;
+      });
+  });
+  const zoned = new Uint8Array(w.piste.length);
+  for (let i = 0; i < zoned.length; i++) zoned[i] = w.piste[i] ? 1 : 0;
+  src.pistes.forEach((p, n) => {
+    for (const line of p.lines)
+      strokeLine(w, local(line), LINE_PISTE_HALF, (i) => {
+        if (zoned[i]) return;
+        w.surf[i] = PISTE;
+        if (!w.piste[i]) w.piste[i] = n + 1;
+      });
+  });
+  w.lifts = src.lifts.filter((l) => l.line.length >= 2).map((l) => ({ name: l.name, kind: l.kind, pts: local(l.line) }));
+}
+
+/** Nom simplifié pour reconnaître deux fois la même chose (« Lac » et « lac »). */
+const norm = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/** Un endroit d'où partir. */
+export interface Departure {
+  label: string;
+  /** « lift » : en haut d'une remontée ; « piste » : en haut d'une piste. */
+  type: 'lift' | 'piste';
+  kind: string;
+  x: number;
+  y: number;
+  alt: number;
+}
+
+/**
+ * Les départs possibles : le haut de chaque remontée (le bout le plus haut, un peu en avant pour
+ * ne pas être sous le câble) et le haut de chaque piste nommée. Du plus haut au plus bas.
+ */
+export function departures(w: World, src: GameSource): Departure[] {
+  const out: Departure[] = [];
+  const [W, S, E, N] = worldBbox(w);
+  const m = w.cell * 6;
+  const ok = (x: number, y: number) => x > W + m && x < E - m && y > S + m && y < N - m;
+  for (const l of w.lifts) {
+    const a = l.pts[0];
+    const b = l.pts[l.pts.length - 1];
+    const [top, before] = heightAt(w, ...a) > heightAt(w, ...b) ? [a, l.pts[1]] : [b, l.pts[l.pts.length - 2]];
+    // Un peu au-delà de la gare d'arrivée, dans le prolongement de la remontée.
+    const dx = top[0] - before[0];
+    const dy = top[1] - before[1];
+    const d = Math.hypot(dx, dy) || 1;
+    const x = top[0] + (dx / d) * 30;
+    const y = top[1] + (dy / d) * 30;
+    if (!ok(x, y)) continue;
+    // Deux tronçons d'une même remontée : un seul départ, le plus haut.
+    const same = out.find((o) => o.type === 'lift' && l.name && norm(o.label) === norm(l.name));
+    if (same) {
+      if (heightAt(w, x, y) > same.alt) Object.assign(same, { x, y, alt: heightAt(w, x, y) });
+      continue;
+    }
+    out.push({ label: l.name || 'Remontée', type: 'lift', kind: l.kind, x, y, alt: heightAt(w, x, y) });
+  }
+  const seen = new Set<string>();
+  for (const p of src.pistes) {
+    if (!p.name || seen.has(norm(p.name)) || p.kind.startsWith('fun:')) continue;
+    let best: [number, number] | undefined;
+    let alt = -Infinity;
+    const pts = [...p.lines.flat(), ...p.areas.flatMap((a) => a[0] ?? [])];
+    for (const q of pts) {
+      const [x, y] = w.frame.toLocal(q[0], q[1]);
+      if (!ok(x, y)) continue;
+      const z = heightAt(w, x, y);
+      if (z > alt) {
+        alt = z;
+        best = [x, y];
+      }
+    }
+    if (!best) continue;
+    seen.add(norm(p.name));
+    out.push({ label: p.name, type: 'piste', kind: p.kind, x: best[0], y: best[1], alt });
+  }
+  return out.sort((a, b) => b.alt - a.alt);
+}
+
+/**
+ * Emprise de jeu (mètres locaux) : celle des pistes et des remontées, avec une marge, limitée à
+ * l'emprise de la station.
+ */
+export function playBbox(frame: Frame, src: GameSource, margin = 400): Bbox {
+  const [W, S] = frame.toLocal(src.area[0], src.area[1]);
+  const [E, N] = frame.toLocal(src.area[2], src.area[3]);
+  let b: Bbox = [Infinity, Infinity, -Infinity, -Infinity];
+  const add = (p: Position) => {
+    const [x, y] = frame.toLocal(p[0], p[1]);
+    if (x < W || x > E || y < S || y > N) return;
+    b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)];
+  };
+  for (const p of src.pistes) {
+    p.lines.forEach((l) => l.forEach(add));
+    p.areas.forEach((a) => a.forEach((r) => r.forEach(add)));
+  }
+  for (const l of src.lifts) l.line.forEach(add);
+  if (!Number.isFinite(b[0])) return [W, S, E, N];
+  return [Math.max(W, b[0] - margin), Math.max(S, b[1] - margin), Math.min(E, b[2] + margin), Math.min(N, b[3] + margin)];
+}
+
+/** Taille des cases : 4 m, ou plus grand pour ne pas dépasser `max` cases sur le grand côté. */
+export function cellSize(b: Bbox, max = 1100, min = 4): number {
+  return Math.max(min, Math.max(b[2] - b[0], b[3] - b[1]) / max);
+}
