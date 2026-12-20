@@ -54,21 +54,36 @@ source brut, qu'il ne sait pas lire.)
 
 L'onglet **Jeu** fait descendre un skieur en 3D sur le **vrai relief** de la station (LiDAR
 de l'IGN), entre les **vraies bordures des pistes** (les zones de pistes du plan, par exemple
-importées d'un KMZ Google Earth). Une piste qui a ses bordures n'est que ses bordures (son tracé
-ne déborde pas) ; une piste sans bordures prend une bande d'une trentaine de mètres autour de son
-tracé. Dans la piste, la neige est damée et blanche ; seule la **bordure** est colorée : une ligne
-fine à la couleur de la piste, posée sur la neige le long du vrai contour (ou des deux côtés de la
-bande), avec des **jalons** plantés tous les 30 m environ.
+importées d'un KMZ Google Earth). Dès que le plan a des zones de pistes, seules ces zones
+comptent : une piste qui n'a qu'un tracé (sans zone) n'est pas dessinée dans le jeu, pour ne pas
+ajouter de lignes en travers. Si le plan n'a aucune zone, chaque piste prend une bande d'une
+trentaine de mètres autour de son tracé. Dans la piste, la neige est damée et blanche ; seule la
+**bordure extérieure** est colorée : une ligne fine à la couleur de la piste, posée sur la neige,
+avec des **jalons** plantés tous les 30 m environ. Là où deux pistes se touchent ou se
+chevauchent, les bordures intérieures sont cachées : on ne voit que le bord du domaine damé, et
+les lignes ne se croisent plus.
 
 - **Départs** : au début, la caméra tourne au-dessus du domaine et une liste propose de partir
   du **haut d'une remontée** ou du **haut d'une piste**, de la plus haute à la plus basse.
 - **Ski libre sur tout le domaine** : une carte du domaine (relief, pistes, forêts, remontées)
   est en haut de l'onglet Départs ; on la touche pour partir de n'importe où. Le hors-piste est
   permis : la **poudreuse** et la **forêt** freinent un peu plus que la piste damée.
-- **La glisse** : dans un virage, la trace suit en partie les skis (on « coupe ») et le reste
-  **dérape**, ce qui freine ; les carres finissent par accrocher, mieux sur piste damée qu'en
-  poudreuse. En traversée, on glisse un peu vers le bas. Freiner met les skis en travers. La
-  neige gicle dans les virages appuyés et les freinages.
+- **La glisse, comme l'enseignent les moniteurs** :
+  - on **pivote** les skis (plus facilement lentement qu'à grande vitesse) ; la trace suit
+    ensuite les skis autant que les **carres** tiennent. Virage court et rond : les carres
+    tiennent et la vitesse reste (virage **coupé**). Virage trop sec : les skis **dérapent**, la
+    neige gicle et l'on ralentit. Enchaîner les virages sert donc à garder sa vitesse en main ;
+  - en **traversée**, les carres tiennent : on ne glisse pas vers le bas, sauf dans une pente très
+    raide ou en poudreuse ;
+  - **freiner** : lentement, c'est le **chasse-neige** ; plus vite, les skis se mettent en
+    **travers** et l'on dérape jusqu'à l'arrêt ;
+  - le skieur **s'incline** dans le virage selon sa force, **plie les jambes** (plus en virage et
+    en vitesse), et garde le **haut du corps tourné vers la pente** ;
+  - la caméra suit la trace, et non les skis.
+- **Canons à neige** : les canons de l'Éditeur (couche Équipements, par exemple importés d'un
+  KML) sont posés dans le jeu, perches et canons à ventilateur, et **soufflent de la neige**
+  quand on passe près d'eux. On les voit en points bleus sur la carte du ski libre. Attention :
+  rentrer dedans (ou dans un pylône) fait tomber.
 - **Sauts et figures** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche
   pour sauter. En l'air, **gauche / droite** font tourner sur soi (180, 360, 540…), **accélérer**
   fait un salto avant et **freiner** un salto arrière. À la réception, la figure est jugée : bien

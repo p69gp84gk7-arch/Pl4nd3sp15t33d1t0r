@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FUN_ZONES, PISTE_DIFFICULTIES } from '../osm/categories';
 import { cableAt, carriersAt, type CarrierType, type LiftLine } from './lifts';
-import { cellCenter, FOREST, heightAt, PISTE, toCell, type World } from './world';
+import { borderPieces, cellCenter, FOREST, heightAt, PISTE, toCell, type World } from './world';
 
 /** Cases par côté d'un morceau de relief (pour ne dessiner que ce qui est à l'écran). */
 const CHUNK = 64;
@@ -101,47 +101,33 @@ export function meshHeight(w: World, x: number, y: number, step: number): number
   return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fy);
 }
 
-/** Points d'un contour (fermé, ou ouvert : une ligne) tous les `step` mètres environ. */
-function densify(ring: [number, number][], step: number, open = false): [number, number][] {
-  const out: [number, number][] = [];
-  for (let i = 0; i < ring.length - (open ? 1 : 0); i++) {
-    const a = ring[i];
-    const b = ring[(i + 1) % ring.length];
-    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
-    for (let t = 0; t < n; t++) out.push([a[0] + ((b[0] - a[0]) * t) / n, a[1] + ((b[1] - a[1]) * t) / n]);
-  }
-  if (open && ring.length) out.push(ring[ring.length - 1]);
-  return out;
-}
-
 /**
  * Les bordures des pistes : une ligne fine à la couleur de la piste, posée sur la neige le long
  * du vrai contour, et des jalons (piquets à la couleur de la piste) tous les 30 m environ.
- * Une piste sans bordures (tracé seul) est bordée des deux côtés de la bande autour de son tracé.
+ * Seul le bord du domaine skiable est dessiné (voir borderPieces) : les lignes ne se croisent pas.
  */
 export function buildBorders(w: World, step: number, maxPoles = 6000): THREE.Group {
   const group = new THREE.Group();
-  const HALF = 0.8;
+  const HALF = 0.3;
   const LIFT = 0.12;
   const pos: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
   const poles: [number, number, number][] = [];
   const color = new THREE.Color();
-  for (const b of w.borders) {
+  for (const b of borderPieces(w)) {
     const kind = w.pistes[b.piste - 1]?.kind ?? '';
     color.set(pisteColor(kind));
-    const open = !!b.open;
-    const pts = densify(b.ring, 3, open);
+    const pts = b.pts;
     const n = pts.length;
-    if (n < (open ? 2 : 3)) continue;
+    if (n < 2) continue;
     const base = pos.length / 3;
     // Deux bordures qui se touchent ne se mélangent pas : chaque piste un peu plus haut que l'autre.
     const lift = LIFT + (b.piste % 5) * 0.04;
     for (let i = 0; i < n; i++) {
       const p = pts[i];
-      const prev = open ? pts[Math.max(0, i - 1)] : pts[(i - 1 + n) % n];
-      const next = open ? pts[Math.min(n - 1, i + 1)] : pts[(i + 1) % n];
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(n - 1, i + 1)];
       let dx = next[0] - prev[0];
       let dy = next[1] - prev[1];
       const d = Math.hypot(dx, dy) || 1;
@@ -155,9 +141,9 @@ export function buildBorders(w: World, step: number, maxPoles = 6000): THREE.Gro
         col.push(color.r, color.g, color.b);
       }
     }
-    for (let i = 0; i < n - (open ? 1 : 0); i++) {
+    for (let i = 0; i < n - 1; i++) {
       const a = base + i * 2;
-      const c = base + ((i + 1) % n) * 2;
+      const c = a + 2;
       idx.push(a, a + 1, c, c, a + 1, c + 1);
     }
     let walked = 0;
@@ -459,6 +445,74 @@ export function buildLifts(w: World, lines: LiftLine[]): THREE.Group {
   }
   if (parts.length) group.add(new THREE.Mesh(mergeGeometries(parts)!, new THREE.MeshLambertMaterial({ vertexColors: true })));
   return group;
+}
+
+/** Une buse de canon : d'où sort la neige, et vers où (direction horizontale, radians). */
+export interface Nozzle {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+}
+
+/** Inclinaison des perches (radians). */
+const LANCE_TILT = 0.3;
+
+/**
+ * Les canons à neige : perches (longue perche fine inclinée, matelas de protection rouge à la
+ * base) et canons ventilateurs (châssis sur roues, mât, gros fût tourné vers le haut).
+ */
+export function buildCannons(w: World): { group: THREE.Group; nozzles: Nozzle[] } {
+  const group = new THREE.Group();
+  const nozzles: Nozzle[] = [];
+  if (!w.cannons.length) return { group, nozzles };
+  // Perche dessinée pour 9 m de haut (mise à l'échelle ensuite), penchée vers −Z.
+  const H = 9;
+  const lance = mergeGeometries([
+    painted(new THREE.CylinderGeometry(0.5, 0.55, H / 5, 12).translate(0, H / 10, 0), '#d62828'),
+    painted(new THREE.CylinderGeometry(0.51, 0.51, 0.2, 12).translate(0, H / 5 - 0.35, 0), '#f5f5f5'),
+    painted(new THREE.CylinderGeometry(0.05, 0.08, H, 6).translate(0, H / 2, 0).rotateX(-LANCE_TILT), '#9aa3ad'),
+    painted(new THREE.CylinderGeometry(0.1, 0.1, 0.5, 8).translate(0, H, 0).rotateX(-LANCE_TILT), '#3d434b'),
+    painted(new THREE.BoxGeometry(0.4, 0.5, 0.3).translate(0.45, 0.6, 0.45), '#5b6470'),
+  ])!;
+  // Canon ventilateur dessiné pour 3 m de haut.
+  const fan = mergeGeometries([
+    painted(new THREE.BoxGeometry(1.8, 0.35, 1.1).translate(0, 0.55, 0), '#3d434b'),
+    ...[-0.75, 0.75].map((sx) => painted(new THREE.CylinderGeometry(0.33, 0.33, 0.22, 12).rotateZ(Math.PI / 2).translate(sx, 0.33, 0.35), '#1f2328')),
+    painted(new THREE.CylinderGeometry(0.5, 0.5, 1.2, 12).translate(0, 1.15, 0), '#d62828'),
+    painted(new THREE.CylinderGeometry(0.12, 0.14, 1.9, 8).translate(0, 1.6, 0), '#8a949f'),
+    painted(new THREE.CylinderGeometry(0.7, 0.62, 1.5, 16, 1, true).rotateX(Math.PI / 2 - 0.45).translate(0, 2.55, -0.2), '#eef0f2'),
+    painted(new THREE.CylinderGeometry(0.72, 0.72, 0.18, 16, 1, true).rotateX(Math.PI / 2 - 0.45).translate(0, 2.88, -0.85), '#f39c12'),
+    painted(new THREE.CylinderGeometry(0.55, 0.55, 0.06, 16).rotateX(Math.PI / 2 - 0.45).translate(0, 2.25, 0.4), '#2b2f35'),
+  ])!;
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const lances = w.cannons.filter((c) => c.kind === 'snow_lance');
+  const fans = w.cannons.filter((c) => c.kind !== 'snow_lance');
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const [list, geo, base] of [
+    [lances, lance, H],
+    [fans, fan, 3],
+  ] as const) {
+    if (!list.length) continue;
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach((c, k) => {
+      // Orientation variée mais toujours la même pour un canon donné.
+      const heading = ((Math.round(c.x * 7 + c.y * 13) * 137.5) % 360) * (Math.PI / 180);
+      const s = c.height / base;
+      const gz = heightAt(w, c.x, c.y);
+      q.setFromAxisAngle(up, -heading);
+      m.compose(new THREE.Vector3(c.x, gz - 0.05, -c.y), q, new THREE.Vector3(s, s, s));
+      mesh.setMatrixAt(k, m);
+      const reach = base === H ? Math.sin(LANCE_TILT) * c.height : 1.0 * s;
+      const top = base === H ? Math.cos(LANCE_TILT) * c.height : 2.9 * s;
+      nozzles.push({ x: c.x + Math.sin(heading) * reach, y: c.y + Math.cos(heading) * reach, z: gz + top, heading });
+    });
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
+  return { group, nozzles };
 }
 
 /** Ajoute des couleurs par sommet à une géométrie (pour fusionner des pièces de couleurs différentes). */
@@ -767,12 +821,18 @@ export class SkierModel {
     this.root.position.set(x, z, -y).add(pivot.applyQuaternion(tilt.set(0, 0, 0, 1))).sub(turned);
     this.root.position.y += fallen * 0.18;
     this.lean.rotation.z = -lean * 0.45;
+    this.lean.rotation.y = this.twist;
     this.lean.position.y = -crouch * 0.28;
     this.lean.scale.y = 1 - crouch * 0.12;
     this.shadow.position.set(x, groundZ + 0.06, -y);
     this.shadow.quaternion.setFromUnitVectors(Y_AXIS, normal);
     const above = Math.max(0, z - groundZ);
     (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.22 / (1 + above * 0.4);
+  }
+  /** Le haut du corps tourné vers la pente (radians, par rapport aux skis). */
+  private twist = 0;
+  setTwist(rad: number): void {
+    this.twist = rad;
   }
   private q1 = new THREE.Quaternion();
   private q2 = new THREE.Quaternion();
@@ -813,7 +873,11 @@ export class SnowSpray {
   private life: Float32Array;
   private next = 0;
 
-  constructor(private max = 400) {
+  constructor(
+    private max = 400,
+    size = 0.22,
+    private lifetime = 0.5,
+  ) {
     this.pos = new Float32Array(max * 3);
     this.vel = new Float32Array(max * 3);
     this.life = new Float32Array(max);
@@ -821,20 +885,20 @@ export class SnowSpray {
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     this.points = new THREE.Points(
       g,
-      new THREE.PointsMaterial({ color: '#ffffff', size: 0.22, transparent: true, opacity: 0.85, depthWrite: false }),
+      new THREE.PointsMaterial({ color: '#ffffff', size, transparent: true, opacity: 0.85, depthWrite: false }),
     );
     this.points.frustumCulled = false;
     this.pos.fill(-1e5);
   }
 
   /** Lance `n` grains depuis (x, y, z), poussés dans la direction (vx, vy) (repère du jeu). */
-  emit(n: number, x: number, y: number, z: number, vx: number, vy: number): void {
+  emit(n: number, x: number, y: number, z: number, vx: number, vy: number, rise = 1.2): void {
     for (let k = 0; k < n; k++) {
       const i = this.next;
       this.next = (this.next + 1) % this.max;
       this.pos.set([x + (Math.random() - 0.5) * 0.6, z + 0.1, -(y + (Math.random() - 0.5) * 0.6)], i * 3);
-      this.vel.set([vx * (0.4 + Math.random() * 0.6) + (Math.random() - 0.5) * 2, 1.2 + Math.random() * 2.4, -(vy * (0.4 + Math.random() * 0.6) + (Math.random() - 0.5) * 2)], i * 3);
-      this.life[i] = 0.5 + Math.random() * 0.5;
+      this.vel.set([vx * (0.4 + Math.random() * 0.6) + (Math.random() - 0.5) * 2, rise + Math.random() * 2.4, -(vy * (0.4 + Math.random() * 0.6) + (Math.random() - 0.5) * 2)], i * 3);
+      this.life[i] = this.lifetime * (1 + Math.random());
     }
   }
 

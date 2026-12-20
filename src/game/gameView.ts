@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { el } from '../panorama/panoramaEditor';
 import { icon } from '../ui/glyphs';
-import { downhill, SKI, SNOWBOARD, startSkier, step, type Input, type Landing, type Skier } from './physics';
+import { downhill, FALL_TIME, SKI, SNOWBOARD, startSkier, step, wrap, type Input, type Landing, type Skier } from './physics';
 import {
   ACHIEVEMENTS,
   challenges,
@@ -32,6 +32,7 @@ import { advanceRide, boardable, cableAt, liftLines, RIDE_FAST, type LiftLine, t
 import {
   buildLifts,
   buildBorders,
+  buildCannons,
   buildTerrain,
   buildTrees,
   DEFAULT_LOOK,
@@ -43,6 +44,7 @@ import {
   SEAT_DROP,
   SkierModel,
   SnowSpray,
+  type Nozzle,
   type SkierLook,
 } from './scene';
 import { loadWorldTerrain } from './terrainLoad';
@@ -177,6 +179,11 @@ export class GameView {
   /** Drapeau d'arrivée du défi en cours. */
   private flag = makeFlag();
   private spray = new SnowSpray();
+  /** La neige que crachent les canons proches. */
+  private plume = new SnowSpray(900, 0.5, 1.4);
+  private nozzles: Nozzle[] = [];
+  /** Ce qu'on peut percuter : canons, pylônes (x, y, rayon). */
+  private obstacles: [number, number, number][] = [];
 
   private skier?: Skier;
   private start?: Departure;
@@ -206,7 +213,7 @@ export class GameView {
     private root: HTMLElement,
     private opts: GameOptions,
   ) {
-    this.scene.add(this.decor, this.model.root, this.model.ground, this.flag, this.spray.points);
+    this.scene.add(this.decor, this.model.root, this.model.ground, this.flag, this.spray.points, this.plume.points);
     this.flag.visible = false;
     this.root.replaceChildren(this.stage, this.hud, this.pads, el('div', { class: 'game-board-row' }, this.boardBtn, this.skipBtn), this.toastEl, this.menu);
     this.toastEl.hidden = true;
@@ -332,7 +339,20 @@ export class GameView {
     this.lines = liftLines(w);
     this.ride = undefined;
     this.carriers = new LiftCarriers(this.lines);
-    this.decor.add(buildTerrain(w, tex, coarse() ? 3 : 2), buildTrees(w, coarse() ? 18000 : 50000), buildLifts(w, this.lines), buildBorders(w, coarse() ? 3 : 2, coarse() ? 3000 : 8000), this.carriers.group);
+    const cannons = buildCannons(w);
+    this.nozzles = cannons.nozzles;
+    this.obstacles = [
+      ...w.cannons.map((c): [number, number, number] => [c.x, c.y, c.kind === 'snow_lance' ? 0.6 : 1.1]),
+      ...this.lines.flatMap((l) => l.pylons.map((i): [number, number, number] => [l.pts[i][0], l.pts[i][1], l.type === 'tbar' ? 0.35 : 0.6])),
+    ];
+    this.decor.add(
+      buildTerrain(w, tex, coarse() ? 3 : 2),
+      buildTrees(w, coarse() ? 18000 : 50000),
+      buildLifts(w, this.lines),
+      buildBorders(w, coarse() ? 3 : 2, coarse() ? 3000 : 8000),
+      cannons.group,
+      this.carriers.group,
+    );
     this.resize();
   }
 
@@ -512,6 +532,12 @@ export class GameView {
         ctx.beginPath();
         l.pts.forEach(([x, y], k) => (k ? ctx.lineTo(...toPx(x, y)) : ctx.moveTo(...toPx(x, y))));
         ctx.stroke();
+      }
+      // Les canons à neige : de petits points bleus.
+      ctx.fillStyle = '#0288d1';
+      for (const c of w.cannons) {
+        const [px, py] = toPx(c.x, c.y);
+        ctx.fillRect(px - 1, py - 1, 2.2, 2.2);
       }
       if (this.skier && this.playing) {
         const [px, py] = toPx(this.skier.x, this.skier.y);
@@ -836,6 +862,7 @@ export class GameView {
           this.skier.landing = undefined;
         }
         this.sprayFrom(this.skier, inp, dt);
+        this.hitObstacle(this.skier);
       }
       this.drawSkier(w, this.skier, inp);
       if (!this.paused) this.placeCamera(false, dt);
@@ -844,6 +871,8 @@ export class GameView {
     } else this.orbitCamera(w, dt);
     this.carriers?.update(this.liftClock, this.ride);
     this.spray.update(dt);
+    this.snowmaking(dt);
+    this.plume.update(dt);
     const inCabin = !!this.ride && this.lines[this.ride.lift]?.type === 'cabin';
     this.model.root.visible = this.playing && !inCabin;
     this.model.ground.visible = this.playing && !inCabin;
@@ -854,15 +883,24 @@ export class GameView {
   private drawSkier(w: World, s: Skier, inp: Input): void {
     const gz = heightAt(w, s.x, s.y);
     normalAt(w, s.x, s.y, this.normal);
-    const lean = s.air || s.fallen ? 0 : inp.steer * Math.min(1, s.speed / 8);
-    const crouch = s.air ? 0.5 : Math.max(s.charge, inp.push && s.speed > 5 ? 1 : Math.min(0.5, s.speed / 40));
-    // En freinant fort, les skis se mettent en travers (dérapage).
-    const want = !s.air && inp.brake && s.speed > 3 ? (inp.steer < 0 ? -1 : 1) * 0.9 : 0;
-    this.skid += (want - this.skid) * Math.min(1, this.lastDt * 15);
+    // Inclinaison d'après la force du virage (comme un vrai skieur, qui se penche d'autant plus
+    // qu'il tourne fort et vite), lissée.
+    const wantLean = s.air || s.fallen ? 0 : Math.max(-1.3, Math.min(1.3, Math.atan(s.turnG) * 1.6));
+    this.leanNow += (wantLean - this.leanNow) * Math.min(1, this.lastDt * 10);
+    // Flexion : on plie dans le virage, on se grandit entre deux virages ; en boule en schuss.
+    const crouch = s.air ? 0.5 : Math.max(s.charge, inp.push && s.speed > 7 ? 1 : Math.min(0.7, 0.12 + Math.abs(s.turnG) * 0.5 + s.speed / 80));
+    // Le buste reste tourné vers le bas de la pente (« face à la pente »), les jambes tournent dessous.
+    const fall = Math.atan2(this.normal.x, -this.normal.z);
+    const steep = Math.hypot(this.normal.x, this.normal.z);
+    const wantTwist = s.air || s.fallen || steep < 0.05 || s.speed < 2 ? 0 : Math.max(-0.5, Math.min(0.5, -wrap(fall - s.heading) * 0.4));
+    this.twistNow += (wantTwist - this.twistNow) * Math.min(1, this.lastDt * 6);
+    this.model.setTwist(this.twistNow);
     const fallen = s.fallen > 0 ? Math.min(1, s.fallen * 3) : 0;
-    this.model.pose(s.x, s.y, s.z, s.heading + s.spin + this.skid, this.normal, lean, crouch, gz, s.flip, fallen);
+    this.model.pose(s.x, s.y, s.z, s.heading + s.spin, this.normal, this.leanNow, crouch, gz, s.flip, fallen);
   }
-  private skid = 0;
+  private leanNow = 0;
+  private camHeading = 0;
+  private twistNow = 0;
   private lastDt = 1 / 60;
 
   /** De la neige soulevée en virage appuyé, en freinant ou en dérapant. */
@@ -876,6 +914,47 @@ export class GameView {
     const vx = Math.cos(s.heading) * right * 3 + Math.sin(s.heading) * s.speed * 0.3;
     const vy = -Math.sin(s.heading) * right * 3 + Math.cos(s.heading) * s.speed * 0.3;
     this.spray.emit(n, s.x, s.y, s.z, vx, vy);
+  }
+
+  /** Percuter un canon ou un pylône : on tombe (ou on s'arrête net, si on allait doucement). */
+  private hitObstacle(s: Skier): void {
+    if (s.air || s.fallen) return;
+    for (const [x, y, r] of this.obstacles) {
+      const dx = s.x - x;
+      const dy = s.y - y;
+      if (dx * dx + dy * dy > (r + 0.35) ** 2) continue;
+      // On est repoussé hors de l'obstacle.
+      const d = Math.hypot(dx, dy) || 1;
+      s.x = x + (dx / d) * (r + 0.4);
+      s.y = y + (dy / d) * (r + 0.4);
+      if (s.speed > 5) {
+        s.fallen = FALL_TIME;
+        s.speed *= 0.15;
+        s.side = 0;
+        this.toast('Aïe ! Attention aux canons et aux pylônes.');
+      } else {
+        s.speed = 0;
+        s.side = 0;
+      }
+      return;
+    }
+  }
+
+  /** Les canons proches du skieur soufflent de la neige. */
+  private plumeClock = 0;
+  private snowmaking(dt: number): void {
+    const s = this.skier;
+    if (!s || !this.nozzles.length || this.paused) return;
+    this.plumeClock += dt;
+    if (this.plumeClock < 1 / 30) return;
+    this.plumeClock = 0;
+    let n = 0;
+    for (const c of this.nozzles) {
+      if (Math.abs(c.x - s.x) > 220 || Math.abs(c.y - s.y) > 220) continue;
+      const v = 9;
+      this.plume.emit(3, c.x, c.y, c.z, Math.sin(c.heading) * v, Math.cos(c.heading) * v, 2.5);
+      if (++n >= 8) break;
+    }
   }
 
   /** Réception d'un saut : figure réussie (points) ou chute. */
@@ -905,8 +984,12 @@ export class GameView {
     const w = this.world;
     const s = this.skier;
     if (!w || !s) return;
-    const fx = Math.sin(s.heading);
-    const fy = Math.cos(s.heading);
+    // La caméra suit la trace (pas les skis, qui peuvent être en travers), en douceur.
+    const track = Math.hypot(s.speed, s.side) > 1 ? s.heading + Math.atan2(s.side, s.speed) : s.heading;
+    if (snap) this.camHeading = track;
+    else this.camHeading += wrap(track - this.camHeading) * Math.min(1, dt * 4);
+    const fx = Math.sin(this.camHeading);
+    const fy = Math.cos(this.camHeading);
     const back = 6.5 + s.speed * 0.12;
     const up = 2.6 + s.speed * 0.04;
     const tx = s.x - fx * back;
@@ -972,7 +1055,9 @@ export class GameView {
       this.progress = parseProgress(localStorage.getItem(progressKey(station)));
       this.discovery = new Discovery(new Set(this.progress.found));
     }
-    this.allPistes = discoverable(w.pistes);
+    // Seules les pistes qui existent sur le terrain du jeu peuvent être découvertes.
+    const present = new Set(w.piste);
+    this.allPistes = discoverable(w.pistes.filter((_, i) => present.has(i + 1)));
     this.chList = challenges(w, src);
   }
 
@@ -1174,7 +1259,7 @@ export class GameView {
   }
 
   /** Pour les essais automatiques. */
-  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number; lifts: { name: string; type: string; bottom: number[] }[]; ride?: Ride; near: number; progress: Progress; challenges: number; chrono?: { key: string; t: number } } {
+  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number; lifts: { name: string; type: string; bottom: number[] }[]; ride?: Ride; near: number; progress: Progress; challenges: number; cannons: number; cannon?: { x: number; y: number }; chrono?: { key: string; t: number } } {
     return {
       playing: this.playing,
       skier: this.skier,
@@ -1185,6 +1270,8 @@ export class GameView {
       near: this.nearLift,
       progress: this.progress,
       challenges: this.chList.length,
+      cannons: this.world?.cannons.length ?? 0,
+      cannon: this.world?.cannons.find((c) => c.kind === 'snow_lance') ?? this.world?.cannons[0],
       chrono: this.chrono ? { key: this.chrono.c.key, t: this.chrono.t } : undefined,
     };
   }

@@ -4,6 +4,7 @@ import { challenges, Discovery, discoverable, formatDistance, formatTime, medalF
 import { downhill, judge, SKI, SNOWBOARD, SPIN_RATE, startSkier, step, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
 import { meshHeight } from '../src/game/scene';
 import {
+  borderPieces,
   cellCenter,
   cellSize,
   departures,
@@ -109,14 +110,33 @@ describe('jeu : glisse du skieur', () => {
     expect(Math.cos(downhill(slopeGround(0.3), 0, 0))).toBeCloseTo(-1, 5);
   });
 
-  it('en traversée, on glisse un peu vers le bas mais on n’accélère pas comme dans la pente', () => {
+  it('en traversée, les carres tiennent ; dans une pente très raide, elles lâchent', () => {
     const g = slopeGround(0.3);
     const east = run({ ...startSkier(0, 0, Math.PI / 2, g), speed: 8 }, g, 5);
     const fall = run({ ...startSkier(0, 0, south, g), speed: 8 }, g, 5);
-    expect(east.x).toBeGreaterThan(0);
+    expect(east.x).toBeGreaterThan(10);
     expect(east.speed).toBeLessThan(fall.speed * 0.5);
-    expect(east.y).toBeLessThan(0);
-    expect(-east.y).toBeLessThan(east.x);
+    expect(Math.abs(east.y)).toBeLessThan(0.3);
+    // Arrêté en travers de la pente : on reste en place, comme un skieur sur ses carres.
+    const still = run(startSkier(0, 0, Math.PI / 2, g), g, 3);
+    expect(Math.hypot(still.x, still.y)).toBeLessThan(0.2);
+    const steep = slopeGround(1.6, 'snow');
+    const slide = run({ ...startSkier(0, 0, Math.PI / 2, steep), speed: 5 }, steep, 2);
+    expect(slide.y).toBeLessThan(-1);
+  });
+
+  it('virage coupé : la trace suit les skis sans perdre de vitesse, et le skieur s’incline', () => {
+    const g = slopeGround(0);
+    let s: Skier = { ...startSkier(0, 0, 0, g), speed: 10 };
+    let tilt = 0;
+    for (let t = 0; t < 0.5; t += 1 / 60) {
+      s = step(s, { steer: 0.35, brake: false, push: false }, 1 / 60, g);
+      tilt = Math.max(tilt, s.turnG);
+    }
+    expect(s.heading).toBeGreaterThan(0.3);
+    expect(Math.abs(s.side)).toBeLessThan(1);
+    expect(s.speed).toBeGreaterThan(9);
+    expect(tilt).toBeGreaterThan(0.3);
   });
 
   it('un virage freiné (dérapé) ralentit plus qu’un virage coupé', () => {
@@ -221,14 +241,11 @@ describe('jeu : le domaine', () => {
     paintWorld(w, src);
     expect(pisteAt(w, -50, 0)?.name).toBe('Les Marmottes');
     expect(pisteAt(w, -50, 260)).toBeUndefined();
-    // Bordures : le contour de la zone, et les deux bords de la bande autour du tracé seul.
+    // Bordures : le contour de la zone seulement.
     expect(w.borders.filter((b) => b.piste === 1 && !b.open)).toHaveLength(1);
-    const lac = w.borders.filter((b) => b.piste === 2);
-    expect(lac).toHaveLength(2);
-    expect(lac.every((b) => b.open)).toBe(true);
-    expect(lac.map((b) => Math.round(b.ring[0][0])).sort((a, b) => a - b)).toEqual([186, 214]);
-    expect(pisteAt(w, 210, 0)?.name).toBe('Le Lac');
-    expect(pisteAt(w, 230, 0)).toBeUndefined();
+    expect(w.borders.filter((b) => b.piste === 2)).toHaveLength(0);
+    // Le plan a des bordures : le tracé seul du Lac (un doublon) ne compte pas.
+    expect(pisteAt(w, 210, 0)).toBeUndefined();
     expect(pisteAt(w, -270, 0)?.kind).toBe('fun:luge');
     const g = groundOf(w);
     expect(g.surface(-50, 0)).toBe('piste');
@@ -241,9 +258,74 @@ describe('jeu : le domaine', () => {
     const lift = d.find((x) => x.type === 'lift')!;
     expect(lift.label).toBe('Céciré');
     expect(lift.y).toBeGreaterThan(300);
-    // Le haut de chaque piste nommée, mais pas les espaces ludiques.
-    expect(d.filter((x) => x.type === 'piste').map((x) => x.label).sort()).toEqual(['Le Lac', 'Les Marmottes']);
+    // Le haut de chaque piste nommée (avec ses bordures), mais pas les espaces ludiques.
+    expect(d.filter((x) => x.type === 'piste').map((x) => x.label).sort()).toEqual(['Les Marmottes']);
+    // On part un peu sous le haut de la piste, dans la pente et toujours sur la piste.
+    const top = d.find((x) => x.type === 'piste')!;
+    expect(pisteAt(w, top.x, top.y)?.name).toBe('Les Marmottes');
+    expect(top.alt).toBeLessThan(heightAt(w, -50, 200));
     expect(d[0].alt).toBeGreaterThanOrEqual(d[d.length - 1].alt);
+  });
+
+  it('sans aucune bordure sur le plan, les tracés seuls font une bande bordée des deux côtés', () => {
+    const src: GameSource = {
+      area: [...ll(-500, -500), ...ll(500, 500)] as [number, number, number, number],
+      pistes: [{ name: 'Le Lac', kind: 'rouge', areas: [], lines: [[ll(200, 200), ll(200, -200)]] }],
+      lifts: [],
+      forests: [],
+    };
+    const w = emptyWorld(frame, [-480, -480, 480, 480], 4);
+    paintWorld(w, src);
+    expect(pisteAt(w, 210, 0)?.name).toBe('Le Lac');
+    expect(pisteAt(w, 230, 0)).toBeUndefined();
+    const lac = w.borders.filter((b) => b.piste === 1);
+    expect(lac).toHaveLength(2);
+    expect(lac.every((b) => b.open)).toBe(true);
+    expect(lac.map((b) => Math.round(b.ring[0][0])).sort((a, b) => a - b)).toEqual([186, 214]);
+  });
+
+  it('les canons à neige du plan sont posés dans le jeu', () => {
+    const src: GameSource = {
+      area: [...ll(-500, -500), ...ll(500, 500)] as [number, number, number, number],
+      pistes: [],
+      lifts: [],
+      forests: [],
+      cannons: [
+        { coord: ll(10, 20), kind: 'snow_lance' },
+        { coord: ll(-50, 0), kind: 'snow_cannon', height: 4 },
+        { coord: ll(5000, 0), kind: 'snow_lance' },
+      ],
+    };
+    const w = emptyWorld(frame, [-480, -480, 480, 480], 4);
+    paintWorld(w, src);
+    expect(w.cannons).toHaveLength(2);
+    expect(w.cannons[0]).toMatchObject({ kind: 'snow_lance', height: 9 });
+    expect(w.cannons[0].x).toBeCloseTo(10, 0);
+    expect(w.cannons[1]).toMatchObject({ kind: 'snow_cannon', height: 4 });
+  });
+
+  it('les bordures ne se croisent pas : seul le bord du domaine skiable est dessiné', () => {
+    // Deux pistes qui se chevauchent (une bleue, une rouge qui empiète dessus).
+    const src: GameSource = {
+      area: [...ll(-500, -500), ...ll(500, 500)] as [number, number, number, number],
+      pistes: [
+        { name: 'Bleue', kind: 'bleue', areas: [square(-100, -200, 0, 200)], lines: [] },
+        { name: 'Rouge', kind: 'rouge', areas: [square(-40, -100, 60, 100)], lines: [] },
+      ],
+      lifts: [],
+      forests: [],
+    };
+    const w = emptyWorld(frame, [-480, -480, 480, 480], 4);
+    paintWorld(w, src);
+    const pieces = borderPieces(w);
+    const all = pieces.flatMap((p) => p.pts.map((q) => ({ piste: p.piste, x: q[0], y: q[1] })));
+    // Le bord de la rouge qui passe au milieu de la bleue (x = −40) n'est pas dessiné…
+    expect(all.some((q) => q.piste === 2 && Math.abs(q.x + 40) < 2 && Math.abs(q.y) < 80)).toBe(false);
+    // … ni celui de la bleue qui passe dans la rouge (x = 0).
+    expect(all.some((q) => q.piste === 1 && Math.abs(q.x) < 2 && Math.abs(q.y) < 80)).toBe(false);
+    // Mais le bord extérieur, oui : la bleue à gauche, la rouge à droite.
+    expect(all.some((q) => q.piste === 1 && Math.abs(q.x + 100) < 2 && Math.abs(q.y) < 50)).toBe(true);
+    expect(all.some((q) => q.piste === 2 && Math.abs(q.x - 60) < 2 && Math.abs(q.y) < 50)).toBe(true);
   });
 
   it('les bordures collent au relief tel qu’il est dessiné', () => {

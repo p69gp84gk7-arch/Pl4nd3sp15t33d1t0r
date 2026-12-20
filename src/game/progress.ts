@@ -3,7 +3,7 @@
  * chronométrées (défis), les exploits, et leur enregistrement dans l'appareil.
  */
 import type { GameSource, World } from './world';
-import { heightAt } from './world';
+import { heightAt, usedPistes } from './world';
 
 /** Une piste se reconnaît à sa couleur et à son nom (les pistes sans nom ne comptent pas). */
 export const pisteKey = (p: { name: string; kind: string }): string => (p.name ? `${p.kind}|${norm(p.name)}` : '');
@@ -110,7 +110,7 @@ export const FINISH_RADIUS = 30;
  */
 export function challenges(w: World, src: GameSource): Challenge[] {
   const out = new Map<string, Challenge>();
-  for (const p of src.pistes) {
+  for (const p of usedPistes(src)) {
     const key = pisteKey(p);
     if (!key || p.kind.startsWith('fun:') || p.kind === 'horspiste') continue;
     const pts = [...p.lines.flat(), ...p.areas.flatMap((a) => a[0] ?? [])].map((q) => w.frame.toLocal(q[0], q[1]));

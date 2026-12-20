@@ -35,6 +35,8 @@ export interface GameSource {
   lifts: GameLift[];
   /** Forêts du plan (polygones). */
   forests: Position[][][];
+  /** Canons à neige (perches « snow_lance » ou canons ventilateurs « snow_cannon »), hauteur en m si connue. */
+  cannons?: { coord: Position; kind: string; height?: number }[];
 }
 
 const EARTH = 6378137;
@@ -99,6 +101,8 @@ export interface World {
   piste: Uint16Array;
   pistes: { name: string; kind: string }[];
   lifts: { name: string; kind: string; pts: [number, number][] }[];
+  /** Canons à neige (m, repère local). */
+  cannons: { x: number; y: number; kind: string; height: number }[];
   /** Les bordures des pistes (contours des zones, en mètres) : `piste` = numéro + 1 dans `pistes`. */
   borders: { piste: number; ring: [number, number][]; open?: boolean }[];
 }
@@ -120,6 +124,7 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     piste: new Uint16Array(n),
     pistes: [],
     lifts: [],
+    cannons: [],
     borders: [],
   };
 }
@@ -275,11 +280,13 @@ export function paintWorld(w: World, src: GameSource): void {
         w.piste[i] = n + 1;
       });
   });
-  // Une piste qui a ses bordures n'est que ses bordures ; sans bordures, une bande autour du tracé.
+  // Une piste qui a ses bordures n'est que ses bordures. Les tracés seuls ne comptent que si le
+  // plan n'a aucune bordure (sinon ce sont des doublons des zones, qui brouilleraient tout).
   const zoned = new Uint8Array(w.piste.length);
   for (let i = 0; i < zoned.length; i++) zoned[i] = w.piste[i] ? 1 : 0;
+  const anyZone = src.pistes.some((p) => p.areas.length);
   src.pistes.forEach((p, n) => {
-    if (p.areas.length) return;
+    if (p.areas.length || anyZone) return;
     for (const line of p.lines) {
       if (line.length < 2) continue;
       for (const side of [-1, 1]) w.borders.push({ piste: n + 1, ring: offsetLine(local(line), LINE_PISTE_HALF * side), open: true });
@@ -292,6 +299,75 @@ export function paintWorld(w: World, src: GameSource): void {
       });
   });
   w.lifts = src.lifts.filter((l) => l.line.length >= 2).map((l) => ({ name: l.name, kind: l.kind, pts: local(l.line) }));
+  const [W, S, E, N] = worldBbox(w);
+  w.cannons = (src.cannons ?? []).flatMap((c) => {
+    const [x, y] = frame.toLocal(c.coord[0], c.coord[1]);
+    if (x < W || x > E || y < S || y > N) return [];
+    const lance = c.kind === 'snow_lance';
+    return [{ x, y, kind: lance ? 'snow_lance' : 'snow_cannon', height: c.height && c.height > 0 ? c.height : lance ? 9 : 3 }];
+  });
+}
+
+/** Points d'un contour (fermé, ou ouvert : une ligne) tous les `step` mètres environ. */
+export function densify(ring: [number, number][], step: number, open = false): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < ring.length - (open ? 1 : 0); i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let t = 0; t < n; t++) out.push([a[0] + ((b[0] - a[0]) * t) / n, a[1] + ((b[1] - a[1]) * t) / n]);
+  }
+  if (open && ring.length) out.push(ring[ring.length - 1]);
+  return out;
+}
+
+/**
+ * Les morceaux de bordure à dessiner : seulement le bord du domaine skiable (d'un côté une
+ * piste, de l'autre la neige ou la forêt). Là où deux pistes se touchent ou se chevauchent, la
+ * bordure de l'une passerait au milieu de l'autre : elle est cachée, pour ne pas se perdre
+ * dans des lignes qui se croisent.
+ */
+export function borderPieces(w: World, step = 3): { piste: number; pts: [number, number][] }[] {
+  const out: { piste: number; pts: [number, number][] }[] = [];
+  const probe = Math.max(3, w.cell * 0.8);
+  const onPiste = (x: number, y: number) => {
+    const i = cellIndex(w, x, y);
+    return i >= 0 && w.piste[i] !== 0;
+  };
+  for (const b of w.borders) {
+    const open = !!b.open;
+    const pts = densify(b.ring, step, open);
+    const n = pts.length;
+    if (n < 2) continue;
+    const show = pts.map((p, i) => {
+      const prev = open ? pts[Math.max(0, i - 1)] : pts[(i - 1 + n) % n];
+      const next = open ? pts[Math.min(n - 1, i + 1)] : pts[(i + 1) % n];
+      const dx = next[0] - prev[0];
+      const dy = next[1] - prev[1];
+      const d = Math.hypot(dx, dy) || 1;
+      const nx = (dy / d) * probe;
+      const ny = (-dx / d) * probe;
+      return !(onPiste(p[0] + nx, p[1] + ny) && onPiste(p[0] - nx, p[1] - ny));
+    });
+    if (show.every(Boolean)) {
+      out.push({ piste: b.piste, pts: open ? pts : [...pts, pts[0]] });
+      continue;
+    }
+    // Des morceaux : on part d'un point caché, pour que les morceaux d'un contour fermé ne soient pas coupés au point 0.
+    const start = open ? 0 : show.indexOf(false);
+    let run: [number, number][] = [];
+    const flush = () => {
+      if (run.length > 1) out.push({ piste: b.piste, pts: run });
+      run = [];
+    };
+    for (let k = 0; k < (open ? n : n + 1); k++) {
+      const i = (start + k) % n;
+      if (show[i]) run.push(pts[i]);
+      else flush();
+    }
+    flush();
+  }
+  return out;
 }
 
 /** Une ligne décalée de `d` mètres sur sa droite (gauche si `d` est négatif). */
@@ -365,6 +441,14 @@ export interface Departure {
  * Les départs possibles : le haut de chaque remontée (le bout le plus haut, un peu en avant pour
  * ne pas être sous le câble) et le haut de chaque piste nommée. Du plus haut au plus bas.
  */
+/**
+ * Les pistes du jeu : si le plan a des bordures de pistes (zones), seulement les pistes qui en
+ * ont (les tracés seuls sont alors des doublons) ; sinon toutes.
+ */
+export function usedPistes(src: GameSource): GamePiste[] {
+  return src.pistes.some((p) => p.areas.length) ? src.pistes.filter((p) => p.areas.length) : src.pistes;
+}
+
 export function departures(w: World, src: GameSource): Departure[] {
   const out: Departure[] = [];
   const [W, S, E, N] = worldBbox(w);
@@ -385,11 +469,12 @@ export function departures(w: World, src: GameSource): Departure[] {
     out.push({ label: l.name || 'Remontée', type: 'lift', kind: l.kind, x, y, alt: heightAt(w, x, y) });
   }
   const seen = new Set<string>();
-  for (const p of src.pistes) {
+  for (const p of usedPistes(src)) {
     if (!p.name || seen.has(norm(p.name)) || p.kind.startsWith('fun:')) continue;
     let best: [number, number] | undefined;
     let alt = -Infinity;
-    const pts = [...p.lines.flat(), ...p.areas.flatMap((a) => a[0] ?? [])];
+    // Avec des bordures, le haut de la zone (le tracé peut la dépasser).
+    const pts = p.areas.length ? p.areas.flatMap((a) => a[0] ?? []) : p.lines.flat();
     for (const q of pts) {
       const [x, y] = w.frame.toLocal(q[0], q[1]);
       if (!ok(x, y)) continue;
@@ -401,7 +486,8 @@ export function departures(w: World, src: GameSource): Departure[] {
     }
     if (!best) continue;
     seen.add(norm(p.name));
-    out.push({ label: p.name, type: 'piste', kind: p.kind, x: best[0], y: best[1], alt });
+    const [x, y] = intoSlope(w, best);
+    out.push({ label: p.name, type: 'piste', kind: p.kind, x, y, alt: heightAt(w, x, y) });
   }
   return out.sort((a, b) => b.alt - a.alt);
 }
@@ -410,6 +496,45 @@ export function departures(w: World, src: GameSource): Departure[] {
  * Emprise de jeu (mètres locaux) : celle des pistes et des remontées, avec une marge, limitée à
  * l'emprise de la station.
  */
+/**
+ * Le point le plus haut d'une piste est sur son bord, souvent sur un replat.
+ * On descend un peu la pente, en restant sur la même piste, pour partir
+ * là où l'on glisse déjà.
+ */
+export function intoSlope(w: World, from: [number, number]): [number, number] {
+  let [x, y] = from;
+  const start = cellIndex(w, x, y);
+  let id = start < 0 ? 0 : w.piste[start];
+  // Un coin de zone tombe souvent juste dehors : la case de piste la plus proche.
+  for (let r = 1; !id && r <= 3; r++)
+    for (let a = 0; a < 8 && !id; a++) {
+      const px = from[0] + Math.cos((a * Math.PI) / 4) * r * w.cell;
+      const py = from[1] + Math.sin((a * Math.PI) / 4) * r * w.cell;
+      const i = cellIndex(w, px, py);
+      if (i >= 0 && w.piste[i]) [id, x, y] = [w.piste[i], px, py];
+    }
+  let inside: [number, number] | undefined = id ? [x, y] : undefined;
+  const d = w.cell;
+  for (let k = 0; k < 40; k++) {
+    const gx = heightAt(w, x + d, y) - heightAt(w, x - d, y);
+    const gy = heightAt(w, x, y + d) - heightAt(w, x, y - d);
+    const g = Math.hypot(gx, gy);
+    if (g < 1e-6) break;
+    const nx = x - (gx / g) * 2;
+    const ny = y - (gy / g) * 2;
+    const i = cellIndex(w, nx, ny);
+    if (i < 0) break;
+    // Le haut d'une zone est sur son bord : on entre d'abord dans la piste.
+    if (!id && w.piste[i]) id = w.piste[i];
+    if (id && w.piste[i] !== id) break;
+    [x, y] = [nx, ny];
+    if (id) inside = [x, y];
+    if (!id && k > 6) break;
+    if (k >= 8 && g / (2 * d) > 0.15) break;
+  }
+  return inside ?? from;
+}
+
 export function playBbox(frame: Frame, src: GameSource, margin = 600): Bbox {
   const [W, S] = frame.toLocal(src.area[0], src.area[1]);
   const [E, N] = frame.toLocal(src.area[2], src.area[3]);
