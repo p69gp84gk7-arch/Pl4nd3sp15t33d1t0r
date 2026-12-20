@@ -601,6 +601,13 @@ chacun, où le ranger. Par défaut, l'application **devine** :
 - « Sentier… », « Chemin… » devient un chemin ;
 - un point nommé « Restaurant… », « Parking… », « WC… » devient le service correspondant ;
 - une zone nommée « Forêt… » devient de la forêt ;
+- **zones de pistes de Google Earth** (les vraies bordures des pistes) : une zone remplie
+  d'une couleur vive **verte, bleue, rouge ou noire** devient une piste en zone de cette
+  couleur. C'est la couleur du **remplissage** qui compte, pas celle du contour (Google
+  Earth met souvent le même contour rouge partout). Une zone « Luge… », « Ludique… »,
+  « Débutant… » ou « Enfants… » devient l'espace correspondant, « Raquette… » un itinéraire
+  raquettes, « Fond… » / « Nordique… » du ski de fond ; un vert sombre (forêt) ou une
+  zone « Parking… » ne deviennent pas des pistes ;
 - **neige de culture** : l'application s'aide aussi du nom des dossiers du fichier
   (« canons », « transfo », « dialogue »…). Les points deviennent des **canons à neige**
   (un nom comme « 318 » devient leur numéro, affiché de près), « SDM1 » une **salle des
@@ -633,6 +640,11 @@ Le sous-onglet **Vue** du panneau de gauche permet de :
   du ciel et des arbres.
 - **Cadrages enregistrés** : garder un point de vue (position, angle, inclinaison) pour y
   revenir d'un clic, et plus tard pour l'imprimer.
+
+**Relief enregistré** : les altitudes téléchargées à l'IGN sont gardées dans l'appareil
+(compressées). À la visite suivante, la vue 3D, les arbres et le
+panorama s'affichent sans les retélécharger : bien plus vite, et même avec un réseau faible.
+La réserve se vide d'elle-même si elle devient trop grosse (au-delà de 3 000 morceaux).
 
 Le calque **Arbres 3D** (groupe Terrain) dessine chaque arbre à sa vraie hauteur, repéré
 dans le modèle de hauteur de la végétation du LiDAR HD. Il n'apparaît qu'en vue 3D et
@@ -771,6 +783,7 @@ src/
     shading.ts       réglages de l'ombrage (couleur, force, lumière)
     themes.ts        thèmes graphiques
     ignElevation.ts  altitudes IGN pour le relief 3D
+    reliefCache.ts   relief enregistré dans l'appareil (chargement plus rapide)
     trees3d.ts       arbres en 3D
     lifts3d.ts       remontées et canons à neige en 3D (pylônes, gares, câbles, sièges)
     clearings.ts     forêt effacée

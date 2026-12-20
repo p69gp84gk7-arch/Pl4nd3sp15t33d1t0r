@@ -3,11 +3,12 @@
  * et projets en cours. Si elle est indisponible, l'app continue sans elle.
  */
 const DB_NAME = 'plan-des-pistes';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 /** « images » : les photos des vues de la composition (trop lourdes pour le projet lui-même). */
 /** « ops » : l'état d'ouverture des pistes ; « ops-log » : le registre (une ligne par clé). */
 /** « tracks » : les sorties enregistrées par le traqueur. */
-export type StoreName = 'osm-cache' | 'projects' | 'images' | 'ops' | 'ops-log' | 'tracks';
+/** « relief » : les grilles d'altitudes IGN déjà téléchargées (pour ne pas les attendre deux fois). */
+export type StoreName = 'osm-cache' | 'projects' | 'images' | 'ops' | 'ops-log' | 'tracks' | 'relief';
 
 let dbPromise: Promise<IDBDatabase> | undefined;
 
@@ -15,7 +16,7 @@ function openDb(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
-      for (const name of ['osm-cache', 'projects', 'images', 'ops', 'ops-log', 'tracks']) {
+      for (const name of ['osm-cache', 'projects', 'images', 'ops', 'ops-log', 'tracks', 'relief']) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);
       }
     };
@@ -96,5 +97,34 @@ export async function dbPutMany(store: StoreName, items: [string, unknown][]): P
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Nombre de valeurs gardées dans un magasin (0 si la mémoire est indisponible). */
+export async function dbCount(store: StoreName): Promise<number> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const req = db.transaction(store).objectStore(store).count();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return 0;
+  }
+}
+
+/** Vide un magasin. */
+export async function dbClear(store: StoreName): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(store, 'readwrite');
+      tx.objectStore(store).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // rien à faire
   }
 }
