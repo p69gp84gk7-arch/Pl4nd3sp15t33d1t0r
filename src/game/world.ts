@@ -283,6 +283,40 @@ export function paintWorld(w: World, src: GameSource): void {
   w.lifts = src.lifts.filter((l) => l.line.length >= 2).map((l) => ({ name: l.name, kind: l.kind, pts: local(l.line) }));
 }
 
+/**
+ * Où poser le skieur en haut d'une remontée (`top` : la gare, `before` : le point d'avant sur
+ * le câble) : sur la piste la plus proche d'un point un peu au-delà de la gare, à moins de
+ * 70 m ; sinon ce point lui-même.
+ */
+export function landingSpot(w: World, top: [number, number], before: [number, number]): [number, number] {
+  const dx = top[0] - before[0];
+  const dy = top[1] - before[1];
+  const d = Math.hypot(dx, dy) || 1;
+  const bx = top[0] + (dx / d) * 20;
+  const by = top[1] + (dy / d) * 20;
+  const [W, S, E, N] = worldBbox(w);
+  const m = w.cell * 6;
+  let best: [number, number] = [bx, by];
+  let bestD = Infinity;
+  const R = Math.ceil(70 / w.cell);
+  const [c0, r0] = toCell(w, top[0], top[1]);
+  for (let r = Math.round(r0) - R; r <= Math.round(r0) + R; r++)
+    for (let c = Math.round(c0) - R; c <= Math.round(c0) + R; c++) {
+      if (c < 0 || r < 0 || c >= w.cols || r >= w.rows || w.surf[r * w.cols + c] !== PISTE) continue;
+      const [x, y] = cellCenter(w, c, r);
+      if (x < W + m || x > E - m || y < S + m || y > N - m) continue;
+      const fromTop = Math.hypot(x - top[0], y - top[1]);
+      // Pas collé à la gare (ni sous le câble).
+      if (fromTop < 15 || fromTop > 70) continue;
+      const dd = Math.hypot(x - bx, y - by);
+      if (dd < bestD) {
+        bestD = dd;
+        best = [x, y];
+      }
+    }
+  return best;
+}
+
 /** Nom simplifié pour reconnaître deux fois la même chose (« Lac » et « lac »). */
 const norm = (s: string) =>
   s
@@ -316,12 +350,7 @@ export function departures(w: World, src: GameSource): Departure[] {
     const a = l.pts[0];
     const b = l.pts[l.pts.length - 1];
     const [top, before] = heightAt(w, ...a) > heightAt(w, ...b) ? [a, l.pts[1]] : [b, l.pts[l.pts.length - 2]];
-    // Un peu au-delà de la gare d'arrivée, dans le prolongement de la remontée.
-    const dx = top[0] - before[0];
-    const dy = top[1] - before[1];
-    const d = Math.hypot(dx, dy) || 1;
-    const x = top[0] + (dx / d) * 30;
-    const y = top[1] + (dy / d) * 30;
+    const [x, y] = landingSpot(w, top, before);
     if (!ok(x, y)) continue;
     // Deux tronçons d'une même remontée : un seul départ, le plus haut.
     const same = out.find((o) => o.type === 'lift' && l.name && norm(o.label) === norm(l.name));

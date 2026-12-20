@@ -9,7 +9,9 @@ import * as THREE from 'three';
 import { el } from '../panorama/panoramaEditor';
 import { icon } from '../ui/glyphs';
 import { downhill, SKI, startSkier, step, type Input, type Skier } from './physics';
-import { buildLifts, buildTerrain, buildTrees, groundTexture, normalAt, pisteColor, pisteLabel, SkierModel } from './scene';
+import { LIFT_TYPES } from '../osm/categories';
+import { advanceRide, boardable, cableAt, liftLines, RIDE_FAST, type LiftLine, type Ride } from './lifts';
+import { buildLifts, buildTerrain, buildTrees, groundTexture, LiftCarriers, normalAt, pisteColor, pisteLabel, SEAT_DROP, SkierModel } from './scene';
 import { loadWorldTerrain } from './terrainLoad';
 import {
   cellIndex,
@@ -20,6 +22,7 @@ import {
   Frame,
   groundOf,
   heightAt,
+  landingSpot,
   paintWorld,
   pisteAt,
   playBbox,
@@ -60,6 +63,14 @@ export class GameView {
   private decor = new THREE.Group();
   private model = new SkierModel();
   private sky?: THREE.Mesh;
+  private lines: LiftLine[] = [];
+  private carriers?: LiftCarriers;
+  /** Horloge des remontées (s) : elle avance plus vite quand on est dessus. */
+  private liftClock = 0;
+  /** Trajet en cours sur une remontée. */
+  private ride?: Ride;
+  /** Remontée qu'on peut prendre d'ici (−1 : aucune). */
+  private nearLift = -1;
 
   private skier?: Skier;
   private start?: Departure;
@@ -82,13 +93,19 @@ export class GameView {
   private altEl = el('span', {}, '');
   private whereEl = el('div', { class: 'game-where' });
   private pads = el('div', { class: 'game-pads' });
+  private boardBtn = el('button', { type: 'button', class: 'game-board primary' });
+  private skipBtn = el('button', { type: 'button', class: 'game-board' }, icon('chevron-up'), 'Arrivée directe');
 
   constructor(
     private root: HTMLElement,
     private opts: GameOptions,
   ) {
     this.scene.add(this.decor, this.model.root, this.model.ground);
-    this.root.replaceChildren(this.stage, this.hud, this.pads, this.menu);
+    this.root.replaceChildren(this.stage, this.hud, this.pads, el('div', { class: 'game-board-row' }, this.boardBtn, this.skipBtn), this.menu);
+    this.boardBtn.hidden = true;
+    this.skipBtn.hidden = true;
+    this.boardBtn.addEventListener('click', () => this.board());
+    this.skipBtn.addEventListener('click', () => this.ride && this.arrive());
     this.hud.append(
       el('div', { class: 'game-speed' }, this.speedEl, el('small', {}, ' km/h'), el('br'), this.altEl),
       this.whereEl,
@@ -202,7 +219,10 @@ export class GameView {
     }
     const tex = groundTexture(w);
     tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
-    this.decor.add(buildTerrain(w, tex, coarse() ? 3 : 2), buildTrees(w, coarse() ? 18000 : 50000), buildLifts(w));
+    this.lines = liftLines(w);
+    this.ride = undefined;
+    this.carriers = new LiftCarriers(this.lines);
+    this.decor.add(buildTerrain(w, tex, coarse() ? 3 : 2), buildTrees(w, coarse() ? 18000 : 50000), buildLifts(w, this.lines), this.carriers.group);
     this.resize();
   }
 
@@ -306,6 +326,10 @@ export class GameView {
     if (!w) return;
     const ground = groundOf(w);
     this.start = d;
+    this.ride = undefined;
+    this.root.classList.remove('riding');
+    this.skipBtn.hidden = true;
+    this.model.setSeated(false);
     this.skier = startSkier(d.x, d.y, downhill(ground, d.x, d.y, 8), ground);
     this.playing = true;
     this.steer = 0;
@@ -317,7 +341,7 @@ export class GameView {
     if (!this.skier) return;
     this.menu.hidden = true;
     this.hud.hidden = false;
-    this.pads.hidden = !coarse();
+    this.pads.hidden = !coarse() || !!this.ride;
     this.paused = false;
     this.last = performance.now();
   }
@@ -366,6 +390,12 @@ export class GameView {
       this.go(this.start);
       return;
     }
+    if (down && (e.code === 'KeyE' || e.code === 'Enter') && !this.paused) {
+      e.preventDefault();
+      if (this.ride) this.arrive();
+      else this.board();
+      return;
+    }
     const known = Object.values(KEYS).some((k) => k.includes(e.code));
     if (!known || this.paused) return;
     e.preventDefault();
@@ -391,15 +421,27 @@ export class GameView {
     this.last = t;
     const w = this.world;
     if (!w || !this.renderer) return;
-    if (this.playing && this.skier) {
+    const riding = !!this.ride && !this.paused;
+    this.liftClock += dt * (riding ? RIDE_FAST : 1);
+    if (this.playing && this.skier && this.ride) {
+      const l = this.lines[this.ride.lift];
+      if (!this.paused && advanceRide(this.ride, l, dt)) this.arrive();
+      else {
+        this.drawRider(w, l, this.ride);
+        if (!this.paused) this.rideCamera(l, this.ride, false, dt);
+      }
+    } else if (this.playing && this.skier) {
       const inp = this.paused ? { steer: 0, brake: false, push: false } : this.input(dt);
       if (!this.paused) this.skier = step(this.skier, inp, dt, groundOf(w), SKI);
       this.drawSkier(w, this.skier, inp);
       if (!this.paused) this.placeCamera(false, dt);
       this.updateHud(w, this.skier);
+      this.updateBoard(this.skier);
     } else this.orbitCamera(w, dt);
-    this.model.root.visible = this.playing;
-    this.model.ground.visible = this.playing;
+    this.carriers?.update(this.liftClock, this.ride);
+    const inCabin = !!this.ride && this.lines[this.ride.lift]?.type === 'cabin';
+    this.model.root.visible = this.playing && !inCabin;
+    this.model.ground.visible = this.playing && !inCabin;
     if (this.sky) this.sky.position.copy(this.camera.position);
     this.renderer.render(this.scene, this.camera);
   };
@@ -469,8 +511,104 @@ export class GameView {
       );
   }
 
+  // ---------- Remontées ----------
+
+  private liftLabel(l: LiftLine): string {
+    const type = LIFT_TYPES[l.kind as keyof typeof LIFT_TYPES]?.label ?? 'Remontée';
+    return l.name ? `${type} ${l.name}` : type;
+  }
+
+  /** Près du départ d'une remontée, lentement : on propose de la prendre. */
+  private updateBoard(s: Skier): void {
+    const i = s.speed < 9 ? boardable(this.lines, s.x, s.y) : -1;
+    if (i === this.nearLift) return;
+    this.nearLift = i;
+    this.boardBtn.hidden = i < 0;
+    if (i >= 0) this.boardBtn.replaceChildren(icon('chair-lift'), `Monter : ${this.liftLabel(this.lines[i])}`, el('kbd', {}, 'E'));
+  }
+
+  private board(): void {
+    if (this.ride || this.nearLift < 0 || !this.skier) return;
+    const l = this.lines[this.nearLift];
+    this.ride = { lift: this.nearLift, s: 0 };
+    this.root.classList.add('riding');
+    this.nearLift = -1;
+    this.boardBtn.hidden = true;
+    this.skipBtn.hidden = false;
+    this.pads.hidden = true;
+    this.model.setSeated(l.type === 'chair');
+    this.model.root.visible = l.type !== 'cabin';
+    this.speedEl.textContent = String(Math.round(l.speed * 3.6));
+    const kind = LIFT_TYPES[l.kind as keyof typeof LIFT_TYPES]?.label ?? 'Remontée';
+    this.whereEl.replaceChildren(icon('chair-lift', 16), el('span', {}, l.name ? `${kind} · ${l.name}` : kind));
+    this.hudKey = '';
+    this.rideCamera(l, this.ride, true);
+  }
+
+  /** En haut : on descend de la remontée, un peu au-delà de la gare, prêt à skier. */
+  private arrive(): void {
+    const w = this.world;
+    const r = this.ride;
+    if (!w || !r) return;
+    const l = this.lines[r.lift];
+    const ground = groundOf(w);
+    const top = l.pts[l.pts.length - 1];
+    const before = l.pts[l.pts.length - 2];
+    const [x, y] = landingSpot(w, [top[0], top[1]], [before[0], before[1]]);
+    this.ride = undefined;
+    this.root.classList.remove('riding');
+    this.skipBtn.hidden = true;
+    this.pads.hidden = !coarse();
+    this.model.setSeated(false);
+    this.model.root.visible = true;
+    this.skier = { ...startSkier(x, y, downhill(ground, x, y, 8), ground), speed: 1 };
+    this.steer = 0;
+    this.placeCamera(true);
+  }
+
+  private drawRider(w: World, l: LiftLine, r: Ride): void {
+    const p = cableAt(l, r.s, l.side);
+    const gz = heightAt(w, p.x, p.y);
+    if (l.type === 'chair') this.model.poseSeated(p.x, p.y, p.z - SEAT_DROP, p.heading, gz);
+    else {
+      // Perche, tapis (et cabine, où l'on ne se voit pas) : debout sur la neige.
+      normalAt(w, p.x, p.y, this.normal);
+      this.model.pose(p.x, p.y, gz, p.heading, this.normal, 0, 0.15, gz);
+    }
+    if (this.skier) Object.assign(this.skier, { x: p.x, y: p.y, z: gz, heading: p.heading, speed: l.speed, vz: 0, air: false });
+    this.altEl.textContent = `${Math.round(gz)} m · ${Math.round((r.s / l.length) * 100)} %`;
+  }
+
+  /** Caméra derrière le siège (ou la cabine), un peu au-dessus, qui regarde vers le haut de la ligne. */
+  private rideCamera(l: LiftLine, r: Ride, snap: boolean, dt = 0): void {
+    const w = this.world;
+    if (!w) return;
+    const p = cableAt(l, r.s, l.side);
+    const fx = Math.sin(p.heading);
+    const fy = Math.cos(p.heading);
+    const back = l.type === 'cabin' ? 14 : 7;
+    const lift = l.type === 'chair' ? -0.5 : l.type === 'cabin' ? 2 : 2.8;
+    const baseZ = l.type === 'chair' || l.type === 'cabin' ? p.z - SEAT_DROP : heightAt(w, p.x, p.y);
+    const want = new THREE.Vector3(p.x - fx * back, baseZ + lift + 1.5, -(p.y - fy * back));
+    if (snap) this.camPos.copy(want);
+    else this.camPos.lerp(want, 1 - Math.exp(-dt * 4));
+    const floor = heightAt(w, this.camPos.x, -this.camPos.z) + 1.4;
+    if (this.camPos.y < floor) this.camPos.y = floor;
+    this.camera.position.copy(this.camPos);
+    const ahead = cableAt(l, Math.min(l.length, r.s + 25), l.side);
+    this.camera.lookAt(ahead.x, (l.type === 'tbar' || l.type === 'carpet' ? heightAt(w, ahead.x, ahead.y) + 1 : ahead.z - SEAT_DROP), -ahead.y);
+  }
+
   /** Pour les essais automatiques. */
-  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number } {
-    return { playing: this.playing, skier: this.skier, departures: this.deps.length, cells: this.world ? this.world.cols * this.world.rows : undefined };
+  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number; lifts: { name: string; type: string; bottom: number[] }[]; ride?: Ride; near: number } {
+    return {
+      playing: this.playing,
+      skier: this.skier,
+      departures: this.deps.length,
+      cells: this.world ? this.world.cols * this.world.rows : undefined,
+      lifts: this.lines.map((l) => ({ name: l.name, type: l.type, bottom: l.pts[0] })),
+      ride: this.ride,
+      near: this.nearLift,
+    };
   }
 }

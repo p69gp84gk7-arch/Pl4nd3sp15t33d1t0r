@@ -60,20 +60,28 @@ importées d'un KMZ Google Earth ; sinon une bande d'une trentaine de mètres au
   du **haut d'une remontée** ou du **haut d'une piste**, de la plus haute à la plus basse.
 - **Hors-piste permis** : on peut sortir des pistes, mais la **poudreuse** freine, et la
   **forêt** (là où l'IGN mesure des arbres, ou les forêts du plan) freine beaucoup.
-- **Sapins** à leur vraie hauteur, **remontées** (câbles, pylônes, gares), rochers dans les
-  pentes très raides. Les bosses et les ruptures de pente font **décoller**.
+- **Sapins** à leur vraie hauteur, rochers dans les pentes très raides. Les bosses et les
+  ruptures de pente font **décoller**.
+- **Les remontées tournent** : sièges des télésièges, cabines, perches des téléskis avancent
+  sur leurs câbles, et les grandes roues des gares tournent.
+- **Prendre une remontée** : en arrivant doucement près du départ d'une remontée, un bouton
+  **Monter : Télésiège …** apparaît (touche **E** ou **Entrée** au clavier). On s'assoit sur
+  le télésiège, on se fait tirer par la perche du téléski, ou on monte en cabine. Pendant la
+  montée, le temps passe 5 fois plus vite, et **Arrivée directe** (ou **E**) saute à la fin.
+  En haut, le skieur est posé sur la piste la plus proche, face à la pente, prêt à repartir.
 - **À l'écran** : la vitesse, l'altitude, et la piste où l'on est (sa couleur et son nom),
   ou « Hors-piste » / « Forêt ».
 - **Commandes** :
   - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↓** (ou **S**, **Espace**)
     pour freiner, **↑** (ou **Z**) pour pousser sur les bâtons à l'arrêt ou se mettre en
-    boule une fois lancé, **R** pour repartir du même départ, **Échap** pour le menu ;
+    boule une fois lancé, **E** pour prendre une remontée, **R** pour repartir du même
+    départ, **Échap** pour le menu ;
   - sur tablette et téléphone : de gros boutons en bas de l'écran (**Gauche**, **Droite**,
     **Pousser**, **Freiner**), qu'on peut tenir à plusieurs doigts.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
 
-À venir : les remontées qui tournent et qu'on peut prendre, le choix entre skis et snowboard
+À venir : le choix entre skis et snowboard
 et de la tenue, les pistes découvertes et le pourcentage du domaine parcouru, les descentes
 chronométrées et des défis.
 
@@ -821,6 +829,7 @@ src/
   game/              l'onglet Jeu
     physics.ts       la glisse (pente, frottement de la neige, air, virages, sauts)
     world.ts         le domaine : altitudes, pistes, forêt, remontées, départs
+    lifts.ts         les remontées qui tournent (câble, sièges, trajet du skieur)
     terrainLoad.ts   relief et hauteur des arbres de l'IGN sur la grille du jeu
     scene.ts         le décor 3D (relief, pistes, sapins, remontées) et le skieur
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage

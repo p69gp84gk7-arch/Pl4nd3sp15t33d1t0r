@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FUN_ZONES, PISTE_DIFFICULTIES } from '../osm/categories';
+import { cableAt, carriersAt, type CarrierType, type LiftLine } from './lifts';
 import { cellCenter, FOREST, heightAt, PISTE, type World } from './world';
 
 /** Cases par côté d'un morceau de relief (pour ne dessiner que ce qui est à l'écran). */
@@ -203,57 +204,178 @@ export function buildTrees(w: World, max: number): THREE.Group {
   return group;
 }
 
-/** Hauteur du câble au-dessus de la neige selon le type de remontée. */
-const cableHeight = (kind: string) => (/drag|t_bar|j_bar|platter|rope|carpet/.test(kind) ? 4 : 11);
-
-/** Les remontées : câbles, pylônes et gares. */
-export function buildLifts(w: World): THREE.Group {
+/** Les remontées fixes : câbles, pylônes, gares (et le tapis des tapis roulants). */
+export function buildLifts(w: World, lines: LiftLine[]): THREE.Group {
   const group = new THREE.Group();
   const cable = new THREE.LineBasicMaterial({ color: '#3b3f45' });
   const steel = new THREE.MeshLambertMaterial({ color: '#7d8590' });
   const station = new THREE.MeshLambertMaterial({ color: '#8a6a55' });
+  const belt = new THREE.MeshLambertMaterial({ color: '#2f3640' });
   const pylons: THREE.BufferGeometry[] = [];
   const stations: THREE.BufferGeometry[] = [];
-  for (const l of w.lifts) {
-    const H = cableHeight(l.kind);
-    // Points du câble tous les 20 m environ, au-dessus du relief.
-    const pts: [number, number][] = [];
-    for (let s = 0; s + 1 < l.pts.length; s++) {
-      const [a, b] = [l.pts[s], l.pts[s + 1]];
-      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 20));
-      for (let t = 0; t < n; t++) pts.push([a[0] + ((b[0] - a[0]) * t) / n, a[1] + ((b[1] - a[1]) * t) / n]);
-    }
-    pts.push(l.pts[l.pts.length - 1]);
-    for (const side of [-1.6, 1.6]) {
-      const line: THREE.Vector3[] = [];
-      for (let i = 0; i < pts.length; i++) {
-        const [x, y] = pts[i];
-        const j = Math.min(pts.length - 1, i + 1);
-        const k = Math.max(0, i - 1);
-        const dx = pts[j][0] - pts[k][0];
-        const dy = pts[j][1] - pts[k][1];
-        const d = Math.hypot(dx, dy) || 1;
-        const ox = (-dy / d) * side;
-        const oy = (dx / d) * side;
-        line.push(new THREE.Vector3(x + ox, heightAt(w, x, y) + H, -(y + oy)));
+  const belts: THREE.BufferGeometry[] = [];
+  for (const l of lines) {
+    const H = l.height;
+    if (l.type === 'carpet') {
+      // Un tapis roulant : une bande sombre posée sur la neige.
+      for (let i = 0; i + 1 < l.pts.length; i++) {
+        const [a, b] = [l.pts[i], l.pts[i + 1]];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const g = new THREE.BoxGeometry(1.2, 0.25, len + 0.5);
+        g.rotateX(-Math.atan2(b[2] - a[2], len));
+        g.rotateY(-Math.atan2(b[0] - a[0], b[1] - a[1]) + Math.PI);
+        g.translate((a[0] + b[0]) / 2, (a[2] + b[2]) / 2 - H + 0.1, -(a[1] + b[1]) / 2);
+        belts.push(g);
       }
-      group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(line), cable));
+      continue;
+    }
+    for (const [side, down] of [
+      [l.side, false],
+      [-l.side, true],
+    ] as const) {
+      const pts: THREE.Vector3[] = [];
+      for (let s = 0; s <= l.length + 0.01; s += Math.min(20, l.length)) {
+        const p = cableAt(l, s, side, down);
+        pts.push(new THREE.Vector3(p.x, p.z, -p.y));
+      }
+      const end = cableAt(l, l.length, side, down);
+      pts.push(new THREE.Vector3(end.x, end.z, -end.y));
+      group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cable));
     }
     // Un pylône tous les 100 m environ.
-    for (let i = 5; i < pts.length - 3; i += 5) {
-      const [x, y] = pts[i];
+    for (let i = 5; i < l.pts.length - 3; i += 5) {
+      const [x, y] = l.pts[i];
       const z = heightAt(w, x, y);
-      pylons.push(new THREE.CylinderGeometry(0.35, 0.5, H, 6).translate(x, z + H / 2, -y));
-      pylons.push(new THREE.BoxGeometry(4, 0.35, 0.35).translate(x, z + H, -y));
+      const p = cableAt(l, l.dist[i]);
+      const g = new THREE.CylinderGeometry(0.35, 0.5, H, 6).translate(0, H / 2, 0);
+      const arm = new THREE.BoxGeometry(l.side * 2 + 1, 0.35, 0.35).translate(0, H, 0);
+      for (const geo of [g, arm]) pylons.push(geo.rotateY(-p.heading).translate(x, z, -y));
     }
     for (const [x, y] of [l.pts[0], l.pts[l.pts.length - 1]]) {
       const z = heightAt(w, x, y);
-      stations.push(new THREE.BoxGeometry(7, H * 0.45 + 2, 7).translate(x, z + (H * 0.45 + 2) / 2 - 0.5, -y));
+      const tall = H * 0.45 + 2;
+      stations.push(new THREE.BoxGeometry(l.side * 2 + 4, tall, 7).translate(x, z + tall / 2 - 0.5, -y));
     }
   }
   if (pylons.length) group.add(new THREE.Mesh(mergeGeometries(pylons)!, steel));
   if (stations.length) group.add(new THREE.Mesh(mergeGeometries(stations)!, station));
+  if (belts.length) group.add(new THREE.Mesh(mergeGeometries(belts)!, belt));
   return group;
+}
+
+/** Ajoute des couleurs par sommet à une géométrie (pour fusionner des pièces de couleurs différentes). */
+function painted(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const geo = g.index ? g.toNonIndexed() : g;
+  const c = new THREE.Color(hex);
+  const n = geo.getAttribute('position').count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return geo;
+}
+
+/** Forme d'un siège, d'une cabine ou d'une perche, accrochée au câble en (0, 0, 0), tournée vers −Z. */
+export function carrierGeometry(type: CarrierType): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  if (type === 'chair') {
+    parts.push(painted(new THREE.BoxGeometry(0.06, 2.2, 0.06).translate(0, -1.1, 0.25), '#59616b'));
+    parts.push(painted(new THREE.BoxGeometry(2.0, 0.1, 0.06).translate(0, -0.05, 0.25), '#59616b'));
+    parts.push(painted(new THREE.BoxGeometry(2.0, 0.12, 0.55).translate(0, -2.25, 0), '#1f4e8c'));
+    parts.push(painted(new THREE.BoxGeometry(2.0, 0.6, 0.08).translate(0, -1.95, 0.28), '#1f4e8c'));
+    parts.push(painted(new THREE.BoxGeometry(2.0, 0.05, 0.05).translate(0, -1.55, -0.55), '#59616b'));
+  } else if (type === 'cabin') {
+    parts.push(painted(new THREE.BoxGeometry(0.1, 1.4, 0.1).translate(0, -0.7, 0), '#59616b'));
+    parts.push(painted(new THREE.BoxGeometry(2.0, 1.0, 2.0).translate(0, -2.0, 0), '#c62828'));
+    parts.push(painted(new THREE.BoxGeometry(2.04, 0.9, 2.04).translate(0, -2.95, 0), '#26323f'));
+    parts.push(painted(new THREE.BoxGeometry(2.0, 0.5, 2.0).translate(0, -3.65, 0), '#c62828'));
+  } else if (type === 'tbar') {
+    parts.push(painted(new THREE.BoxGeometry(0.05, 2.9, 0.05).translate(0, -1.45, 0), '#6b7280'));
+    parts.push(painted(new THREE.BoxGeometry(0.9, 0.07, 0.07).translate(0, -2.95, 0), '#f2b705'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** Hauteur du siège sous le câble (là où s'assoit le skieur). */
+export const SEAT_DROP = 2.2;
+
+/** Les sièges, cabines et perches qui tournent, et les grandes roues des gares. */
+export class LiftCarriers {
+  readonly group = new THREE.Group();
+  private meshes = new Map<CarrierType, THREE.InstancedMesh>();
+  private wheels: { mesh: THREE.Mesh; lift: LiftLine; top: boolean }[] = [];
+  private m = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private one = new THREE.Vector3(1, 1, 1);
+  private up = new THREE.Vector3(0, 1, 0);
+
+  constructor(private lines: LiftLine[]) {
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    for (const type of ['chair', 'cabin', 'tbar'] as const) {
+      // Une place en plus pour le siège du joueur.
+      const n = lines.filter((l) => l.type === type).reduce((a, l) => a + Math.max(2, Math.round((2 * l.length) / l.spacing)), 0) + 1;
+      if (n <= 1) continue;
+      const mesh = new THREE.InstancedMesh(carrierGeometry(type), mat, n);
+      mesh.frustumCulled = false;
+      this.meshes.set(type, mesh);
+      this.group.add(mesh);
+    }
+    const wheelMat = new THREE.MeshLambertMaterial({ color: '#4b5563' });
+    for (const l of lines) {
+      if (l.type === 'carpet') continue;
+      for (const top of [false, true]) {
+        const [x, y, z] = top ? l.pts[l.pts.length - 1] : l.pts[0];
+        const mesh = new THREE.Mesh(new THREE.TorusGeometry(l.side, 0.12, 5, 20).rotateX(Math.PI / 2), wheelMat);
+        // Rayons de la roue, pour voir qu'elle tourne.
+        const spokes = new THREE.Mesh(new THREE.BoxGeometry(l.side * 2, 0.1, 0.12), wheelMat);
+        const spokes2 = spokes.clone();
+        spokes2.rotation.y = Math.PI / 2;
+        mesh.add(spokes, spokes2);
+        mesh.position.set(x, z, -y);
+        this.group.add(mesh);
+        this.wheels.push({ mesh, lift: l, top });
+      }
+    }
+  }
+
+  /** Place tout au temps `t`. `ride` : le siège du joueur (sur la remontée `lift`, à `s` mètres du bas). */
+  update(t: number, ride?: { lift: number; s: number }): void {
+    const count = new Map<CarrierType, number>();
+    const put = (type: CarrierType, x: number, y: number, z: number, heading: number) => {
+      const mesh = this.meshes.get(type);
+      if (!mesh) return;
+      const i = count.get(type) ?? 0;
+      if (i >= mesh.count) return;
+      this.q.setFromAxisAngle(this.up, -heading);
+      this.m.compose(new THREE.Vector3(x, z, -y), this.q, this.one);
+      mesh.setMatrixAt(i, this.m);
+      count.set(type, i + 1);
+    };
+    this.lines.forEach((l, li) => {
+      if (l.type === 'carpet') return;
+      for (const c of carriersAt(l, t)) {
+        // Pas de siège vide juste à côté du joueur.
+        if (ride && ride.lift === li && c.up && Math.abs(c.x - cableAt(l, ride.s, l.side).x) + Math.abs(c.y - cableAt(l, ride.s, l.side).y) < l.spacing * 0.5)
+          continue;
+        put(l.type, c.x, c.y, c.z, c.heading);
+      }
+    });
+    if (ride) {
+      const l = this.lines[ride.lift];
+      if (l && l.type !== 'carpet') {
+        const p = cableAt(l, ride.s, l.side);
+        put(l.type, p.x, p.y, p.z, p.heading);
+      }
+    }
+    for (const [type, mesh] of this.meshes) {
+      // Les places en trop sont rangées sous la neige, invisibles.
+      for (let i = count.get(type) ?? 0; i < mesh.count; i++) {
+        this.m.makeScale(0, 0, 0);
+        mesh.setMatrixAt(i, this.m);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    for (const wh of this.wheels) wh.mesh.rotation.y = ((wh.top ? -1 : 1) * (wh.lift.speed * t)) / wh.lift.side;
+  }
 }
 
 /** Couleurs du skieur (la tenue et le matériel). */
@@ -266,11 +388,18 @@ export interface SkierLook {
 
 export const DEFAULT_LOOK: SkierLook = { jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' };
 
+/** Hauteur des hanches du skieur debout (m). */
+const HIP = 0.85;
+
 /** Le skieur : un personnage simple, qui se penche dans les virages et se baisse avec la vitesse. */
 export class SkierModel {
   readonly root = new THREE.Group();
   private body = new THREE.Group();
+  /** Skis et chaussures (ils suivent les pieds quand on est assis). */
+  private feet = new THREE.Group();
+  private legs: THREE.Group[] = [];
   private shadow: THREE.Mesh;
+  private seated = false;
 
   constructor(look: SkierLook = DEFAULT_LOOK) {
     const lam = (c: string) => new THREE.MeshLambertMaterial({ color: c });
@@ -281,17 +410,22 @@ export class SkierModel {
       const tip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 0.18), skiMat);
       tip.position.set(sx, 0.06, -0.93);
       tip.rotation.x = 0.45;
-      this.root.add(ski, tip);
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.16, 0.28), lam('#2b2b2b'));
+      boot.position.set(sx, 0.1, 0);
+      this.feet.add(ski, tip, boot);
     }
     const pants = lam(look.pants);
     const jacket = lam(look.jacket);
     for (const sx of [-0.13, 0.13]) {
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.16, 0.28), lam('#2b2b2b'));
-      boot.position.set(sx, 0.1, 0);
+      // La jambe pivote à la hanche (pour s'asseoir sur le télésiège).
+      const hip = new THREE.Group();
+      hip.position.set(sx, HIP, 0.04);
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.07, 0.7, 6), pants);
-      leg.position.set(sx, 0.5, 0.04);
-      leg.rotation.x = -0.25;
-      this.body.add(boot, leg);
+      leg.position.set(0, -0.35, 0);
+      hip.add(leg);
+      hip.rotation.x = -0.25;
+      this.legs.push(hip);
+      this.body.add(hip);
     }
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.42, 4, 8), jacket);
     torso.position.set(0, 1.12, 0);
@@ -312,7 +446,7 @@ export class SkierModel {
       pole.rotation.x = 0.55;
       this.body.add(arm, pole);
     }
-    this.root.add(this.body);
+    this.root.add(this.feet, this.body);
     this.shadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.9, 20).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: '#1d2a44', transparent: true, opacity: 0.22, depthWrite: false }),
@@ -324,13 +458,24 @@ export class SkierModel {
     return this.shadow;
   }
 
+  /** Assis (sur un télésiège) ou debout. */
+  setSeated(on: boolean): void {
+    if (on === this.seated) return;
+    this.seated = on;
+    for (const hip of this.legs) hip.rotation.x = on ? 1.45 : -0.25;
+    // Assis : les skis pendent au bout des jambes, devant le siège.
+    this.feet.position.set(0, on ? HIP - 0.15 : 0, on ? -0.72 : 0);
+    this.feet.rotation.x = on ? 0.35 : 0;
+  }
+
   /**
    * Place le skieur. `normal` : la pente sous ses pieds ; `lean` : inclinaison dans le virage
    * (−1 à 1) ; `crouch` : 0 debout, 1 en boule.
    */
   pose(x: number, y: number, z: number, heading: number, normal: THREE.Vector3, lean: number, crouch: number, groundZ: number): void {
     const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -heading);
-    const tilt = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+    // Les skis suivent la pente, mais le skieur reste plutôt droit (à mi-chemin de la verticale).
+    const tilt = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal), 0.55);
     this.root.quaternion.copy(tilt.multiply(yaw));
     this.root.position.set(x, z, -y);
     this.body.rotation.z = -lean * 0.45;
@@ -340,6 +485,11 @@ export class SkierModel {
     this.shadow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
     const above = Math.max(0, z - groundZ);
     (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.22 / (1 + above * 0.4);
+  }
+
+  /** Assis sur un siège dont l'assise est à l'altitude `seatZ`. */
+  poseSeated(x: number, y: number, seatZ: number, heading: number, groundZ: number): void {
+    this.pose(x, y, seatZ - HIP + 0.12, heading, new THREE.Vector3(0, 1, 0), 0, 0, groundZ);
   }
 }
 
