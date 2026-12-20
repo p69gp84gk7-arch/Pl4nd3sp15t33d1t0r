@@ -23,7 +23,23 @@ import { BubbleLayer } from './ops/bubbles';
 import { StatusCard } from './ops/statusCard';
 import { autoBackupOn, OpsPanel } from './ops/opsPanel';
 import { BubbleSection } from './ops/bubbleSection';
-import { canWrite, packPlan, sheetBackup, sheetBackups, sheetPost, sheetRestore } from './ops/sheet';
+import {
+  canWrite,
+  OldScript,
+  packPlan,
+  sheetBackup,
+  sheetBackups,
+  sheetCurrent,
+  sheetPost,
+  sheetRestore,
+  sheetSave,
+  sheetTrackDelete,
+  sheetTrackGet,
+  sheetTrackPut,
+  sheetTracks,
+  type SheetBackup,
+} from './ops/sheet';
+import { syncTracks } from './tracker/trackSync';
 import { readMark, syncDecision, writeMark } from './ops/cloudSync';
 import type { Geometry, Point, Position } from 'geojson';
 import { TrackerPanel } from './tracker/trackerPanel';
@@ -53,14 +69,128 @@ async function saveNow(): Promise<void> {
   window.clearTimeout(saveTimer);
   saveTimer = undefined;
   const ok = await saveProject(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current));
-  backupDirty = true;
-  scheduleBackup();
+  if (liveMode === false) {
+    backupDirty = true;
+    scheduleBackup();
+  } else {
+    liveDirty = true;
+    scheduleLive();
+  }
   panel.setProjectStatus(
     ok ? `Enregistré automatiquement à ${new Date().toLocaleTimeString('fr-FR')}` : 'Enregistrement automatique impossible',
   );
 }
 
-// ---------- Sauvegarde dans le tableur Google Sheet (relié d'office) ----------
+// ---------- Enregistrement dans le tableur Google Sheet (relié d'office) ----------
+/**
+ * Chaque modification part dans le tableur quelques secondes après (onglet « Projet actuel »).
+ * Le script du tableur garde lui-même une sauvegarde toutes les 30 minutes.
+ * Avec un script ancien (version 3), on revient aux sauvegardes toutes les 5 minutes.
+ */
+let liveMode: boolean | undefined;
+const OLD_SCRIPT =
+  'Le script du tableur est une ancienne version : les modifications n’y partent que toutes les 5 minutes. Pour un envoi à chaque modification, mettez-le à jour (Ouverture des pistes → Tableur → « Copier le script », puis nouvelle version du déploiement).';
+/** Le script est trop ancien : on revient aux sauvegardes toutes les 5 minutes, et on le dit une fois. */
+function oldScript(): void {
+  const first = liveMode !== false;
+  liveMode = false;
+  if (liveDirty) {
+    liveDirty = false;
+    backupDirty = true;
+    scheduleBackup();
+  }
+  if (first) showNotice(OLD_SCRIPT, 20000);
+}
+let liveDirty = false;
+let liveBusy = false;
+let liveTimer: number | undefined;
+const LIVE_DELAY = 3000;
+const LIVE_RETRY = 60_000;
+
+const liveReady = () => liveMode !== false && liveDirty && !loading && canWrite(opsModel.sheet) && autoBackupOn() && navigator.onLine;
+
+function scheduleLive(delay = LIVE_DELAY): void {
+  window.clearTimeout(liveTimer);
+  liveTimer = window.setTimeout(() => void liveSave(), delay);
+}
+
+async function liveSave(): Promise<void> {
+  if (!liveReady() || liveBusy || syncing) return;
+  await sendLive();
+}
+
+/** Envoie le projet de cet appareil comme « projet actuel » du tableur. */
+async function sendLive(): Promise<void> {
+  const cfg = opsModel.sheet;
+  if (!cfg || !canWrite(cfg) || liveBusy) return;
+  liveBusy = true;
+  liveDirty = false;
+  window.clearTimeout(liveTimer);
+  const project = makeProject(station.id, store.serialize(), viewSection.current, styleSection.current);
+  try {
+    const id = await sheetSave(cfg, station.id, project, { who: opsModel.who, count: project.features.length, base: readMark(station.id)?.id });
+    liveMode = true;
+    if (id) writeMark(project.stationId, { id, at: project.savedAt });
+    panel.setProjectStatus(`Enregistré dans le tableur à ${new Date().toLocaleTimeString('fr-FR')}`);
+  } catch (err) {
+    if (err instanceof OldScript) {
+      liveDirty = true;
+      oldScript();
+      panel.setProjectStatus(`Enregistré sur cet appareil. ${OLD_SCRIPT}`);
+    } else {
+      liveDirty = true;
+      panel.setProjectStatus(
+        `Enregistré sur cet appareil ; le tableur est injoignable pour l’instant (${err instanceof Error ? err.message : String(err)}). Nouvel essai dans une minute.`,
+      );
+      liveBusy = false;
+      scheduleLive(LIVE_RETRY);
+      return;
+    }
+  } finally {
+    liveBusy = false;
+  }
+  // Modifié pendant l'envoi : on renvoie.
+  if (liveDirty) scheduleLive();
+}
+window.addEventListener('online', () => {
+  void liveSave();
+  void syncTracksNow();
+});
+
+// ---------- Sorties du Traqueur dans le tableur ----------
+let trackSyncing = false;
+let trackAgain = false;
+/** Envoie les sorties terminées, reprend celles des autres appareils, applique les suppressions. */
+async function syncTracksNow(): Promise<void> {
+  const cfg = opsModel.sheet;
+  if (!cfg || !canWrite(cfg) || !navigator.onLine || liveMode === false) return;
+  if (trackSyncing) {
+    trackAgain = true;
+    return;
+  }
+  trackSyncing = true;
+  const id = station.id;
+  try {
+    const r = await syncTracks({
+      list: () => sheetTracks(cfg, id),
+      put: (row, s) => sheetTrackPut(cfg, id, row, s),
+      get: (tid) => sheetTrackGet(cfg, id, tid),
+      remove: (tid) => sheetTrackDelete(cfg, id, tid),
+    });
+    if (r.changedHere) tracker.refresh();
+  } catch (err) {
+    // Script ancien : le message est déjà donné ; réseau : nouvel essai à la prochaine ouverture.
+    if (err instanceof OldScript) oldScript();
+  } finally {
+    trackSyncing = false;
+  }
+  if (trackAgain) {
+    trackAgain = false;
+    void syncTracksNow();
+  }
+}
+
+// Sauvegardes (script ancien, ou bouton « Sauvegarder maintenant »).
 let backupDirty = false;
 /** Une sauvegarde part 2 minutes après la dernière modification (au plus une toutes les 5 minutes). */
 const BACKUP_DELAY = 2 * 60_000;
@@ -76,7 +206,8 @@ async function backupToSheet(): Promise<string> {
   try {
     const id = await sheetBackup(cfg, station.id, project, { who: opsModel.who, count: project.features.length });
     backupDirty = false;
-    if (id) writeMark(project.stationId, { id, at: project.savedAt });
+    // Avec l'enregistrement à chaque modification, la marque suit le « projet actuel », pas les sauvegardes.
+    if (id && liveMode !== true) writeMark(project.stationId, { id, at: project.savedAt });
     const msg = `Projet sauvegardé dans le tableur à ${new Date().toLocaleTimeString('fr-FR')}.`;
     panel.setProjectStatus(msg);
     return msg;
@@ -85,7 +216,7 @@ async function backupToSheet(): Promise<string> {
   }
 }
 
-const autoBackupReady = () => backupDirty && !loading && canWrite(opsModel.sheet) && autoBackupOn() && navigator.onLine;
+const autoBackupReady = () => liveMode === false && backupDirty && !loading && canWrite(opsModel.sheet) && autoBackupOn() && navigator.onLine;
 
 function scheduleBackup(): void {
   window.clearTimeout(backupTimer);
@@ -102,6 +233,7 @@ async function autoBackup(): Promise<void> {
 }
 // Filet de sécurité (nouvel essai après une coupure de réseau…).
 window.setInterval(() => autoBackupReady() && Date.now() - lastAutoBackup > BACKUP_SPACING && void autoBackup(), 10 * 60_000);
+window.setInterval(() => liveReady() && !liveBusy && void liveSave(), LIVE_RETRY);
 
 /**
  * Met le plan de cet appareil d'accord avec le tableur : reprend la sauvegarde la plus récente
@@ -119,14 +251,28 @@ async function syncWithSheet(): Promise<void> {
     if (!canWrite(cfg)) return;
     if (saveTimer !== undefined) await saveNow();
     const id = station.id;
-    const list = await sheetBackups(cfg, id);
+    // Le projet actuel du tableur (script version 4), sinon la sauvegarde la plus récente.
+    let newest: SheetBackup | undefined;
+    if (liveMode !== false) {
+      try {
+        newest = await sheetCurrent(cfg, id);
+        liveMode = true;
+      } catch (err) {
+        if (!(err instanceof OldScript)) throw err;
+        oldScript();
+      }
+    }
+    newest ??= (await sheetBackups(cfg, id))[0];
     const local = await loadSavedProject(id);
-    const newest = list[0];
     const action = syncDecision(newest, local?.savedAt, readMark(id));
     if (action === 'upload') {
-      backupDirty = true;
-      lastAutoBackup = Date.now();
-      await backupToSheet();
+      if (liveMode) {
+        await sendLive();
+      } else {
+        backupDirty = true;
+        lastAutoBackup = Date.now();
+        await backupToSheet();
+      }
     } else if (newest && (action === 'download' || action === 'upload-then-download')) {
       // Le plan de cet appareil est d'abord mis de côté dans le tableur : rien n'est perdu.
       if (action === 'upload-then-download') await backupToSheet();
@@ -135,6 +281,8 @@ async function syncWithSheet(): Promise<void> {
       await loadProject(project);
       backupDirty = false;
       window.clearTimeout(backupTimer);
+      liveDirty = false;
+      window.clearTimeout(liveTimer);
       writeMark(id, { id: newest.id, at: Date.now() });
       const who = newest.who ? ` par ${newest.who}` : '';
       const msg = `Plan mis à jour depuis le tableur (enregistré le ${newest.date}${who}).`;
@@ -146,12 +294,20 @@ async function syncWithSheet(): Promise<void> {
   } finally {
     syncing = false;
   }
+  if (liveDirty) scheduleLive();
+  void syncTracksNow();
 }
 // En revenant sur l'application (autre onglet, téléphone rallumé…) : on regarde si le plan a changé ailleurs.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && Date.now() - lastSync > 60_000) void syncWithSheet();
   // En quittant : on envoie tout de suite ce qui n'est pas encore parti.
-  if (document.visibilityState === 'hidden' && autoBackupReady()) void autoBackup();
+  if (document.visibilityState === 'hidden') {
+    void (async () => {
+      if (saveTimer !== undefined) await saveNow();
+      await liveSave();
+      if (autoBackupReady()) await autoBackup();
+    })();
+  }
 });
 
 /** Petit message en bas de l'écran, qui s'efface tout seul. */
@@ -820,6 +976,7 @@ const tracker = new TrackerPanel(document.getElementById('tracker-panel')!, {
     return planCache.plan;
   },
   stationId: () => station.id,
+  sessionsChanged: () => void syncTracksNow(),
 });
 store.onChange(() => (planCache = undefined));
 
@@ -850,10 +1007,16 @@ const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
       // Le projet actuel est d'abord mis de côté dans le tableur (on peut revenir en arrière).
       await backupToSheet();
       await loadProject(project);
-      // Cet appareil a maintenant cette sauvegarde : on ne la renvoie pas.
-      backupDirty = false;
-      window.clearTimeout(backupTimer);
-      writeMark(station.id, { id, at: Date.now() });
+      if (liveMode) {
+        // Elle devient le projet actuel du tableur (envoyée dans quelques secondes).
+        liveDirty = true;
+        scheduleLive();
+      } else {
+        // Cet appareil a maintenant cette sauvegarde : on ne la renvoie pas.
+        backupDirty = false;
+        window.clearTimeout(backupTimer);
+        writeMark(station.id, { id, at: Date.now() });
+      }
       return `Sauvegarde reprise (${project.features.length} objets).`;
     } catch (err) {
       return `Reprise impossible : ${err instanceof Error ? err.message : String(err)}`;

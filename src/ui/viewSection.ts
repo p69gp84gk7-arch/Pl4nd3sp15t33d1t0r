@@ -224,6 +224,10 @@ export class ViewSection {
       panorama: this.panoramaSource(),
       perspective: this.settings.perspective,
       addPerspective,
+      onChange: (now) => {
+        this.settings.flat = now;
+        this.changed();
+      },
     });
     this.settings.flat = result;
     this.changed();

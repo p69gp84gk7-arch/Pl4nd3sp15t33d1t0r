@@ -125,8 +125,8 @@ L'application s'ouvre sur un écran **Connexion admin** : identifiant et mot de 
 - Les **écrans de diffusion** (`?ecran=…`) et la page du **registre** (`?registre=…`)
   restent ouverts sans connexion.
 
-> Il faut la **version 3** du script (voir « Mettre à jour le script » plus bas). Avec un
-> script plus ancien, seul le mot de passe est vérifié, et un message le rappelle.
+> Il faut au moins la **version 3** du script (voir « Mettre à jour le script » plus bas).
+> Avec un script plus ancien, seul le mot de passe est vérifié, et un message le rappelle.
 >
 > L'écran de connexion empêche d'ouvrir l'éditeur ; les vraies données (registre,
 > sauvegardes) restent protégées par le script lui-même, qui refuse toute écriture sans
@@ -141,10 +141,34 @@ Le tableur Google Sheet de la station est **relié d'office** : son adresse est 
   gardé dans ce navigateur jusqu'à la déconnexion.
 - À l'ouverture (et en revenant sur l'application), le plan **le plus récent** est repris
   du tableur s'il a été modifié sur un autre appareil ; l'état des pistes aussi.
-- Chaque modification est sauvegardée dans le tableur **2 minutes** après (au plus une
-  sauvegarde toutes les 5 minutes), et tout de suite quand on quitte la page.
-- Modifié des deux côtés ? Le plus récent gagne, et l'autre version reste dans la liste
-  des sauvegardes (onglet Ouverture des pistes → Tableur → Voir les sauvegardes).
+- **Chaque modification part dans le tableur quelques secondes après** (3 secondes après
+  la dernière), quel que soit l'outil : tracés de l'Éditeur, fiches des pistes, Vue et
+  cadrages, Style, Légende, Composer (même fenêtre encore ouverte), Perspective, parcours
+  d'orientation. Tout de suite aussi quand on quitte la page. L'état des pistes (onglet
+  Ouverture) part, lui, en moins de 2 secondes, comme avant.
+- Dans le tableur, l'onglet **« Projet actuel »** montre le dernier enregistrement de
+  chaque station (date, opérateur, nombre d'objets). Le script garde en plus une
+  **sauvegarde toutes les 30 minutes** pendant le travail (onglet « Sauvegardes », les 20
+  dernières), pour pouvoir revenir en arrière.
+- Pas de réseau ? Le travail reste enregistré sur l'appareil, et part dès que la connexion
+  revient (nouvel essai chaque minute).
+- Modifié des deux côtés ? Le plus récent gagne, et l'autre version est d'abord rangée
+  dans les sauvegardes (onglet Ouverture des pistes → Tableur → Voir les sauvegardes) :
+  rien ne se perd.
+- Les **sorties du Traqueur** partent dès qu'on appuie sur « Terminer » (onglet
+  **« Sorties »** du tableur : début, fin, durée, distance à ski, dénivelé, descentes,
+  pistes, vitesse max) ; on les retrouve dans « Mes sorties » sur les autres appareils. Une
+  sortie supprimée l'est aussi dans le tableur.
+- Restent seulement sur l'appareil : les photos des vues du Composer (trop lourdes, on les
+  reprend avec « Mettre à jour toutes les vues ») et la mise en page de chaque écran de
+  diffusion.
+
+> Il faut la **version 4** du script pour l'envoi à chaque modification. Avec la version 3,
+> un message le rappelle à l'ouverture et les modifications partent toutes les 5 minutes.
+> Pour mettre à jour : onglet Ouverture des pistes → Tableur → **Copier le script**,
+> collez-le dans Apps Script à la place de l'ancien (gardez votre mot de passe et votre
+> identifiant), enregistrez, puis **Déployer → Gérer les déploiements → crayon → Version :
+> Nouvelle version → Déployer**. L'adresse ne change pas.
 
 > L'adresse du script se trouve dans le code, qui est public : n'importe qui peut donc
 > **lire** l'état des pistes et le plan publié (c'était déjà le cas pour les écrans). Pour
