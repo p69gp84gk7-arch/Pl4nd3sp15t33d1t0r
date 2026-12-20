@@ -6,6 +6,7 @@
  * couleurs (format « Terrarium »). On fait la conversion à la volée.
  */
 import maplibregl from 'maplibre-gl';
+import { cachedGrid } from './reliefCache';
 
 export const DEM_PROTOCOL = 'ign-dem';
 const WMS = 'https://data.geopf.fr/wms-r';
@@ -57,7 +58,13 @@ export async function fetchGrid(
   signal?: AbortSignal,
   rows = size,
 ): Promise<Float32Array> {
-  const res = await fetch(wmsGridUrl(layer, bbox, size, rows), { signal });
+  const url = wmsGridUrl(layer, bbox, size, rows);
+  // Déjà téléchargée une fois ? Elle est gardée dans l'appareil.
+  return cachedGrid(url, size * rows, () => downloadGrid(url, size, rows, signal));
+}
+
+async function downloadGrid(url: string, size: number, rows: number, signal?: AbortSignal): Promise<Float32Array> {
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`Altitudes IGN indisponibles (${res.status})`);
   const buf = await res.arrayBuffer();
   if (buf.byteLength !== size * rows * 4) throw new Error('Réponse IGN inattendue');

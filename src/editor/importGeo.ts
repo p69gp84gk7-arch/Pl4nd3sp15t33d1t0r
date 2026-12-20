@@ -168,7 +168,15 @@ export function splitGeometry(g: Geometry | null): { shape: Shape; geometry: Geo
 
 function colorOf(props: Record<string, unknown>, shape: Shape): string | undefined {
   // Pour un point, la couleur du symbole compte plus que celle (inutilisée) du trait.
-  const keys = shape === 'point' ? ['marker-color', 'icon-color', 'stroke', 'fill'] : ['stroke', 'fill', 'marker-color', 'color'];
+  // Pour une zone, c'est la couleur du remplissage (Google Earth met souvent un contour
+  // d'une autre couleur, ou invisible) — sauf si la zone n'est pas remplie.
+  const filled = props['fill-opacity'] !== 0 && props.fill !== undefined;
+  const keys =
+    shape === 'point'
+      ? ['marker-color', 'icon-color', 'stroke', 'fill']
+      : shape === 'area' && filled
+        ? ['fill', 'stroke', 'marker-color', 'color']
+        : ['stroke', 'fill', 'marker-color', 'color'];
   for (const key of keys) {
     const v = props[key];
     if (typeof v === 'string' && /^#?[0-9a-f]{6}$/i.test(v)) return (v.startsWith('#') ? v : `#${v}`).toLowerCase();
@@ -241,6 +249,21 @@ export function pisteFromColor(hex: string | undefined): string | undefined {
   if (r >= g && r >= b) return g > 140 && r > 200 ? 'horspiste' : 'rouge'; // orange / jaune → itinéraire
   if (g >= r && g >= b) return 'verte';
   return 'bleue';
+}
+
+/**
+ * Couleur franche de piste (vert, bleu, rouge vifs, ou noir) : elle l'emporte sur le nom.
+ * Un vert sombre et terne (forêt) ou un gris ne compte pas.
+ */
+export function strongPisteColor(hex: string | undefined): string | undefined {
+  const kind = pisteFromColor(hex);
+  if (!kind || kind === 'horspiste' || !hex) return undefined;
+  const n = Number.parseInt(hex.replace('#', ''), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (kind === 'noire') return max < 40 ? kind : undefined;
+  return max - min >= 120 ? kind : undefined;
 }
 
 const LIFT_WORDS: [RegExp, string][] = [
@@ -330,9 +353,16 @@ export function guessTarget(item: ImportedItem): Target {
   }
   if (item.shape === 'area') {
     if (/coupe|clairiere|deboise/.test(n)) return { layer: 'forest', kind: 'clearing' };
+    if (fun) return { layer: 'fun', kind: fun[1] };
+    if (/raquette/.test(n)) return { layer: 'activities', kind: 'hike' };
+    if (/\bfonds?\b|nordique/.test(n)) return { layer: 'activities', kind: 'nordic' };
+    // Une zone aux couleurs d'une piste est une piste, même si son nom parle d'un lac ou d'un bois
+    // (« bas du lac », « bois des coqs »…).
+    const color = strongPisteColor(item.color);
+    if (color) return { layer: 'pistes', kind: color };
     if (/foret|bois|sapin/.test(n)) return { layer: 'forest', kind: 'mixed' };
     if (fun) return { layer: 'fun', kind: fun[1] };
-    if (/batiment|chalet|hotel|immeuble/.test(n)) return { layer: 'buildings', kind: 'yes' };
+    if (/batiment|chalet|hotel|immeuble/.test(n) && !/parking/.test(n)) return { layer: 'buildings', kind: 'yes' };
     if (/lac|retenue|etang/.test(n)) return { layer: 'water', kind: 'lake' };
     if (/rocher|eboulis|falaise/.test(n)) return { layer: 'rock', kind: 'bare_rock' };
     if (/domaine/.test(n)) return { layer: 'skiArea', kind: 'domain' };

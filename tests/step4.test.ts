@@ -193,6 +193,38 @@ describe('import KMZ / KML / GPX', () => {
     ]);
   });
 
+  it('lit les zones de pistes de Google Earth (remplissage coloré, contour d’une autre couleur)', () => {
+    const area = (name: string, props: Record<string, unknown>): Feature => ({
+      type: 'Feature',
+      properties: { name, ...props },
+      geometry: { type: 'Polygon', coordinates: [[[0.5, 42.8], [0.51, 42.8], [0.51, 42.81], [0.5, 42.8]]] },
+    });
+    // Contour rouge partout, invisible ; la couleur de la piste est dans le remplissage.
+    const items = itemsFromFeatures([
+      area('Bas du lac', { stroke: '#ff0000', fill: '#006eff', 'fill-opacity': 0.5 }),
+      area('Bois des coqs', { stroke: '#ff0000', fill: '#000000', 'fill-opacity': 0.5 }),
+      area('Estives', { stroke: '#ff0000', fill: '#00ff00', 'fill-opacity': 0.5 }),
+      area('Piste de luge', { stroke: '#ff0000', fill: '#ff5500', 'fill-opacity': 0.5 }),
+      area('Fonds raquette', { stroke: '#ff0000', fill: '#fff100', 'fill-opacity': 0.5 }),
+      area('Parking grand hôtel', { stroke: '#ff0000', fill: '#ffffff', 'fill-opacity': 0.7 }),
+      // Zone sans remplissage : c'est le contour qui compte.
+      area('Contour seul', { stroke: '#00a000', fill: '#ffffff', 'fill-opacity': 0 }),
+      // Une vraie forêt garde son nom.
+      area('Forêt du Céciré', { fill: '#2e5d34' }),
+    ]);
+    expect(items.map((i) => i.color)).toEqual(['#006eff', '#000000', '#00ff00', '#ff5500', '#fff100', '#ffffff', '#00a000', '#2e5d34']);
+    expect(items.map(guessTarget)).toEqual([
+      { layer: 'pistes', kind: 'bleue' },
+      { layer: 'pistes', kind: 'noire' },
+      { layer: 'pistes', kind: 'verte' },
+      { layer: 'fun', kind: 'luge' },
+      { layer: 'activities', kind: 'hike' },
+      { layer: 'pistes', kind: 'inconnue' },
+      { layer: 'pistes', kind: 'verte' },
+      { layer: 'forest', kind: 'mixed' },
+    ]);
+  });
+
   it('crée des objets dessinés, annulables en une fois', () => {
     const items = itemsFromFeatures([
       { type: 'Feature', properties: { name: 'A' }, geometry: { type: 'LineString', coordinates: [[0.5, 42.8], [1, 1]] } },
