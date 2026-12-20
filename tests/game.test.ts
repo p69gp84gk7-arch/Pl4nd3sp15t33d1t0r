@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { advanceRide, arrival, boardable, cableAt, carriersAt, liftLines, liftSpec } from '../src/game/lifts';
 import { downhill, SKI, startSkier, step, type Ground, type Input, type Skier, type Surface } from '../src/game/physics';
 import {
   cellSize,
@@ -9,6 +10,7 @@ import {
   Frame,
   groundOf,
   heightAt,
+  landingSpot,
   PISTE,
   pisteAt,
   playBbox,
@@ -183,5 +185,95 @@ describe('jeu : le domaine', () => {
   it('taille des cases : 4 m, ou plus grand pour un très grand domaine', () => {
     expect(cellSize([0, 0, 3000, 2000])).toBe(4);
     expect(cellSize([0, 0, 8800, 2000])).toBeCloseTo(8, 5);
+  });
+});
+
+describe('jeu : remontées', () => {
+  const frame = new Frame(0.58, 42.76);
+  const ll = (x: number, y: number) => frame.toLngLat(x, y);
+  const world = (lifts: GameSource['lifts']) => {
+    const src: GameSource = { area: [...ll(-600, -600), ...ll(600, 600)] as [number, number, number, number], pistes: [], lifts, forests: [] };
+    const w = emptyWorld(frame, [-600, -600, 600, 600], 4);
+    // Le nord est plus haut.
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 2000 - r * 2;
+    paintWorld(w, src);
+    return w;
+  };
+
+  it('le câble va du bas vers le haut, même tracé à l’envers', () => {
+    const w = world([{ name: 'Céciré', kind: 'chair_lift', line: [ll(0, 400), ll(0, -400)] }]);
+    const [l] = liftLines(w);
+    expect(l.type).toBe('chair');
+    expect(l.pts[0][1]).toBeLessThan(l.pts[l.pts.length - 1][1]);
+    expect(l.length).toBeGreaterThan(800);
+    // Câble à 11 m au-dessus de la neige.
+    expect(l.pts[3][2] - heightAt(w, l.pts[3][0], l.pts[3][1])).toBeCloseTo(11, 1);
+    const mid = cableAt(l, l.length / 2);
+    expect(mid.y).toBeCloseTo(0, 0);
+    expect(Math.cos(mid.heading)).toBeCloseTo(1, 5);
+    // À droite en montant vers le nord : à l'est.
+    expect(cableAt(l, 100, 2).x).toBeCloseTo(2, 5);
+  });
+
+  it('les sièges sont répartis sur la boucle et avancent avec le temps', () => {
+    const w = world([{ name: 'Céciré', kind: 'chair_lift', line: [ll(0, -300), ll(0, 300)] }]);
+    const [l] = liftLines(w);
+    const a = carriersAt(l, 0);
+    expect(a.length).toBeGreaterThan(60);
+    expect(a.filter((c) => c.up).length).toBeGreaterThan(a.length * 0.4);
+    expect(a.filter((c) => !c.up).length).toBeGreaterThan(a.length * 0.4);
+    // Côté montant à l'est, côté descendant à l'ouest.
+    expect(a.filter((c) => c.up).every((c) => c.x > 0)).toBe(true);
+    expect(a.filter((c) => !c.up).every((c) => c.x < 0)).toBe(true);
+    const b = carriersAt(l, 1);
+    const up0 = a.find((c) => c.up && c.y < 0)!;
+    const up1 = b[a.indexOf(up0)];
+    expect(up1.y - up0.y).toBeCloseTo(l.speed, 0);
+  });
+
+  it('on prend la remontée près de son départ, et on arrive au-delà de la gare du haut', () => {
+    const w = world([
+      { name: 'Céciré', kind: 'chair_lift', line: [ll(0, -300), ll(0, 300)] },
+      { name: 'Baby', kind: 'drag_lift', line: [ll(300, -200), ll(300, 0)] },
+    ]);
+    const lines = liftLines(w);
+    expect(boardable(lines, 5, -290)).toBe(0);
+    expect(boardable(lines, 290, -210)).toBe(1);
+    expect(boardable(lines, 0, 0)).toBe(-1);
+    expect(lines[1].type).toBe('tbar');
+    const ride = { lift: 0, s: 0 };
+    let t = 0;
+    while (!advanceRide(ride, lines[0], 0.5)) t += 0.5;
+    // Un trajet de plus de 2 minutes en vrai dure moins d'une demi-minute.
+    expect(t).toBeLessThan(30);
+    const a = arrival(lines[0]);
+    expect(a.y).toBeGreaterThan(320);
+    expect(Math.cos(a.heading)).toBeCloseTo(1, 5);
+  });
+
+  it('en haut, on est posé sur la piste la plus proche, pas sur la pente d’à côté', () => {
+    const frame2 = new Frame(0.58, 42.76);
+    const w = emptyWorld(frame2, [-600, -600, 600, 600], 4);
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 2000 - r * 2;
+    const sq = (x0: number, y0: number, x1: number, y1: number) => [[frame2.toLngLat(x0, y0), frame2.toLngLat(x1, y0), frame2.toLngLat(x1, y1), frame2.toLngLat(x0, y1), frame2.toLngLat(x0, y0)]];
+    paintWorld(w, {
+      area: [...frame2.toLngLat(-600, -600), ...frame2.toLngLat(600, 600)] as [number, number, number, number],
+      pistes: [{ name: 'Retour', kind: 'bleue', areas: [sq(30, 250, 60, 290)], lines: [] }],
+      lifts: [],
+      forests: [],
+    });
+    const [x, y] = landingSpot(w, [0, 300], [0, 200]);
+    expect(pisteAt(w, x, y)?.name).toBe('Retour');
+    // Sans piste autour : un peu au-delà de la gare.
+    const [x2, y2] = landingSpot(w, [-400, 300], [-400, 200]);
+    expect(x2).toBeCloseTo(-400, 5);
+    expect(y2).toBeCloseTo(320, 5);
+  });
+
+  it('chaque type de remontée a sa façon de tourner', () => {
+    expect(liftSpec('gondola').type).toBe('cabin');
+    expect(liftSpec('t_bar').type).toBe('tbar');
+    expect(liftSpec('magic_carpet').type).toBe('carpet');
+    expect(liftSpec('chair_lift').height).toBeGreaterThan(liftSpec('drag_lift').height);
   });
 });
