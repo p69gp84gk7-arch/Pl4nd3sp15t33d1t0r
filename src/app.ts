@@ -1008,6 +1008,11 @@ function gameSource(): GameSource | undefined {
     forests: fc.features
       .filter((f) => f.properties.layer === 'forest' && !isClearing(f))
       .flatMap((f) => (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [])),
+    cannons: fc.features.flatMap((f) => {
+      const { layer, kind, height } = f.properties;
+      if (layer !== 'equipment' || (kind !== 'snow_cannon' && kind !== 'snow_lance') || f.geometry.type !== 'Point') return [];
+      return [{ coord: f.geometry.coordinates, kind, height: typeof height === 'number' ? height : undefined }];
+    }),
   };
 }
 const game = new GameView(document.getElementById('game')!, { source: gameSource, stationId: () => station.id });

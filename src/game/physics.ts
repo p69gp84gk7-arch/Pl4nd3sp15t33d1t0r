@@ -1,8 +1,9 @@
 /**
  * La glisse du skieur, en calcul pur (sans affichage) : la pente fait avancer, la neige freine
  * (peu sur une piste damée, plus dans la poudreuse, beaucoup dans la forêt), l'air freine aussi,
- * de plus en plus fort avec la vitesse. Dans un virage, la trace suit en partie les skis (on
- * « coupe ») et le reste dérape ; les carres finissent par accrocher. On peut sauter, tourner
+ * de plus en plus fort avec la vitesse. Les skis pivotent sous les pieds et leurs carres tiennent
+ * la neige : la trace les suit autant que les carres le permettent (virage coupé, sans perte de
+ * vitesse), le reste dérape et freine. On peut sauter, tourner
  * et faire des saltos en l'air : la réception est jugée (bien reçu, ou chute).
  *
  * Positions en mètres : x vers l'est, y vers le nord, z l'altitude.
@@ -23,10 +24,13 @@ export interface Gear {
   turn: number;
   /** Frottement en plus quand on freine (chasse-neige, dérapage). */
   brake: number;
-  /** Accroche des carres : vitesse à laquelle le dérapage de côté s'éteint (par seconde). */
-  grip: Record<Surface, number>;
-  /** Part du virage « coupé » (la trace suit les skis) ; le reste dérape. */
-  carve: Record<Surface, number>;
+  /**
+   * Tenue des carres (m/s²) : la force de côté que les skis peuvent tenir sans déraper. Elle sert
+   * à tenir la traversée (sans glisser vers le bas) et à courber la trace dans un virage coupé.
+   */
+  edge: Record<Surface, number>;
+  /** Frottement des skis qui glissent en travers (dérapage), sans unité. */
+  skid: number;
   /** Impulsion d'un saut (m/s vers le haut), saut bien armé. */
   pop: number;
 }
@@ -36,8 +40,8 @@ export const SKI: Gear = {
   drag: { piste: 0.0042, snow: 0.009, forest: 0.03 },
   turn: 2.5,
   brake: 0.42,
-  grip: { piste: 10, snow: 6, forest: 5 },
-  carve: { piste: 0.9, snow: 0.75, forest: 0.7 },
+  edge: { piste: 11, snow: 7, forest: 6 },
+  skid: 0.6,
   pop: 4.4,
 };
 
@@ -47,8 +51,8 @@ export const SNOWBOARD: Gear = {
   drag: { piste: 0.0047, snow: 0.0072, forest: 0.03 },
   turn: 2.1,
   brake: 0.38,
-  grip: { piste: 8, snow: 6.5, forest: 5 },
-  carve: { piste: 0.85, snow: 0.82, forest: 0.7 },
+  edge: { piste: 9.5, snow: 7.5, forest: 6 },
+  skid: 0.55,
   pop: 4.8,
 };
 
@@ -100,6 +104,8 @@ export interface Skier {
   charge: number;
   /** Au sol après une chute : secondes avant de se relever. */
   fallen: number;
+  /** Force du virage (accélération de côté, en g ; positive vers la droite) : pour l'inclinaison. */
+  turnG: number;
   /** La réception qui vient d'avoir lieu (à lire puis effacer). */
   landing?: Landing;
 }
@@ -122,7 +128,7 @@ export const FLIP_RATE = 5.5;
 export const FALL_TIME = 1.4;
 
 export function startSkier(x: number, y: number, heading: number, ground: Ground): Skier {
-  return { x, y, z: ground.height(x, y), heading, speed: 0, side: 0, vz: 0, air: false, spin: 0, flip: 0, airTime: 0, charge: 0, fallen: 0 };
+  return { x, y, z: ground.height(x, y), heading, speed: 0, side: 0, vz: 0, air: false, spin: 0, flip: 0, airTime: 0, charge: 0, fallen: 0, turnG: 0 };
 }
 
 /** Direction de la plus grande pente (en descente), en radians (0 = nord). */
@@ -190,55 +196,91 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   const push = !down && input.push;
   const jump = !down && !!input.jump;
   let { heading, speed, side, vz, spin, flip, airTime, charge, fallen } = s;
+  let turnG = 0;
   fallen = Math.max(0, fallen - dt);
   const surface = ground.surface(s.x, s.y);
 
   if (!s.air) {
-    const dirX = Math.sin(heading);
-    const dirY = Math.cos(heading);
-    // Pente du terrain (montée par mètre vers l'est et vers le nord).
+    // Comme l'enseignent les moniteurs : les skis pivotent sous les pieds (on les oriente), puis
+    // les carres tiennent la neige. Si la trace suit les skis, le virage est « coupé » et garde
+    // la vitesse ; si les skis tournent plus vite que la trace, ils dérapent et freinent. On règle
+    // ainsi sa vitesse par la forme des virages ; en traversée, les carres empêchent de glisser.
     const d = 2;
     const gx = (ground.height(s.x + d, s.y) - ground.height(s.x - d, s.y)) / (2 * d);
     const gy = (ground.height(s.x, s.y + d) - ground.height(s.x, s.y - d)) / (2 * d);
-    const p = gx * dirX + gy * dirY; // dans le sens des skis
-    const q = gx * dirY - gy * dirX; // vers la droite
     const k = 1 / Math.sqrt(1 + gx * gx + gy * gy);
-    // Virage : on tourne plus vite à petite allure ; une part du virage est coupée (la vitesse
-    // suit les skis), le reste fait déraper (et freine, par la neige qui accroche).
-    if (steer) {
-      const turnRate = gear.turn * Math.max(0.45, Math.min(1, 1.15 - speed / 40));
-      const dh = steer * turnRate * dt;
-      const carve = brake ? 0 : gear.carve[surface];
-      const vx = speed * dirX + side * dirY;
-      const vy = speed * dirY - side * dirX;
-      heading += dh;
-      // Vitesse tournée de la part coupée du virage.
-      const rot = dh * carve;
-      const rx = vx * Math.cos(rot) + vy * Math.sin(rot);
-      const ry = -vx * Math.sin(rot) + vy * Math.cos(rot);
-      const nX = Math.sin(heading);
-      const nY = Math.cos(heading);
-      speed = rx * nX + ry * nY;
-      side = rx * nY - ry * nX;
+    let dirX = Math.sin(heading);
+    let dirY = Math.cos(heading);
+    let vx = speed * dirX + side * dirY;
+    let vy = speed * dirY - side * dirX;
+    let v = Math.hypot(vx, vy);
+    const track = v > 0.3 ? Math.atan2(vx, vy) : heading;
+
+    // 1. Orienter les skis.
+    const pivot = gear.turn * Math.max(0.45, Math.min(1, 1.15 - v / 40)) * (surface === 'piste' ? 1 : surface === 'snow' ? 0.85 : 0.7);
+    if (brake && v > 4) {
+      // Dérapage pour s'arrêter : skis presque en travers de la trace, du côté choisi, sinon vers l'amont.
+      const fall = Math.atan2(-gx, -gy);
+      const away = steer ? Math.sign(steer) : Math.sign(wrap(track - fall)) || 1;
+      const turn = wrap(track + away * 1.45 - heading);
+      heading += Math.max(-5 * dt, Math.min(5 * dt, turn));
+    } else if (steer) heading += steer * pivot * dt;
+    else if (v > 1) {
+      // Sans rien demander, les skis se remettent dans la trace.
+      const back = wrap(track - heading);
+      heading += Math.max(-2.5 * dt, Math.min(2.5 * dt, Math.abs(back) > Math.PI / 2 ? 0 : back));
     }
-    // La pente pousse dans le sens des skis, et de côté (on glisse vers le bas en traversée).
-    let acc = -G * p * k;
-    side += -G * q * k * dt;
-    if (push && !brake && speed < 7) acc += 2.6 * (1 - speed / 7) + 0.4;
+    dirX = Math.sin(heading);
+    dirY = Math.cos(heading);
+
+    // 2. La pente : elle pousse dans le sens des skis ; de côté, les carres la retiennent.
+    const along = -G * (gx * dirX + gy * dirY) * k;
+    const across = -G * (gx * dirY - gy * dirX) * k;
+    vx += along * dirX * dt;
+    vy += along * dirY * dt;
+    // Plus la pente est raide, moins les skis appuient sur la neige : les carres tiennent moins.
+    const edge = down ? 0 : gear.edge[surface] * k;
+    const hold = Math.min(Math.abs(across), edge);
+    const slip = across - Math.sign(across) * hold;
+    vx += slip * dirY * dt;
+    vy -= slip * dirX * dt;
+    // Ce qui reste aux carres pour courber la trace.
+    const budget = Math.sqrt(Math.max(0, edge * edge - hold * hold));
+
+    // 3. La trace suit les skis autant que les carres le permettent (sans perdre de vitesse) ;
+    //    le reste de l'écart est du dérapage, qui freine.
+    v = Math.hypot(vx, vy);
+    let skidding = 0;
+    if (v > 0.05) {
+      let vh = Math.atan2(vx, vy);
+      let gap = wrap(heading - vh);
+      if (Math.abs(gap) > Math.PI / 2) gap = wrap(heading + Math.PI - vh);
+      const most = (budget / Math.max(v, 1)) * dt;
+      const rot = Math.max(-most, Math.min(most, gap));
+      vh += rot;
+      turnG = (v * rot) / dt / G;
+      skidding = Math.abs(Math.sin(gap - rot));
+      const wedge = brake && v <= 4;
+      const mu = gear.mu[surface] + (wedge ? gear.brake : 0) + skidding * gear.skid + (down ? 0.6 : 0);
+      let drag = gear.drag[surface];
+      if (push && v > 7 && !brake) drag *= 0.6;
+      if (jump) drag *= 1.1;
+      v = Math.max(0, v - (mu * G * k + drag * v * v) * dt);
+      vx = v * Math.sin(vh);
+      vy = v * Math.cos(vh);
+    }
+    // Pousser sur les bâtons (ou pas de patineur) à petite vitesse.
+    if (push && !brake && v < 7) {
+      const acc = 2.6 * (1 - v / 7) + 0.4;
+      vx += acc * dirX * dt;
+      vy += acc * dirY * dt;
+    }
     // Saut : armé tant qu'on tient, parti au relâché.
     if (jump) charge = Math.min(1, charge + dt * 2.5);
-    const mu = gear.mu[surface] + (brake ? gear.brake : 0) + (down ? 0.6 : 0);
-    let drag = gear.drag[surface] + 0.003 * Math.abs(steer);
-    if (push && speed > 7 && !brake) drag *= 0.6;
-    if (jump) drag *= 1.1;
-    const fric = mu * G * k + drag * speed * speed;
-    speed += acc * dt;
-    if (speed > 0) speed = Math.max(0, speed - fric * dt);
-    // Face à la montée, arrêté : on ne glisse pas en arrière (on reste planté).
-    else speed = 0;
-    // Les carres accrochent : le dérapage s'éteint (plus vite en freinant).
-    const grip = gear.grip[surface] * (brake ? 1.6 : 1) + (down ? 4 : 0);
-    side *= Math.exp(-grip * dt);
+    speed = vx * dirX + vy * dirY;
+    side = vx * dirY - vy * dirX;
+    // Face à la montée, arrêté : on reste planté (pas de recul).
+    if (speed < 0) speed = 0;
     if (Math.abs(side) < 0.01) side = 0;
   } else {
     // En l'air : seul l'air freine ; les commandes font tourner (vrille) et basculer (salto).
@@ -262,7 +304,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   const vy = (speed * dirY - side * dirX) * k;
   const nx = s.x + vx * dt;
   const ny = s.y + vy * dt;
-  const base = { heading, speed, side, spin, flip, airTime, charge, fallen, landing: undefined };
+  const base = { heading, speed, side, spin, flip, airTime, charge, fallen, turnG, landing: undefined };
   if (!ground.inside(nx, ny)) {
     // Bord de la zone jouable : on s'arrête net.
     return { ...s, ...base, speed: 0, side: 0, vz: 0, z: ground.height(s.x, s.y), air: false, spin: 0, flip: 0 };
