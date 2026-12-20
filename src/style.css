@@ -3343,3 +3343,242 @@ body.mode-perspective #map {
     padding-top: 96px;
   }
 }
+
+/* ---------- Onglet Jeu ---------- */
+.game {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: #dbe8f4;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.game[hidden],
+.game [hidden] {
+  display: none !important;
+}
+body.mode-game #side,
+body.mode-game #map {
+  display: none;
+}
+.game-stage {
+  position: absolute;
+  inset: 0;
+}
+.game-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.game-hud {
+  position: absolute;
+  inset: 10px 10px auto 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  pointer-events: none;
+}
+.game-speed,
+.game-where,
+.game-hud-buttons button {
+  background: rgba(255, 255, 255, 0.88);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(20, 40, 70, 0.18);
+}
+.game-speed {
+  padding: 6px 12px;
+  min-width: 92px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.game-speed b {
+  font-size: 26px;
+}
+.game-speed span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.game-where {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-weight: 600;
+  margin: 0 auto;
+  max-width: 50%;
+}
+.game-where span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+.game-dot.off {
+  background: repeating-linear-gradient(45deg, #fff 0 3px, #9fb3c8 3px 6px);
+}
+.game-hud-buttons {
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+.game-hud-buttons button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  padding: 9px 12px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.game-menu {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(219, 232, 244, 0.35);
+}
+.game-card {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  background: rgba(255, 255, 255, 0.96);
+  border-radius: 14px;
+  padding: 16px 18px;
+  box-shadow: 0 10px 40px rgba(20, 40, 70, 0.25);
+}
+.game-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 20px;
+}
+.game-card h3 {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.game-status {
+  margin: 8px 0 0;
+}
+.game-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.game-actions button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.game-deps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px;
+}
+.game-dep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.game-dep:hover {
+  border-color: var(--accent);
+}
+.game-dep span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-dep small {
+  color: var(--muted);
+}
+.game-help {
+  margin-top: 14px;
+}
+.game-pads {
+  position: absolute;
+  inset: auto 12px 14px 12px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.game-pad-mid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.game-pad {
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--ink);
+  box-shadow: 0 2px 10px rgba(20, 40, 70, 0.2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+}
+.game-pad.left,
+.game-pad.right {
+  width: 96px;
+  height: 96px;
+}
+.game-pad.push,
+.game-pad.brake {
+  width: 74px;
+  height: 74px;
+}
+.game-pad.on {
+  background: rgba(31, 111, 209, 0.75);
+  color: #fff;
+}
+@media (max-width: 640px) {
+  .game-hud {
+    flex-wrap: wrap;
+  }
+  .game-where {
+    order: 3;
+    max-width: 100%;
+    margin: 0;
+  }
+  .game-hud-buttons {
+    margin-left: auto;
+  }
+  .game-pad.left,
+  .game-pad.right {
+    width: 84px;
+    height: 84px;
+  }
+}

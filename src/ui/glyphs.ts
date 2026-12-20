@@ -9,6 +9,7 @@
  */
 import {
   ArrowDownToLine,
+  Gamepad2,
   ArrowUpToLine,
   Axe,
   Baby,
@@ -178,6 +179,7 @@ const ICONS = {
   'arrow-up-to-line': ArrowUpToLine,
   'arrow-right-to-line': ArrowRightToLine,
   axe: Axe,
+  gamepad: Gamepad2,
   baby: Baby,
   binoculars: Binoculars,
   'book-open': BookOpen,

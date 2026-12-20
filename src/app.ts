@@ -53,6 +53,8 @@ import { icon } from './ui/glyphs';
 import { OrientSection } from './orienteering/orientSection';
 import { adminSession, logOut } from './auth/admin';
 import { PerspectiveView } from './panorama/perspectiveView';
+import { GameView } from './game/gameView';
+import type { GamePiste, GameSource } from './game/world';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
 let station: Station = findStation(localStorage.getItem(STORAGE_KEY) ?? '') ?? ACTIVE_STATIONS[0];
@@ -967,6 +969,53 @@ const perspective = new PerspectiveView(document.getElementById('perspective')!,
 });
 perspective.apply(viewSection.perspective);
 store.onChange(() => perspective.invalidate());
+
+// ---------- Onglet Jeu ----------
+/** Le domaine pour le jeu : pistes (zones et tracés), espaces ludiques, remontées, forêts. */
+function gameSource(): GameSource | undefined {
+  const fc = store.toCollection();
+  if (!fc.features.length) return undefined;
+  const groups = new Map<string, GamePiste>();
+  let anon = 0;
+  for (const f of fc.features) {
+    const { layer, kind, name } = f.properties;
+    const g = f.geometry;
+    const fun = layer === 'fun';
+    if (layer !== 'pistes' && !fun) continue;
+    // Les itinéraires de ski de randonnée se montent : pas une descente.
+    if (kind === 'rando') continue;
+    const areas = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+    const lines = fun ? [] : g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    if (!areas.length && !lines.length) continue;
+    const k = fun ? `fun:${kind}` : kind;
+    const key = name ? `${k}|${name}` : `#${anon++}`;
+    const p = groups.get(key) ?? { name: name ?? '', kind: k, areas: [], lines: [] };
+    p.areas.push(...areas);
+    p.lines.push(...lines);
+    groups.set(key, p);
+  }
+  const lineOf = (g: Geometry): Position[] | undefined =>
+    g.type === 'LineString' ? g.coordinates : g.type === 'MultiLineString' ? g.coordinates.flat() : undefined;
+  return {
+    area: station.bbox,
+    pistes: [...groups.values()],
+    lifts: fc.features
+      .filter((f) => f.properties.layer === 'lifts')
+      .flatMap((f) => {
+        const line = lineOf(f.geometry);
+        return line ? [{ name: f.properties.name ?? '', kind: f.properties.kind, line }] : [];
+      }),
+    forests: fc.features
+      .filter((f) => f.properties.layer === 'forest' && !isClearing(f))
+      .flatMap((f) => (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [])),
+  };
+}
+const game = new GameView(document.getElementById('game')!, { source: gameSource });
+let gameTimer: number | undefined;
+store.onChange(() => {
+  window.clearTimeout(gameTimer);
+  gameTimer = window.setTimeout(() => game.invalidate(), 1500);
+});
 let planCache: { at: number; plan: TrackPlan } | undefined;
 const tracker = new TrackerPanel(document.getElementById('tracker-panel')!, {
   layer: new TrackLayer(planMap),
@@ -1032,7 +1081,7 @@ store.onChange(() => {
 });
 store.onEdit((changes) => opsModel.logEdits(changes));
 
-type Mode = 'editor' | 'perspective' | 'ops' | 'tracker';
+type Mode = 'editor' | 'perspective' | 'ops' | 'tracker' | 'game';
 const MODE_KEY = 'plan-des-pistes:onglet';
 const tabButtons = new Map<Mode, HTMLButtonElement>();
 for (const [mode, label, glyph] of [
@@ -1040,6 +1089,7 @@ for (const [mode, label, glyph] of [
   ['perspective', 'Perspective', 'mountain-snow'],
   ['ops', 'Ouverture des pistes', 'circle-check'],
   ['tracker', 'Traqueur', 'locate'],
+  ['game', 'Jeu', 'gamepad'],
 ] as const) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -1055,11 +1105,12 @@ function setMode(mode: Mode): void {
   const ops = mode === 'ops';
   const tracking = mode === 'tracker';
   const persp = mode === 'perspective';
+  const playing = mode === 'game';
   for (const [m, b] of tabButtons) {
     b.classList.toggle('on', m === mode);
     b.setAttribute('aria-selected', String(m === mode));
   }
-  if (ops || tracking || persp) {
+  if (ops || tracking || persp || playing) {
     // L'ouverture des pistes ne concerne que les domaines prévus (pour l'instant Superbagnères).
     if (ops && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
     if (editor.shapeEditId) editor.cancelShapeEdit();
@@ -1073,16 +1124,19 @@ function setMode(mode: Mode): void {
   document.body.classList.toggle('mode-ops', ops);
   document.body.classList.toggle('mode-tracker', tracking);
   document.body.classList.toggle('mode-perspective', persp);
+  document.body.classList.toggle('mode-game', playing);
   document.getElementById('panel')!.hidden = mode !== 'editor';
   document.getElementById('ops-panel')!.hidden = !ops;
   document.getElementById('tracker-panel')!.hidden = !tracking;
   tracker.setActive(tracking);
   perspective.setActive(persp);
+  game.setActive(playing);
   syncBubbles();
   planMap.map.resize();
 }
 const savedMode = localStorage.getItem(MODE_KEY);
-const startMode: Mode = savedMode === 'ops' || savedMode === 'tracker' || savedMode === 'perspective' ? savedMode : 'editor';
+const startMode: Mode =
+  savedMode === 'ops' || savedMode === 'tracker' || savedMode === 'perspective' || savedMode === 'game' ? savedMode : 'editor';
 const startOps = startMode === 'ops';
 // Ouvert directement sur l'onglet Ouverture : on va tout de suite sur un domaine géré.
 if (startOps && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
@@ -1091,4 +1145,4 @@ setMode(startMode);
 
 // Pour les essais automatiques : « ?debug » dans l'adresse donne accès aux objets de l'app.
 if (new URLSearchParams(location.search).has('debug'))
-  Object.assign(window, { __plan: { planMap, store, editor, opsModel, bubbles, tracker, viewSection } });
+  Object.assign(window, { __plan: { planMap, store, editor, opsModel, bubbles, tracker, viewSection, game } });

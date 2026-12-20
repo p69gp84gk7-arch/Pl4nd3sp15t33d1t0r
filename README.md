@@ -12,7 +12,7 @@ réglages du Mourtis et de Bourg-d'Oueil sont gardés dans `src/stations.ts` pou
 ## L'écran
 
 - **En haut**, une barre avec le logo, les onglets (**Éditeur**, **Perspective**,
-  **Ouverture des pistes**, **Traqueur**) et le domaine géré. Le bouton tout à gauche replie le panneau de gauche
+  **Ouverture des pistes**, **Traqueur**, **Jeu**) et le domaine géré. Le bouton tout à gauche replie le panneau de gauche
   (pratique sur tablette).
 - **À gauche**, le panneau est rangé en **sous-onglets**, pour ne voir qu'une chose à la fois :
   - dans l'éditeur : **Projet** (enregistrer, ouvrir, importer, données OpenStreetMap),
@@ -49,6 +49,33 @@ branche `main` : <https://p69gp84gk7-arch.github.io/Pl4nd3sp15t33d1t0r/>.
 Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source : GitHub Actions**.
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
+
+## Jeu : découvrir la station en skiant
+
+L'onglet **Jeu** fait descendre un skieur en 3D sur le **vrai relief** de la station (LiDAR
+de l'IGN), entre les **vraies bordures des pistes** (les zones de pistes du plan, par exemple
+importées d'un KMZ Google Earth ; sinon une bande d'une trentaine de mètres autour du tracé).
+
+- **Départs** : au début, la caméra tourne au-dessus du domaine et une liste propose de partir
+  du **haut d'une remontée** ou du **haut d'une piste**, de la plus haute à la plus basse.
+- **Hors-piste permis** : on peut sortir des pistes, mais la **poudreuse** freine, et la
+  **forêt** (là où l'IGN mesure des arbres, ou les forêts du plan) freine beaucoup.
+- **Sapins** à leur vraie hauteur, **remontées** (câbles, pylônes, gares), rochers dans les
+  pentes très raides. Les bosses et les ruptures de pente font **décoller**.
+- **À l'écran** : la vitesse, l'altitude, et la piste où l'on est (sa couleur et son nom),
+  ou « Hors-piste » / « Forêt ».
+- **Commandes** :
+  - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↓** (ou **S**, **Espace**)
+    pour freiner, **↑** (ou **Z**) pour pousser sur les bâtons à l'arrêt ou se mettre en
+    boule une fois lancé, **R** pour repartir du même départ, **Échap** pour le menu ;
+  - sur tablette et téléphone : de gros boutons en bas de l'écran (**Gauche**, **Droite**,
+    **Pousser**, **Freiner**), qu'on peut tenir à plusieurs doigts.
+- Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
+- Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
+
+À venir : les remontées qui tournent et qu'on peut prendre, le choix entre skis et snowboard
+et de la tenue, les pistes découvertes et le pourcentage du domaine parcouru, les descentes
+chronométrées et des défis.
 
 ## Éditeur : pistes retirées du plan et ski de randonnée
 
@@ -764,7 +791,7 @@ endroit (étape 8).
 ```
 src/
   main.ts            point d'entrée : l'application (après connexion), un écran de diffusion ou le registre
-  app.ts             l'application et ses deux onglets
+  app.ts             l'application et ses onglets
   stations.ts        stations préréglées (centre, zone à télécharger)
   auth/
     admin.ts         connexion admin (vérifiée par le script du tableur), déconnexion
@@ -791,6 +818,12 @@ src/
     ambiance.ts      couleurs hiver / été
     planMap.ts       affichage, masquage, filtrage, vue 3D
     offPlan.ts       pistes retirées du plan (fantômes dans l'éditeur)
+  game/              l'onglet Jeu
+    physics.ts       la glisse (pente, frottement de la neige, air, virages, sauts)
+    world.ts         le domaine : altitudes, pistes, forêt, remontées, départs
+    terrainLoad.ts   relief et hauteur des arbres de l'IGN sur la grille du jeu
+    scene.ts         le décor 3D (relief, pistes, sapins, remontées) et le skieur
+    gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage
   editor/            l'éditeur
     store.ts         liste des objets, annuler / rétablir, mise à jour OSM
     schema.ts        ce qu'on peut dessiner (catégories, types, champs)
