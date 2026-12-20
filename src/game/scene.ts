@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FUN_ZONES, PISTE_DIFFICULTIES } from '../osm/categories';
 import { cableAt, carriersAt, type CarrierType, type LiftLine } from './lifts';
-import { cellCenter, FOREST, heightAt, PISTE, type World } from './world';
+import { cellCenter, FOREST, heightAt, PISTE, toCell, type World } from './world';
 
 /** Cases par côté d'un morceau de relief (pour ne dessiner que ce qui est à l'écran). */
 const CHUNK = 64;
@@ -26,29 +26,24 @@ export function pisteLabel(kind: string): string {
   return !d || kind === 'inconnue' ? 'Piste' : kind === 'horspiste' || kind === 'rando' || kind === 'debutant' ? d.label : `Piste ${d.label.toLowerCase()}`;
 }
 
-const rgb = (hex: string): [number, number, number] => {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-};
 const mix = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [
   a[0] + (b[0] - a[0]) * t,
   a[1] + (b[1] - a[1]) * t,
   a[2] + (b[2] - a[2]) * t,
 ];
 
-const SNOW_RGB: [number, number, number] = [246, 249, 253];
+const GROOMED_RGB: [number, number, number] = [250, 252, 255];
 const POWDER_RGB: [number, number, number] = [236, 242, 250];
 const FOREST_RGB: [number, number, number] = [214, 224, 220];
 const ROCK_RGB: [number, number, number] = [128, 124, 120];
 
-/** Image du sol : neige, pistes teintées avec un liseré à leur couleur, sous-bois, rochers. */
+/** Image du sol : neige, pistes damées bordées d'un liseré à leur couleur, sous-bois, rochers. */
 export function groundTexture(w: World): THREE.DataTexture {
   const { cols, rows, surf, piste, h, cell } = w;
   const data = new Uint8Array(cols * rows * 4);
-  const tint = w.pistes.map((p) => {
-    const c = rgb(pisteColor(p.kind));
-    return { fill: mix(SNOW_RGB, c, p.kind === 'noire' ? 0.24 : 0.22), edge: mix(SNOW_RGB, c, 0.55) };
-  });
+  // Seule la bordure de la piste est colorée ; dedans, la neige damée, un peu plus lisse et claire.
+  // Les pistes sont en neige damée, blanche : seules leurs bordures sont colorées (des lignes
+  // fines posées sur la neige, voir buildBorders).
   // Petites variations de la neige, toujours les mêmes (graine fixe).
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
@@ -57,13 +52,7 @@ export function groundTexture(w: World): THREE.DataTexture {
       const i = r * cols + c;
       let col: [number, number, number];
       if (surf[i] === PISTE && piste[i]) {
-        const p = piste[i];
-        const edge =
-          (c > 0 && piste[i - 1] !== p) ||
-          (c < cols - 1 && piste[i + 1] !== p) ||
-          (r > 0 && piste[i - cols] !== p) ||
-          (r < rows - 1 && piste[i + cols] !== p);
-        col = edge ? tint[p - 1].edge : tint[p - 1].fill;
+        col = GROOMED_RGB;
       } else if (surf[i] === FOREST) col = FOREST_RGB;
       else {
         // Pente très raide (plus de 42°) : le rocher apparaît.
@@ -72,7 +61,7 @@ export function groundTexture(w: World): THREE.DataTexture {
         const steep = Math.hypot(h[r * cols + c1] - h[i], h[r1 * cols + c] - h[i]) / cell;
         col = steep > 1.1 ? ROCK_RGB : steep > 0.85 ? mix(POWDER_RGB, ROCK_RGB, (steep - 0.85) / 0.25) : POWDER_RGB;
       }
-      const n = rand() * 6;
+      const n = rand() * (surf[i] === PISTE ? 3 : 7);
       data[i * 4] = Math.max(0, Math.min(255, col[0] + n));
       data[i * 4 + 1] = Math.max(0, Math.min(255, col[1] + n));
       data[i * 4 + 2] = Math.max(0, Math.min(255, col[2] + n));
@@ -86,6 +75,123 @@ export function groundTexture(w: World): THREE.DataTexture {
   tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Altitude de la surface du relief telle qu'elle est dessinée (un point sur `step` cases, deux
+ * triangles par carré), pour poser exactement dessus ce qui doit coller à la neige.
+ */
+export function meshHeight(w: World, x: number, y: number, step: number): number {
+  const { cols, rows, h } = w;
+  const [fc0, fr0] = toCell(w, x, y);
+  const fc = Math.max(0, Math.min(cols - 1, fc0));
+  const fr = Math.max(0, Math.min(rows - 1, fr0));
+  const c0 = Math.min(Math.floor(fc / step) * step, Math.max(0, cols - 1 - 1));
+  const r0 = Math.min(Math.floor(fr / step) * step, Math.max(0, rows - 1 - 1));
+  const c1 = Math.min(cols - 1, c0 + step);
+  const r1 = Math.min(rows - 1, r0 + step);
+  const fx = Math.max(0, Math.min(1, (fc - c0) / (c1 - c0 || 1)));
+  const fy = Math.max(0, Math.min(1, (fr - r0) / (r1 - r0 || 1)));
+  const h00 = h[r0 * cols + c0];
+  const h10 = h[r0 * cols + c1];
+  const h01 = h[r1 * cols + c0];
+  const h11 = h[r1 * cols + c1];
+  // Mêmes triangles que buildTerrain : coupés suivant la diagonale (1, 0)–(0, 1).
+  if (fx + fy <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fy;
+  return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fy);
+}
+
+/** Points d'un contour (fermé, ou ouvert : une ligne) tous les `step` mètres environ. */
+function densify(ring: [number, number][], step: number, open = false): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < ring.length - (open ? 1 : 0); i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let t = 0; t < n; t++) out.push([a[0] + ((b[0] - a[0]) * t) / n, a[1] + ((b[1] - a[1]) * t) / n]);
+  }
+  if (open && ring.length) out.push(ring[ring.length - 1]);
+  return out;
+}
+
+/**
+ * Les bordures des pistes : une ligne fine à la couleur de la piste, posée sur la neige le long
+ * du vrai contour, et des jalons (piquets à la couleur de la piste) tous les 30 m environ.
+ * Une piste sans bordures (tracé seul) est bordée des deux côtés de la bande autour de son tracé.
+ */
+export function buildBorders(w: World, step: number, maxPoles = 6000): THREE.Group {
+  const group = new THREE.Group();
+  const HALF = 0.8;
+  const LIFT = 0.12;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const poles: [number, number, number][] = [];
+  const color = new THREE.Color();
+  for (const b of w.borders) {
+    const kind = w.pistes[b.piste - 1]?.kind ?? '';
+    color.set(pisteColor(kind));
+    const open = !!b.open;
+    const pts = densify(b.ring, 3, open);
+    const n = pts.length;
+    if (n < (open ? 2 : 3)) continue;
+    const base = pos.length / 3;
+    // Deux bordures qui se touchent ne se mélangent pas : chaque piste un peu plus haut que l'autre.
+    const lift = LIFT + (b.piste % 5) * 0.04;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i];
+      const prev = open ? pts[Math.max(0, i - 1)] : pts[(i - 1 + n) % n];
+      const next = open ? pts[Math.min(n - 1, i + 1)] : pts[(i + 1) % n];
+      let dx = next[0] - prev[0];
+      let dy = next[1] - prev[1];
+      const d = Math.hypot(dx, dy) || 1;
+      dx /= d;
+      dy /= d;
+      // De part et d'autre du contour.
+      for (const s of [-1, 1]) {
+        const x = p[0] + dy * HALF * s;
+        const y = p[1] - dx * HALF * s;
+        pos.push(x, meshHeight(w, x, y, step) + lift, -y);
+        col.push(color.r, color.g, color.b);
+      }
+    }
+    for (let i = 0; i < n - (open ? 1 : 0); i++) {
+      const a = base + i * 2;
+      const c = base + ((i + 1) % n) * 2;
+      idx.push(a, a + 1, c, c, a + 1, c + 1);
+    }
+    let walked = 0;
+    for (let i = 1; i < n && poles.length < maxPoles; i++) {
+      walked += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      if (walked < 30) continue;
+      walked = 0;
+      poles.push([pts[i][0], pts[i][1], b.piste]);
+    }
+  }
+  if (idx.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    g.computeBoundingSphere();
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    const mesh = new THREE.Mesh(g, mat);
+    group.add(mesh);
+  }
+  if (poles.length) {
+    const geo = painted(new THREE.CylinderGeometry(0.035, 0.035, 1.6, 5).translate(0, 0.8, 0), '#ffffff');
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }), poles.length);
+    const m = new THREE.Matrix4();
+    poles.forEach(([x, y, p], n) => {
+      m.makeTranslation(x, heightAt(w, x, y) - 0.1, -y);
+      mesh.setMatrixAt(n, m);
+      // Chaque jalon prend la couleur de sa piste.
+      mesh.setColorAt(n, color.set(pisteColor(w.pistes[p - 1]?.kind ?? '')));
+    });
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
+  return group;
 }
 
 /** Le relief, découpé en morceaux. `step` : une case sur `step` (2 = un point tous les 8 m). */
@@ -204,37 +310,128 @@ export function buildTrees(w: World, max: number): THREE.Group {
   return group;
 }
 
+/** Une pièce : une géométrie tournée vers `heading` (0 = nord) puis posée en (x, y, z). */
+function placed(g: THREE.BufferGeometry, x: number, y: number, z: number, heading: number, hex: string): THREE.BufferGeometry {
+  return painted(g.rotateY(-heading).translate(x, z, -y), hex);
+}
+
+const STEEL = '#8a949f';
+const DARK = '#3d434b';
+const CONCRETE = '#b9b4aa';
+const ROOF = '#7a2e2a';
+const WOOD = '#8a6a55';
+const GLASS = '#2b3a4a';
+
+/**
+ * Un pylône : fût conique sur son socle, traverse en haut, balanciers de galets sous chaque
+ * câble, échelle et passerelle. Repère local : câble montant à droite (+X), marche vers −Z.
+ */
+function pylonParts(h: number, side: number, small: boolean): [THREE.BufferGeometry, string][] {
+  const parts: [THREE.BufferGeometry, string][] = [];
+  const r = small ? 0.16 : 0.32;
+  parts.push([new THREE.BoxGeometry(r * 5, 0.6, r * 5).translate(0, 0.1, 0), CONCRETE]);
+  parts.push([new THREE.CylinderGeometry(r * 0.75, r * 1.25, h, 8).translate(0, h / 2, 0), STEEL]);
+  // Traverse (le « T » en haut du pylône).
+  const arm = side * 2 + (small ? 0.6 : 1.4);
+  parts.push([new THREE.BoxGeometry(arm, small ? 0.2 : 0.4, small ? 0.2 : 0.45).translate(0, h + 0.15, 0), STEEL]);
+  if (!small) {
+    // Passerelle et garde-corps le long de la traverse.
+    parts.push([new THREE.BoxGeometry(arm, 0.06, 0.9).translate(0, h + 0.38, 0.55), DARK]);
+    parts.push([new THREE.BoxGeometry(arm, 0.05, 0.05).translate(0, h + 1.3, 0.98), DARK]);
+    // Échelle le long du fût.
+    parts.push([new THREE.BoxGeometry(0.05, h, 0.05).translate(-0.22, h / 2, r + 0.12), DARK]);
+    parts.push([new THREE.BoxGeometry(0.05, h, 0.05).translate(0.22, h / 2, r + 0.12), DARK]);
+    for (let y = 0.6; y < h; y += 0.9) parts.push([new THREE.BoxGeometry(0.44, 0.04, 0.04).translate(0, y, r + 0.12), DARK]);
+  }
+  // Balanciers : une poutre sous chaque câble, avec ses galets.
+  for (const sx of [-side, side]) {
+    const len = small ? 1.2 : 3.2;
+    parts.push([new THREE.BoxGeometry(0.16, 0.22, len).translate(sx, h - 0.05, 0), DARK]);
+    const n = small ? 2 : 4;
+    for (let k = 0; k < n; k++) {
+      const z = -len / 2 + (len * (k + 0.5)) / n;
+      parts.push([new THREE.CylinderGeometry(0.2, 0.2, 0.1, 10).rotateZ(Math.PI / 2).translate(sx, h - 0.05, z), '#202428']);
+    }
+  }
+  return parts;
+}
+
+/**
+ * Une gare : la structure qui porte la grande roue (sous un toit), le quai d'embarquement et la
+ * cabane du conducteur. Repère local : la ligne part vers −Z (vers l'autre gare).
+ */
+function stationParts(l: LiftLine, top: boolean): [THREE.BufferGeometry, string][] {
+  const parts: [THREE.BufferGeometry, string][] = [];
+  const side = l.side;
+  const hs = l.station;
+  if (l.type === 'tbar') {
+    // Téléski : un mât avec la roue, une petite cabane.
+    parts.push([new THREE.BoxGeometry(1.2, 0.5, 1.2).translate(0, 0.1, 1), CONCRETE]);
+    parts.push([new THREE.CylinderGeometry(0.22, 0.3, hs + 0.6, 8).translate(0, (hs + 0.6) / 2, 1), STEEL]);
+    parts.push([new THREE.BoxGeometry(side * 2 + 0.6, 0.25, 0.4).translate(0, hs + 0.3, 1), STEEL]);
+    if (!top) {
+      parts.push([new THREE.BoxGeometry(2.4, 2.4, 2.4).translate(side + 3.4, 1.2, 2), WOOD]);
+      parts.push([new THREE.BoxGeometry(2.5, 0.6, 0.06).translate(side + 3.4, 1.6, 0.79), GLASS]);
+      parts.push([new THREE.ConeGeometry(2.1, 1.2, 4, 1).rotateY(Math.PI / 4).translate(side + 3.4, 3.0, 2), ROOF]);
+    }
+    return parts;
+  }
+  const w = side * 2 + 3;
+  const len = l.type === 'cabin' ? 14 : 10;
+  // Socle et quai.
+  parts.push([new THREE.BoxGeometry(w + 2, 0.5, len + 4).translate(0, 0.05, 0), CONCRETE]);
+  // Poteaux d'acier qui portent la roue et le toit.
+  for (const sx of [-w / 2, w / 2])
+    for (const sz of [-len / 2 + 1, len / 2 - 1]) parts.push([new THREE.BoxGeometry(0.35, hs + 1.6, 0.35).translate(sx, (hs + 1.6) / 2, sz), STEEL]);
+  // Poutre centrale (où tourne la roue) et toit à deux pans.
+  parts.push([new THREE.BoxGeometry(0.8, 0.6, len).translate(0, hs + 0.7, 0), DARK]);
+  const roof = new THREE.CylinderGeometry(w / 2 + 0.9, w / 2 + 0.9, len + 1.2, 3, 1, false).rotateX(Math.PI / 2).rotateZ(Math.PI);
+  roof.scale(1, 0.32, 1);
+  parts.push([roof.translate(0, hs + 2.0, 0), ROOF]);
+  // Garde-corps du quai et portillons.
+  for (const sx of [-w / 2 - 0.8, w / 2 + 0.8]) parts.push([new THREE.BoxGeometry(0.06, 1.0, len).translate(sx, 0.8, 0), DARK]);
+  if (l.type === 'cabin') {
+    // Télécabine : la gare est un vrai bâtiment vitré.
+    parts.push([new THREE.BoxGeometry(w + 1.6, hs - 0.2, 4).translate(0, (hs - 0.2) / 2 + 0.3, len / 2 + 2), '#d9d4cc']);
+    parts.push([new THREE.BoxGeometry(w + 1.65, 1.0, 3.2).translate(0, hs - 1.2, len / 2 + 2), GLASS]);
+  }
+  // La cabane du conducteur, à côté de l'embarquement.
+  const hx = w / 2 + 2.8;
+  const hz = top ? -1 : 2;
+  parts.push([new THREE.BoxGeometry(2.8, 2.6, 2.8).translate(hx, 1.6, hz), WOOD]);
+  parts.push([new THREE.BoxGeometry(0.06, 0.9, 2.2).translate(hx - 1.43, 2.0, hz), GLASS]);
+  parts.push([new THREE.BoxGeometry(2.2, 0.9, 0.06).translate(hx, 2.0, hz - 1.43), GLASS]);
+  parts.push([new THREE.ConeGeometry(2.4, 1.3, 4, 1).rotateY(Math.PI / 4).translate(hx, 3.55, hz), ROOF]);
+  return parts;
+}
+
 /** Les remontées fixes : câbles, pylônes, gares (et le tapis des tapis roulants). */
 export function buildLifts(w: World, lines: LiftLine[]): THREE.Group {
   const group = new THREE.Group();
-  const cable = new THREE.LineBasicMaterial({ color: '#3b3f45' });
-  const steel = new THREE.MeshLambertMaterial({ color: '#7d8590' });
-  const station = new THREE.MeshLambertMaterial({ color: '#8a6a55' });
-  const belt = new THREE.MeshLambertMaterial({ color: '#2f3640' });
-  const pylons: THREE.BufferGeometry[] = [];
-  const stations: THREE.BufferGeometry[] = [];
-  const belts: THREE.BufferGeometry[] = [];
+  const cable = new THREE.LineBasicMaterial({ color: '#2a2e33' });
+  const parts: THREE.BufferGeometry[] = [];
   for (const l of lines) {
-    const H = l.height;
     if (l.type === 'carpet') {
-      // Un tapis roulant : une bande sombre posée sur la neige.
+      // Un tapis roulant : une bande sombre posée sur la neige, avec ses bordures.
       for (let i = 0; i + 1 < l.pts.length; i++) {
         const [a, b] = [l.pts[i], l.pts[i + 1]];
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const g = new THREE.BoxGeometry(1.2, 0.25, len + 0.5);
-        g.rotateX(-Math.atan2(b[2] - a[2], len));
-        g.rotateY(-Math.atan2(b[0] - a[0], b[1] - a[1]) + Math.PI);
-        g.translate((a[0] + b[0]) / 2, (a[2] + b[2]) / 2 - H + 0.1, -(a[1] + b[1]) / 2);
-        belts.push(g);
+        const heading = Math.atan2(b[0] - a[0], b[1] - a[1]);
+        const pitch = Math.atan2(b[2] - a[2], len);
+        const at = (g: THREE.BufferGeometry, hex: string) =>
+          parts.push(placed(g.rotateX(pitch), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 - l.height + 0.1, heading, hex));
+        at(new THREE.BoxGeometry(1.2, 0.25, len + 0.5), '#2f3640');
+        for (const sx of [-0.75, 0.75]) at(new THREE.BoxGeometry(0.25, 0.4, len + 0.5).translate(sx, 0.08, 0), '#c9ced4');
       }
       continue;
     }
+    // Les deux brins du câble (montant et descendant), avec leur flèche entre les pylônes.
     for (const [side, down] of [
       [l.side, false],
       [-l.side, true],
     ] as const) {
       const pts: THREE.Vector3[] = [];
-      for (let s = 0; s <= l.length + 0.01; s += Math.min(20, l.length)) {
+      for (let s = 0; s <= l.length + 0.01; s += Math.min(10, l.length)) {
         const p = cableAt(l, s, side, down);
         pts.push(new THREE.Vector3(p.x, p.z, -p.y));
       }
@@ -242,24 +439,25 @@ export function buildLifts(w: World, lines: LiftLine[]): THREE.Group {
       pts.push(new THREE.Vector3(end.x, end.z, -end.y));
       group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cable));
     }
-    // Un pylône tous les 100 m environ.
-    for (let i = 5; i < l.pts.length - 3; i += 5) {
-      const [x, y] = l.pts[i];
-      const z = heightAt(w, x, y);
-      const p = cableAt(l, l.dist[i]);
-      const g = new THREE.CylinderGeometry(0.35, 0.5, H, 6).translate(0, H / 2, 0);
-      const arm = new THREE.BoxGeometry(l.side * 2 + 1, 0.35, 0.35).translate(0, H, 0);
-      for (const geo of [g, arm]) pylons.push(geo.rotateY(-p.heading).translate(x, z, -y));
+    const heading = (i: number) => {
+      const a = l.pts[Math.max(0, i - 1)];
+      const b = l.pts[Math.min(l.pts.length - 1, i + 1)];
+      return Math.atan2(b[0] - a[0], b[1] - a[1]);
+    };
+    for (const i of l.pylons) {
+      const [x, y, cz] = l.pts[i];
+      const gz = heightAt(w, x, y);
+      for (const [g, hex] of pylonParts(cz - gz, l.side, l.type === 'tbar')) parts.push(placed(g, x, y, gz, heading(i), hex));
     }
-    for (const [x, y] of [l.pts[0], l.pts[l.pts.length - 1]]) {
-      const z = heightAt(w, x, y);
-      const tall = H * 0.45 + 2;
-      stations.push(new THREE.BoxGeometry(l.side * 2 + 4, tall, 7).translate(x, z + tall / 2 - 0.5, -y));
+    for (const top of [false, true]) {
+      const i = top ? l.pts.length - 1 : 0;
+      const [x, y] = l.pts[i];
+      // La gare regarde vers la ligne : en bas vers le haut, en haut vers le bas.
+      const h = heading(i) + (top ? Math.PI : 0);
+      for (const [g, hex] of stationParts(l, top)) parts.push(placed(g, x, y, heightAt(w, x, y) - 0.2, h, hex));
     }
   }
-  if (pylons.length) group.add(new THREE.Mesh(mergeGeometries(pylons)!, steel));
-  if (stations.length) group.add(new THREE.Mesh(mergeGeometries(stations)!, station));
-  if (belts.length) group.add(new THREE.Mesh(mergeGeometries(belts)!, belt));
+  if (parts.length) group.add(new THREE.Mesh(mergeGeometries(parts)!, new THREE.MeshLambertMaterial({ vertexColors: true })));
   return group;
 }
 
@@ -277,20 +475,46 @@ function painted(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
 /** Forme d'un siège, d'une cabine ou d'une perche, accrochée au câble en (0, 0, 0), tournée vers −Z. */
 export function carrierGeometry(type: CarrierType): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, hex: string) => parts.push(painted(g, hex));
   if (type === 'chair') {
-    parts.push(painted(new THREE.BoxGeometry(0.06, 2.2, 0.06).translate(0, -1.1, 0.25), '#59616b'));
-    parts.push(painted(new THREE.BoxGeometry(2.0, 0.1, 0.06).translate(0, -0.05, 0.25), '#59616b'));
-    parts.push(painted(new THREE.BoxGeometry(2.0, 0.12, 0.55).translate(0, -2.25, 0), '#1f4e8c'));
-    parts.push(painted(new THREE.BoxGeometry(2.0, 0.6, 0.08).translate(0, -1.95, 0.28), '#1f4e8c'));
-    parts.push(painted(new THREE.BoxGeometry(2.0, 0.05, 0.05).translate(0, -1.55, -0.55), '#59616b'));
+    const grey = '#59616b';
+    const seat = '#1f4e8c';
+    // Pince sur le câble, suspente (barre verticale puis coudée vers l'arrière).
+    add(new THREE.BoxGeometry(0.18, 0.22, 0.5), '#2a2e33');
+    add(new THREE.CylinderGeometry(0.045, 0.045, 1.5, 6).translate(0, -0.75, 0), grey);
+    add(new THREE.CylinderGeometry(0.045, 0.045, 0.75, 6).rotateX(-0.55).translate(0, -1.75, 0.2), grey);
+    add(new THREE.BoxGeometry(2.3, 0.08, 0.08).translate(0, -2.05, 0.4), grey);
+    // Assise et dossier rembourrés (quatre places).
+    add(new THREE.BoxGeometry(2.2, 0.14, 0.58).translate(0, -2.27, 0.02), seat);
+    add(new THREE.BoxGeometry(2.2, 0.62, 0.1).rotateX(0.18).translate(0, -1.95, 0.33), seat);
+    for (const sx of [-0.55, 0, 0.55]) add(new THREE.BoxGeometry(0.03, 0.6, 0.11).rotateX(0.18).translate(sx, -1.95, 0.33), '#173a69');
+    // Accoudoirs.
+    for (const sx of [-1.12, 1.12]) {
+      add(new THREE.BoxGeometry(0.06, 0.06, 0.5).translate(sx, -1.98, 0.05), grey);
+      add(new THREE.BoxGeometry(0.06, 0.32, 0.06).translate(sx, -2.14, -0.2), grey);
+    }
+    // Garde-corps relevé, avec son repose-pieds.
+    add(new THREE.BoxGeometry(2.2, 0.05, 0.05).translate(0, -1.2, 0.2), grey);
+    for (const sx of [-1.1, 1.1]) add(new THREE.BoxGeometry(0.05, 0.9, 0.05).translate(sx, -1.65, 0.25), grey);
   } else if (type === 'cabin') {
-    parts.push(painted(new THREE.BoxGeometry(0.1, 1.4, 0.1).translate(0, -0.7, 0), '#59616b'));
-    parts.push(painted(new THREE.BoxGeometry(2.0, 1.0, 2.0).translate(0, -2.0, 0), '#c62828'));
-    parts.push(painted(new THREE.BoxGeometry(2.04, 0.9, 2.04).translate(0, -2.95, 0), '#26323f'));
-    parts.push(painted(new THREE.BoxGeometry(2.0, 0.5, 2.0).translate(0, -3.65, 0), '#c62828'));
+    const red = '#c62828';
+    add(new THREE.BoxGeometry(0.2, 0.25, 0.6), '#2a2e33');
+    add(new THREE.CylinderGeometry(0.06, 0.06, 1.3, 6).translate(0, -0.7, 0), '#59616b');
+    add(new THREE.BoxGeometry(0.9, 0.12, 0.3).translate(0, -1.38, 0), '#59616b');
+    // Toit arrondi, caisse, bandeau de vitres tout autour, plancher.
+    add(new THREE.CylinderGeometry(0.95, 1.08, 0.35, 12).translate(0, -1.55, 0), red);
+    add(new THREE.CylinderGeometry(1.08, 1.08, 0.5, 12).translate(0, -1.97, 0), red);
+    add(new THREE.CylinderGeometry(1.1, 1.1, 0.95, 12).translate(0, -2.7, 0), GLASS);
+    for (let k = 0; k < 6; k++)
+      add(new THREE.BoxGeometry(0.08, 0.95, 0.08).translate(Math.cos((k * Math.PI) / 3) * 1.1, -2.7, Math.sin((k * Math.PI) / 3) * 1.1), red);
+    add(new THREE.CylinderGeometry(1.08, 0.95, 0.55, 12).translate(0, -3.45, 0), red);
   } else if (type === 'tbar') {
-    parts.push(painted(new THREE.BoxGeometry(0.05, 2.9, 0.05).translate(0, -1.45, 0), '#6b7280'));
-    parts.push(painted(new THREE.BoxGeometry(0.9, 0.07, 0.07).translate(0, -2.95, 0), '#f2b705'));
+    // Enrouleur sur le câble, câble télescopique, et l'archet en T.
+    add(new THREE.BoxGeometry(0.15, 0.18, 0.4), '#2a2e33');
+    add(new THREE.CylinderGeometry(0.14, 0.14, 0.4, 10).translate(0, -0.35, 0), '#f2b705');
+    add(new THREE.CylinderGeometry(0.02, 0.02, 2.2, 4).translate(0, -1.65, 0), '#30353b');
+    add(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 6).translate(0, -2.95, 0), '#6b7280');
+    add(new THREE.CylinderGeometry(0.035, 0.035, 0.95, 6).rotateZ(Math.PI / 2).translate(0, -3.2, 0), '#f2b705');
   }
   return mergeGeometries(parts)!;
 }
@@ -390,6 +614,10 @@ export interface SkierLook {
 }
 
 export const DEFAULT_LOOK: SkierLook = { board: false, jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' };
+
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
 /** Hauteur des hanches du skieur debout (m). */
 const HIP = 0.85;
@@ -523,22 +751,34 @@ export class SkierModel {
 
   /**
    * Place le skieur. `normal` : la pente sous ses pieds ; `lean` : inclinaison dans le virage
-   * (−1 à 1) ; `crouch` : 0 debout, 1 en boule.
+   * (−1 à 1) ; `crouch` : 0 debout, 1 en boule ; `flip` : salto en cours (radians, autour des
+   * hanches) ; `fallen` : 1 couché dans la neige après une chute.
    */
-  pose(x: number, y: number, z: number, heading: number, normal: THREE.Vector3, lean: number, crouch: number, groundZ: number): void {
-    const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -heading);
+  pose(x: number, y: number, z: number, heading: number, normal: THREE.Vector3, lean: number, crouch: number, groundZ: number, flip = 0, fallen = 0): void {
+    const yaw = this.q1.setFromAxisAngle(Y_AXIS, -heading);
     // Les skis suivent la pente, mais le skieur reste plutôt droit (à mi-chemin de la verticale).
-    const tilt = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal), 0.55);
-    this.root.quaternion.copy(tilt.multiply(yaw));
-    this.root.position.set(x, z, -y);
+    const tilt = this.q2.identity().slerp(this.q3.setFromUnitVectors(Y_AXIS, normal), fallen ? 1 : 0.55);
+    const q = this.root.quaternion.copy(tilt.multiply(yaw));
+    if (flip) q.multiply(this.q3.setFromAxisAngle(X_AXIS, -flip));
+    if (fallen) q.multiply(this.q3.setFromAxisAngle(Z_AXIS, fallen * 1.35));
+    // Le salto tourne autour des hanches, pas des pieds.
+    const pivot = this.v1.set(0, flip ? HIP : 0, 0);
+    const turned = this.v2.copy(pivot).applyQuaternion(q);
+    this.root.position.set(x, z, -y).add(pivot.applyQuaternion(tilt.set(0, 0, 0, 1))).sub(turned);
+    this.root.position.y += fallen * 0.18;
     this.lean.rotation.z = -lean * 0.45;
     this.lean.position.y = -crouch * 0.28;
     this.lean.scale.y = 1 - crouch * 0.12;
     this.shadow.position.set(x, groundZ + 0.06, -y);
-    this.shadow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+    this.shadow.quaternion.setFromUnitVectors(Y_AXIS, normal);
     const above = Math.max(0, z - groundZ);
     (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.22 / (1 + above * 0.4);
   }
+  private q1 = new THREE.Quaternion();
+  private q2 = new THREE.Quaternion();
+  private q3 = new THREE.Quaternion();
+  private v1 = new THREE.Vector3();
+  private v2 = new THREE.Vector3();
 
   /** Assis sur un siège dont l'assise est à l'altitude `seatZ`. */
   poseSeated(x: number, y: number, seatZ: number, heading: number, groundZ: number): void {
@@ -563,4 +803,55 @@ export function normalAt(w: World, x: number, y: number, out = new THREE.Vector3
   const dx = (heightAt(w, x + d, y) - heightAt(w, x - d, y)) / (2 * d);
   const dy = (heightAt(w, x, y + d) - heightAt(w, x, y - d)) / (2 * d);
   return out.set(-dx, 1, dy).normalize();
+}
+
+/** La neige soulevée par les skis (virages appuyés, freinages, réceptions). */
+export class SnowSpray {
+  readonly points: THREE.Points;
+  private pos: Float32Array;
+  private vel: Float32Array;
+  private life: Float32Array;
+  private next = 0;
+
+  constructor(private max = 400) {
+    this.pos = new Float32Array(max * 3);
+    this.vel = new Float32Array(max * 3);
+    this.life = new Float32Array(max);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    this.points = new THREE.Points(
+      g,
+      new THREE.PointsMaterial({ color: '#ffffff', size: 0.22, transparent: true, opacity: 0.85, depthWrite: false }),
+    );
+    this.points.frustumCulled = false;
+    this.pos.fill(-1e5);
+  }
+
+  /** Lance `n` grains depuis (x, y, z), poussés dans la direction (vx, vy) (repère du jeu). */
+  emit(n: number, x: number, y: number, z: number, vx: number, vy: number): void {
+    for (let k = 0; k < n; k++) {
+      const i = this.next;
+      this.next = (this.next + 1) % this.max;
+      this.pos.set([x + (Math.random() - 0.5) * 0.6, z + 0.1, -(y + (Math.random() - 0.5) * 0.6)], i * 3);
+      this.vel.set([vx * (0.4 + Math.random() * 0.6) + (Math.random() - 0.5) * 2, 1.2 + Math.random() * 2.4, -(vy * (0.4 + Math.random() * 0.6) + (Math.random() - 0.5) * 2)], i * 3);
+      this.life[i] = 0.5 + Math.random() * 0.5;
+    }
+  }
+
+  update(dt: number): void {
+    for (let i = 0; i < this.max; i++) {
+      if (this.life[i] <= 0) continue;
+      this.life[i] -= dt;
+      if (this.life[i] <= 0) {
+        this.pos[i * 3 + 1] = -1e5;
+        continue;
+      }
+      this.vel[i * 3 + 1] -= 9.81 * dt;
+      for (let a = 0; a < 3; a++) {
+        this.vel[i * 3 + a] *= 1 - 1.5 * dt;
+        this.pos[i * 3 + a] += this.vel[i * 3 + a] * dt;
+      }
+    }
+    this.points.geometry.getAttribute('position').needsUpdate = true;
+  }
 }

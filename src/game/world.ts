@@ -99,6 +99,8 @@ export interface World {
   piste: Uint16Array;
   pistes: { name: string; kind: string }[];
   lifts: { name: string; kind: string; pts: [number, number][] }[];
+  /** Les bordures des pistes (contours des zones, en mètres) : `piste` = numéro + 1 dans `pistes`. */
+  borders: { piste: number; ring: [number, number][]; open?: boolean }[];
 }
 
 /** Grille vide (altitudes à remplir) couvrant une emprise locale, avec des cases de `cell` mètres. */
@@ -118,6 +120,7 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     piste: new Uint16Array(n),
     pistes: [],
     lifts: [],
+    borders: [],
   };
 }
 
@@ -259,20 +262,28 @@ export function paintWorld(w: World, src: GameSource): void {
   w.surf.fill(SNOW);
   w.piste.fill(0);
   w.pistes = src.pistes.map((p) => ({ name: p.name, kind: p.kind }));
+  w.borders = [];
   // Forêt : arbres mesurés par l'IGN, puis forêts dessinées sur le plan.
   if (w.canopy) for (let i = 0; i < w.canopy.length; i++) if (w.canopy[i] > TREE_MIN) w.surf[i] = FOREST;
   for (const poly of src.forests) fillPolygon(w, poly.map(local), (i) => (w.surf[i] = FOREST));
   // Les zones de pistes (vraies bordures), puis les tracés seuls.
   src.pistes.forEach((p, n) => {
+    for (const poly of p.areas) for (const ring of poly) if (ring.length > 2) w.borders.push({ piste: n + 1, ring: local(ring) });
     for (const poly of p.areas)
       fillPolygon(w, poly.map(local), (i) => {
         w.surf[i] = PISTE;
         w.piste[i] = n + 1;
       });
   });
+  // Une piste qui a ses bordures n'est que ses bordures ; sans bordures, une bande autour du tracé.
   const zoned = new Uint8Array(w.piste.length);
   for (let i = 0; i < zoned.length; i++) zoned[i] = w.piste[i] ? 1 : 0;
   src.pistes.forEach((p, n) => {
+    if (p.areas.length) return;
+    for (const line of p.lines) {
+      if (line.length < 2) continue;
+      for (const side of [-1, 1]) w.borders.push({ piste: n + 1, ring: offsetLine(local(line), LINE_PISTE_HALF * side), open: true });
+    }
     for (const line of p.lines)
       strokeLine(w, local(line), LINE_PISTE_HALF, (i) => {
         if (zoned[i]) return;
@@ -281,6 +292,19 @@ export function paintWorld(w: World, src: GameSource): void {
       });
   });
   w.lifts = src.lifts.filter((l) => l.line.length >= 2).map((l) => ({ name: l.name, kind: l.kind, pts: local(l.line) }));
+}
+
+/** Une ligne décalée de `d` mètres sur sa droite (gauche si `d` est négatif). */
+export function offsetLine(line: [number, number][], d: number): [number, number][] {
+  const n = line.length;
+  return line.map((p, i) => {
+    const a = line[Math.max(0, i - 1)];
+    const b = line[Math.min(n - 1, i + 1)];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy) || 1;
+    return [p[0] + (dy / len) * d, p[1] - (dx / len) * d];
+  });
 }
 
 /**
@@ -386,7 +410,7 @@ export function departures(w: World, src: GameSource): Departure[] {
  * Emprise de jeu (mètres locaux) : celle des pistes et des remontées, avec une marge, limitée à
  * l'emprise de la station.
  */
-export function playBbox(frame: Frame, src: GameSource, margin = 400): Bbox {
+export function playBbox(frame: Frame, src: GameSource, margin = 600): Bbox {
   const [W, S] = frame.toLocal(src.area[0], src.area[1]);
   const [E, N] = frame.toLocal(src.area[2], src.area[3]);
   let b: Bbox = [Infinity, Infinity, -Infinity, -Infinity];

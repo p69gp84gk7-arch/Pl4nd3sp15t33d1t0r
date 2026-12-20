@@ -3820,3 +3820,43 @@ body.mode-game #map {
 .game-swatches button.on {
   box-shadow: 0 0 0 3px var(--accent);
 }
+.game-map {
+  display: block;
+  width: 100%;
+  max-height: 46vh;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  cursor: crosshair;
+  margin-bottom: 6px;
+  touch-action: manipulation;
+}
+.game-pad-group {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.game-pad.jump {
+  width: 96px;
+  height: 96px;
+  background: rgba(255, 236, 179, 0.7);
+}
+@media (max-width: 640px) {
+  .game-pad.jump {
+    width: 80px;
+    height: 80px;
+  }
+  .game-pad.left,
+  .game-pad.right {
+    width: 74px !important;
+    height: 74px !important;
+  }
+  .game-pad.push,
+  .game-pad.brake {
+    width: 62px;
+    height: 62px;
+  }
+  .game-pad-group {
+    gap: 6px;
+  }
+}

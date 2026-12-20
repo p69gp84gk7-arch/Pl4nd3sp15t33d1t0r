@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { advanceRide, arrival, boardable, cableAt, carriersAt, liftLines, liftSpec } from '../src/game/lifts';
-import { challenges, Discovery, discoverable, formatDistance, formatTime, medalFor, newAchievements, parseProgress, pisteKey, statsOf } from '../src/game/progress';
-import { downhill, SKI, SNOWBOARD, startSkier, step, type Ground, type Input, type Skier, type Surface } from '../src/game/physics';
+import { advanceRide, arrival, boardable, cableAt, cableProfile, carriersAt, liftLines, liftSpec } from '../src/game/lifts';
+import { challenges, Discovery, discoverable, formatDistance, formatTime, medalFor, newAchievements, parseProgress, pisteKey, statsOf, trickName, trickPoints } from '../src/game/progress';
+import { downhill, judge, SKI, SNOWBOARD, SPIN_RATE, startSkier, step, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
+import { meshHeight } from '../src/game/scene';
 import {
+  cellCenter,
   cellSize,
   departures,
   emptyWorld,
@@ -107,6 +109,59 @@ describe('jeu : glisse du skieur', () => {
     expect(Math.cos(downhill(slopeGround(0.3), 0, 0))).toBeCloseTo(-1, 5);
   });
 
+  it('en traversée, on glisse un peu vers le bas mais on n’accélère pas comme dans la pente', () => {
+    const g = slopeGround(0.3);
+    const east = run({ ...startSkier(0, 0, Math.PI / 2, g), speed: 8 }, g, 5);
+    const fall = run({ ...startSkier(0, 0, south, g), speed: 8 }, g, 5);
+    expect(east.x).toBeGreaterThan(0);
+    expect(east.speed).toBeLessThan(fall.speed * 0.5);
+    expect(east.y).toBeLessThan(0);
+    expect(-east.y).toBeLessThan(east.x);
+  });
+
+  it('un virage freiné (dérapé) ralentit plus qu’un virage coupé', () => {
+    const g = slopeGround(0);
+    const go = (brake: boolean) => run({ ...startSkier(0, 0, 0, g), speed: 15 }, g, 1, { steer: 1, brake, push: false }).speed;
+    expect(go(true)).toBeLessThan(go(false) * 0.85);
+  });
+
+  it('accélérer en boule va plus vite que se laisser glisser', () => {
+    const g = slopeGround(0.3);
+    const free = run(startSkier(0, 0, south, g), g, 25);
+    const tuck = run(startSkier(0, 0, south, g), g, 25, { steer: 0, brake: false, push: true });
+    expect(tuck.speed).toBeGreaterThan(free.speed * 1.1);
+  });
+
+  it('sauter : on s’arme, on décolle en relâchant, on fait un 360 et on retombe bien', () => {
+    const g = slopeGround(0.1);
+    let s: Skier = { ...startSkier(0, 0, south, g), speed: 10 };
+    s = run(s, g, 0.4, { steer: 0, brake: false, push: false, jump: true });
+    expect(s.charge).toBeGreaterThan(0.9);
+    expect(s.air).toBe(false);
+    s = step(s, none, 1 / 60, g);
+    expect(s.air).toBe(true);
+    // Tourner pendant le saut, le temps d'un tour complet, puis attendre la réception.
+    const turn = (2 * Math.PI) / SPIN_RATE;
+    s = run(s, g, turn, { steer: 1, brake: false, push: false });
+    let landing: Landing | undefined;
+    for (let i = 0; i < 300 && !landing; i++) {
+      s = step(s, none, 1 / 60, g);
+      landing = s.landing;
+    }
+    expect(landing).toBeDefined();
+    expect(landing!.air).toBeGreaterThan(0.6);
+    expect(Math.abs(landing!.spin)).toBe(360);
+    expect(landing!.clean).toBe(true);
+    expect(s.fallen).toBe(0);
+  });
+
+  it('une réception de travers fait tomber', () => {
+    expect(judge(Math.PI / 2, 0, 1).clean).toBe(false);
+    expect(judge(0, Math.PI, 1).clean).toBe(false);
+    expect(judge(Math.PI, 0, 1)).toMatchObject({ clean: true, switch: true, spin: 180 });
+    expect(judge(-2 * Math.PI - 0.3, -2 * Math.PI, 1)).toMatchObject({ clean: true, spin: -360, flips: -1 });
+  });
+
   it('les réglages des skis sont cohérents', () => {
     expect(SKI.mu.piste).toBeLessThan(SKI.mu.snow);
     expect(SKI.mu.snow).toBeLessThan(SKI.mu.forest);
@@ -149,7 +204,8 @@ describe('jeu : le domaine', () => {
     const src: GameSource = {
       area: [...ll(-500, -500), ...ll(500, 500)] as [number, number, number, number],
       pistes: [
-        { name: 'Les Marmottes', kind: 'bleue', areas: [square(-100, -200, 0, 200)], lines: [] },
+        // Un tracé qui sort des bordures : seules les bordures comptent.
+        { name: 'Les Marmottes', kind: 'bleue', areas: [square(-100, -200, 0, 200)], lines: [[ll(-50, 300), ll(-50, -300)]] },
         { name: 'Le Lac', kind: 'rouge', areas: [], lines: [[ll(200, 200), ll(200, -200)]] },
         { name: 'Luge', kind: 'fun:luge', areas: [square(-300, -50, -250, 50)], lines: [] },
       ],
@@ -164,6 +220,13 @@ describe('jeu : le domaine', () => {
     for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 2000 - r * 2;
     paintWorld(w, src);
     expect(pisteAt(w, -50, 0)?.name).toBe('Les Marmottes');
+    expect(pisteAt(w, -50, 260)).toBeUndefined();
+    // Bordures : le contour de la zone, et les deux bords de la bande autour du tracé seul.
+    expect(w.borders.filter((b) => b.piste === 1 && !b.open)).toHaveLength(1);
+    const lac = w.borders.filter((b) => b.piste === 2);
+    expect(lac).toHaveLength(2);
+    expect(lac.every((b) => b.open)).toBe(true);
+    expect(lac.map((b) => Math.round(b.ring[0][0])).sort((a, b) => a - b)).toEqual([186, 214]);
     expect(pisteAt(w, 210, 0)?.name).toBe('Le Lac');
     expect(pisteAt(w, 230, 0)).toBeUndefined();
     expect(pisteAt(w, -270, 0)?.kind).toBe('fun:luge');
@@ -181,6 +244,23 @@ describe('jeu : le domaine', () => {
     // Le haut de chaque piste nommée, mais pas les espaces ludiques.
     expect(d.filter((x) => x.type === 'piste').map((x) => x.label).sort()).toEqual(['Le Lac', 'Les Marmottes']);
     expect(d[0].alt).toBeGreaterThanOrEqual(d[d.length - 1].alt);
+  });
+
+  it('les bordures collent au relief tel qu’il est dessiné', () => {
+    const w = emptyWorld(frame, [-200, -200, 200, 200], 4);
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 2000 + Math.sin(c / 3) * 10 + r * r * 0.01;
+    for (const [c, r] of [
+      [0, 0],
+      [4, 6],
+      [10, 2],
+      [w.cols - 1, w.rows - 1],
+    ]) {
+      const [x, y] = cellCenter(w, c, r);
+      expect(meshHeight(w, x, y, 2)).toBeCloseTo(w.h[r * w.cols + c], 4);
+    }
+    // Au milieu d'un carré de 2 × 2 cases : sur la diagonale, moyenne des deux coins qu'elle relie.
+    const [x, y] = cellCenter(w, 5, 5);
+    expect(meshHeight(w, x, y, 2)).toBeCloseTo((w.h[4 * w.cols + 6] + w.h[6 * w.cols + 4]) / 2, 4);
   });
 
   it('taille des cases : 4 m, ou plus grand pour un très grand domaine', () => {
@@ -207,13 +287,30 @@ describe('jeu : remontées', () => {
     expect(l.type).toBe('chair');
     expect(l.pts[0][1]).toBeLessThan(l.pts[l.pts.length - 1][1]);
     expect(l.length).toBeGreaterThan(800);
-    // Câble à 11 m au-dessus de la neige.
-    expect(l.pts[3][2] - heightAt(w, l.pts[3][0], l.pts[3][1])).toBeCloseTo(11, 1);
+    // Câble bas dans les gares, à 11 m en haut des pylônes, et jamais trop près de la neige en ligne.
+    const above = (i: number) => l.pts[i][2] - heightAt(w, l.pts[i][0], l.pts[i][1]);
+    expect(above(0)).toBeCloseTo(3, 1);
+    expect(above(l.pts.length - 1)).toBeCloseTo(3, 1);
+    expect(l.pylons.length).toBeGreaterThan(2);
+    for (const i of l.pylons) expect(above(i)).toBeCloseTo(11, 1);
+    for (let i = 3; i < l.pts.length - 3; i++) expect(above(i)).toBeGreaterThan(5.9);
+    const tops = [0, ...l.pylons, l.pts.length - 1];
+    for (let i = 1; i < tops.length; i++) expect(l.dist[tops[i]] - l.dist[tops[i - 1]]).toBeLessThan(300);
     const mid = cableAt(l, l.length / 2);
-    expect(mid.y).toBeCloseTo(0, 0);
+    expect(Math.abs(mid.y)).toBeLessThan(10);
     expect(Math.cos(mid.heading)).toBeCloseTo(1, 5);
     // À droite en montant vers le nord : à l'est.
     expect(cableAt(l, 100, 2).x).toBeCloseTo(2, 5);
+  });
+
+  it('sur une bosse, il faut plus de pylônes que sur une pente régulière', () => {
+    const spec = liftSpec('chair_lift');
+    const flat = Array.from({ length: 41 }, (_, i): [number, number] => [0, i * 20]);
+    const even = cableProfile(flat, flat.map(([, y]) => y * 0.4), spec);
+    const bump = cableProfile(flat, flat.map(([, y]) => y * 0.4 + 60 * Math.sin((Math.PI * y) / 800)), spec);
+    expect(bump.tops.length).toBeGreaterThan(even.tops.length);
+    const g = flat.map(([, y]) => y * 0.4 + 60 * Math.sin((Math.PI * y) / 800));
+    for (let i = 3; i < 38; i++) expect(bump.z[i] - g[i]).toBeGreaterThan(5.9);
   });
 
   it('les sièges sont répartis sur la boucle et avancent avec le temps', () => {
@@ -229,7 +326,7 @@ describe('jeu : remontées', () => {
     const b = carriersAt(l, 1);
     const up0 = a.find((c) => c.up && c.y < 0)!;
     const up1 = b[a.indexOf(up0)];
-    expect(up1.y - up0.y).toBeCloseTo(l.speed, 0);
+    expect(Math.hypot(up1.x - up0.x, up1.y - up0.y, up1.z - up0.z)).toBeCloseTo(l.speed, 0);
   });
 
   it('on prend la remontée près de son départ, et on arrive au-delà de la gare du haut', () => {
@@ -350,6 +447,15 @@ describe('jeu : découverte, défis, exploits', () => {
     };
     expect(v('piste', SNOWBOARD)).toBeLessThan(v('piste'));
     expect(v('snow', SNOWBOARD)).toBeGreaterThan(v('snow'));
+  });
+
+  it('figures : noms et points', () => {
+    expect(trickName({ spin: 0, flips: 0, air: 0.5, switch: false })).toBe('Saut');
+    expect(trickName({ spin: -360, flips: 0, air: 1, switch: false })).toBe('360');
+    expect(trickName({ spin: 540, flips: -2, air: 2, switch: true })).toBe('540 + double salto arrière (reçu à l’envers)');
+    expect(trickName({ spin: 0, flips: 1, air: 1, switch: false })).toBe('Salto avant');
+    expect(trickPoints({ spin: 360, flips: 1, air: 1, switch: false })).toBeGreaterThan(trickPoints({ spin: 360, flips: 0, air: 1, switch: false }));
+    expect(trickPoints({ spin: 720, flips: 0, air: 2, switch: false })).toBeGreaterThan(trickPoints({ spin: 360, flips: 0, air: 2, switch: false }));
   });
 
   it('temps et distances lisibles', () => {

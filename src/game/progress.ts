@@ -31,9 +31,14 @@ export interface Progress {
   maxSpeed: number;
   /** Plus long saut (secondes en l'air). */
   maxAir: number;
+  /** Meilleure figure (points). */
+  bestTrick: number;
+  /** Plus grande rotation réussie (degrés) et plus de saltos réussis d'un coup. */
+  maxSpin: number;
+  maxFlips: number;
 }
 
-export const emptyProgress = (): Progress => ({ found: [], best: {}, done: [], distance: 0, maxSpeed: 0, maxAir: 0 });
+export const emptyProgress = (): Progress => ({ found: [], best: {}, done: [], distance: 0, maxSpeed: 0, maxAir: 0, bestTrick: 0, maxSpin: 0, maxFlips: 0 });
 
 /** Relit un enregistrement (en ignorant ce qui serait abîmé). */
 export function parseProgress(text: string | null): Progress {
@@ -45,7 +50,7 @@ export function parseProgress(text: string | null): Progress {
     if (Array.isArray(o.done)) p.done = o.done.filter((x) => typeof x === 'string');
     if (o.best && typeof o.best === 'object')
       for (const [k, v] of Object.entries(o.best)) if (typeof v === 'number' && v > 0) p.best[k] = v;
-    for (const k of ['distance', 'maxSpeed', 'maxAir'] as const) if (typeof o[k] === 'number' && o[k]! >= 0) p[k] = o[k]!;
+    for (const k of ['distance', 'maxSpeed', 'maxAir', 'bestTrick', 'maxSpin', 'maxFlips'] as const) if (typeof o[k] === 'number' && o[k]! >= 0) p[k] = o[k]!;
   } catch {
     /* enregistrement illisible : on repart de zéro */
   }
@@ -144,6 +149,9 @@ export interface Stats {
   maxAir: number;
   medals: number;
   gold: number;
+  bestTrick: number;
+  maxSpin: number;
+  maxFlips: number;
 }
 
 /** Les exploits à réussir. */
@@ -156,6 +164,9 @@ export const ACHIEVEMENTS: { id: string; label: string; ok: (s: Stats) => boolea
   { id: 'speed', label: 'Dépasser 80 km/h', ok: (s) => s.maxSpeed * 3.6 >= 80 },
   { id: 'air', label: 'Rester une seconde en l’air', ok: (s) => s.maxAir >= 1 },
   { id: 'ten-km', label: 'Skier 10 km au total', ok: (s) => s.distance >= 10000 },
+  { id: 'spin', label: 'Réussir un 360', ok: (s) => s.maxSpin >= 360 },
+  { id: 'flip', label: 'Réussir un salto', ok: (s) => s.maxFlips >= 1 },
+  { id: 'trick', label: 'Une figure à 1 000 points', ok: (s) => s.bestTrick >= 1000 },
   { id: 'medal', label: 'Gagner une médaille à un défi', ok: (s) => s.medals >= 1 },
   { id: 'gold', label: 'Gagner une médaille d’or', ok: (s) => s.gold >= 1 },
 ];
@@ -173,7 +184,7 @@ export function statsOf(p: Progress, all: { key: string; kind: string }[], list:
     if (m) medals++;
     if (m === 'or') gold++;
   }
-  return { found: all.filter((x) => found.has(x.key)).length, total: all.length, colors, distance: p.distance, maxSpeed: p.maxSpeed, maxAir: p.maxAir, medals, gold };
+  return { found: all.filter((x) => found.has(x.key)).length, total: all.length, colors, distance: p.distance, maxSpeed: p.maxSpeed, maxAir: p.maxAir, medals, gold, bestTrick: p.bestTrick, maxSpin: p.maxSpin, maxFlips: p.maxFlips };
 }
 
 /** Exploits nouvellement réussis (ajoutés à `p.done`). */
@@ -195,4 +206,29 @@ export function formatTime(t: number): string {
 /** Distance lisible : 850 m ou 2,4 km. */
 export function formatDistance(m: number): string {
   return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+}
+
+/** Une figure réussie : rotation (degrés, signée), saltos (signés), temps en l'air, reçue à l'envers. */
+export interface TrickLike {
+  spin: number;
+  flips: number;
+  air: number;
+  switch: boolean;
+}
+
+/** Nom d'une figure : « 360 », « Salto arrière », « 540 + double salto avant »… ou « Saut » tout court. */
+export function trickName(t: TrickLike): string {
+  const parts: string[] = [];
+  const spin = Math.abs(t.spin);
+  if (spin) parts.push(String(spin));
+  const f = Math.abs(t.flips);
+  if (f) parts.push(`${f === 1 ? '' : f === 2 ? 'double ' : f === 3 ? 'triple ' : `${f} × `}salto ${t.flips > 0 ? 'avant' : 'arrière'}`);
+  let name = parts.join(' + ') || (t.air >= 1.2 ? 'Grand saut' : 'Saut');
+  if (t.switch) name += ' (reçu à l’envers)';
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** Points d'une figure : les rotations et les saltos comptent beaucoup, le temps en l'air un peu. */
+export function trickPoints(t: TrickLike): number {
+  return Math.round((Math.abs(t.spin) / 180) * 150 + Math.abs(t.flips) * 500 + Math.min(4, t.air) * 60 + (t.switch ? 50 : 0));
 }
