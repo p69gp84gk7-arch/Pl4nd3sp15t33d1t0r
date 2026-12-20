@@ -1010,7 +1010,7 @@ function gameSource(): GameSource | undefined {
       .flatMap((f) => (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [])),
   };
 }
-const game = new GameView(document.getElementById('game')!, { source: gameSource });
+const game = new GameView(document.getElementById('game')!, { source: gameSource, stationId: () => station.id });
 let gameTimer: number | undefined;
 store.onChange(() => {
   window.clearTimeout(gameTimer);

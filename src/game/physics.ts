@@ -30,6 +30,14 @@ export const SKI: Gear = {
   brake: 0.38,
 };
 
+/** Le snowboard : un peu moins rapide sur piste, meilleur dans la poudreuse, virages plus larges. */
+export const SNOWBOARD: Gear = {
+  mu: { piste: 0.055, snow: 0.072, forest: 0.2 },
+  drag: { piste: 0.005, snow: 0.0095, forest: 0.05 },
+  turn: 2.0,
+  brake: 0.34,
+};
+
 /** Ce que le joueur demande. */
 export interface Input {
   /** -1 = à gauche, 1 = à droite. */

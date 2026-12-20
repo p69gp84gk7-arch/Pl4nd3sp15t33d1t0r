@@ -378,58 +378,101 @@ export class LiftCarriers {
   }
 }
 
-/** Couleurs du skieur (la tenue et le matériel). */
+/** Ce que porte le joueur : skis ou snowboard, et les couleurs de sa tenue. */
 export interface SkierLook {
+  /** true : snowboard ; false : skis. */
+  board: boolean;
   jacket: string;
   pants: string;
   helmet: string;
+  /** Couleur des skis ou de la planche. */
   skis: string;
 }
 
-export const DEFAULT_LOOK: SkierLook = { jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' };
+export const DEFAULT_LOOK: SkierLook = { board: false, jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' };
 
 /** Hauteur des hanches du skieur debout (m). */
 const HIP = 0.85;
 
-/** Le skieur : un personnage simple, qui se penche dans les virages et se baisse avec la vitesse. */
+/** Le skieur (ou le snowboardeur) : un personnage simple, qui se penche dans les virages et se baisse avec la vitesse. */
 export class SkierModel {
   readonly root = new THREE.Group();
+  /** Inclinaison dans les virages et flexion (ne tourne pas avec la position de profil du snowboardeur). */
+  private lean = new THREE.Group();
   private body = new THREE.Group();
-  /** Skis et chaussures (ils suivent les pieds quand on est assis). */
+  /** Skis (ou planche) et chaussures (ils suivent les pieds quand on est assis). */
   private feet = new THREE.Group();
   private legs: THREE.Group[] = [];
   private shadow: THREE.Mesh;
   private seated = false;
 
-  constructor(look: SkierLook = DEFAULT_LOOK) {
+  constructor(readonly look: SkierLook = DEFAULT_LOOK) {
     const lam = (c: string) => new THREE.MeshLambertMaterial({ color: c });
-    const skiMat = lam(look.skis);
-    for (const sx of [-0.13, 0.13]) {
-      const ski = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 1.7), skiMat);
-      ski.position.set(sx, 0.02, -0.05);
-      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 0.18), skiMat);
-      tip.position.set(sx, 0.06, -0.93);
-      tip.rotation.x = 0.45;
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.16, 0.28), lam('#2b2b2b'));
-      boot.position.set(sx, 0.1, 0);
-      this.feet.add(ski, tip, boot);
+    const gear = lam(look.skis);
+    const bootMat = lam('#2b2b2b');
+    // Snowboard : de profil, les pieds l'un devant l'autre sur la planche.
+    const feetAt: [number, number][] = look.board
+      ? [
+          [0, -0.22],
+          [0, 0.22],
+        ]
+      : [
+          [-0.13, 0],
+          [0.13, 0],
+        ];
+    if (look.board) {
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.03, 1.5), gear);
+      board.position.set(0, 0.02, 0);
+      const nose = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.03, 0.16), gear);
+      nose.position.set(0, 0.05, -0.8);
+      nose.rotation.x = 0.4;
+      const tail = nose.clone();
+      tail.position.z = 0.8;
+      tail.rotation.x = -0.4;
+      this.feet.add(board, nose, tail);
+    } else
+      for (const [sx] of feetAt) {
+        const ski = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 1.7), gear);
+        ski.position.set(sx, 0.02, -0.05);
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 0.18), gear);
+        tip.position.set(sx, 0.06, -0.93);
+        tip.rotation.x = 0.45;
+        this.feet.add(ski, tip);
+      }
+    for (const [sx, sz] of feetAt) {
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.16, 0.28), bootMat);
+      boot.position.set(sx, 0.1, sz);
+      if (look.board) boot.rotation.y = Math.PI / 2.4;
+      this.feet.add(boot);
     }
     const pants = lam(look.pants);
     const jacket = lam(look.jacket);
-    for (const sx of [-0.13, 0.13]) {
+    // De profil sur la planche : le corps tourné d'un quart de tour (pied gauche devant).
+    this.body.rotation.y = look.board ? Math.PI / 2.3 : 0;
+    const legAt: [number, number][] = look.board
+      ? [
+          [-0.15, 0.04],
+          [0.15, 0.04],
+        ]
+      : [
+          [-0.13, 0.04],
+          [0.13, 0.04],
+        ];
+    for (const [sx, sz] of legAt) {
       // La jambe pivote à la hanche (pour s'asseoir sur le télésiège).
       const hip = new THREE.Group();
-      hip.position.set(sx, HIP, 0.04);
+      hip.position.set(sx, HIP, sz);
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.07, 0.7, 6), pants);
       leg.position.set(0, -0.35, 0);
       hip.add(leg);
       hip.rotation.x = -0.25;
+      if (look.board) hip.rotation.z = sx > 0 ? -0.18 : 0.18;
       this.legs.push(hip);
       this.body.add(hip);
     }
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.42, 4, 8), jacket);
     torso.position.set(0, 1.12, 0);
-    torso.rotation.x = -0.35;
+    torso.rotation.x = look.board ? -0.15 : -0.35;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), lam('#e9b99a'));
     head.position.set(0, 1.55, -0.14);
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 8, 0, Math.PI * 2, 0, Math.PI / 1.9), lam(look.helmet));
@@ -439,14 +482,22 @@ export class SkierModel {
     this.body.add(torso, head, helmet, goggles);
     for (const sx of [-1, 1]) {
       const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.055, 0.55, 6), jacket);
-      arm.position.set(sx * 0.27, 1.1, -0.18);
-      arm.rotation.set(-0.9, 0, sx * 0.25);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.15, 4), lam('#9aa3ad'));
-      pole.position.set(sx * 0.36, 0.62, 0.02);
-      pole.rotation.x = 0.55;
-      this.body.add(arm, pole);
+      if (look.board) {
+        // Bras écartés pour l'équilibre, pas de bâtons.
+        arm.position.set(sx * 0.34, 1.12, -0.05);
+        arm.rotation.set(0, 0, sx * 1.1);
+        this.body.add(arm);
+      } else {
+        arm.position.set(sx * 0.27, 1.1, -0.18);
+        arm.rotation.set(-0.9, 0, sx * 0.25);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.15, 4), lam('#9aa3ad'));
+        pole.position.set(sx * 0.36, 0.62, 0.02);
+        pole.rotation.x = 0.55;
+        this.body.add(arm, pole);
+      }
     }
-    this.root.add(this.feet, this.body);
+    this.lean.add(this.body);
+    this.root.add(this.feet, this.lean);
     this.shadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.9, 20).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: '#1d2a44', transparent: true, opacity: 0.22, depthWrite: false }),
@@ -462,6 +513,8 @@ export class SkierModel {
   setSeated(on: boolean): void {
     if (on === this.seated) return;
     this.seated = on;
+    // Assis, on fait face au câble, même en snowboard.
+    this.body.rotation.y = on || !this.look.board ? 0 : Math.PI / 2.3;
     for (const hip of this.legs) hip.rotation.x = on ? 1.45 : -0.25;
     // Assis : les skis pendent au bout des jambes, devant le siège.
     this.feet.position.set(0, on ? HIP - 0.15 : 0, on ? -0.72 : 0);
@@ -478,9 +531,9 @@ export class SkierModel {
     const tilt = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal), 0.55);
     this.root.quaternion.copy(tilt.multiply(yaw));
     this.root.position.set(x, z, -y);
-    this.body.rotation.z = -lean * 0.45;
-    this.body.position.y = -crouch * 0.28;
-    this.body.scale.y = 1 - crouch * 0.12;
+    this.lean.rotation.z = -lean * 0.45;
+    this.lean.position.y = -crouch * 0.28;
+    this.lean.scale.y = 1 - crouch * 0.12;
     this.shadow.position.set(x, groundZ + 0.06, -y);
     this.shadow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
     const above = Math.max(0, z - groundZ);
@@ -490,6 +543,17 @@ export class SkierModel {
   /** Assis sur un siège dont l'assise est à l'altitude `seatZ`. */
   poseSeated(x: number, y: number, seatZ: number, heading: number, groundZ: number): void {
     this.pose(x, y, seatZ - HIP + 0.12, heading, new THREE.Vector3(0, 1, 0), 0, 0, groundZ);
+  }
+
+  /** Libère la mémoire de la carte graphique. */
+  dispose(): void {
+    for (const o of [this.root, this.shadow])
+      o.traverse((m) => {
+        if (m instanceof THREE.Mesh) {
+          m.geometry.dispose();
+          (m.material as THREE.Material).dispose();
+        }
+      });
   }
 }
 

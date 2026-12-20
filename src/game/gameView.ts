@@ -8,10 +8,39 @@
 import * as THREE from 'three';
 import { el } from '../panorama/panoramaEditor';
 import { icon } from '../ui/glyphs';
-import { downhill, SKI, startSkier, step, type Input, type Skier } from './physics';
+import { downhill, SKI, SNOWBOARD, startSkier, step, type Input, type Skier } from './physics';
+import {
+  ACHIEVEMENTS,
+  challenges,
+  Discovery,
+  discoverable,
+  FINISH_RADIUS,
+  formatDistance,
+  formatTime,
+  medalFor,
+  newAchievements,
+  parseProgress,
+  pisteKey,
+  statsOf,
+  type Challenge,
+  type Progress,
+} from './progress';
 import { LIFT_TYPES } from '../osm/categories';
 import { advanceRide, boardable, cableAt, liftLines, RIDE_FAST, type LiftLine, type Ride } from './lifts';
-import { buildLifts, buildTerrain, buildTrees, groundTexture, LiftCarriers, normalAt, pisteColor, pisteLabel, SEAT_DROP, SkierModel } from './scene';
+import {
+  buildLifts,
+  buildTerrain,
+  buildTrees,
+  DEFAULT_LOOK,
+  groundTexture,
+  LiftCarriers,
+  normalAt,
+  pisteColor,
+  pisteLabel,
+  SEAT_DROP,
+  SkierModel,
+  type SkierLook,
+} from './scene';
 import { loadWorldTerrain } from './terrainLoad';
 import {
   cellIndex,
@@ -35,6 +64,39 @@ import {
 export interface GameOptions {
   /** Le domaine (absent tant que la station n'est pas chargée). */
   source: () => GameSource | undefined;
+  /** Identifiant de la station (les progrès sont gardés par station). */
+  stationId: () => string;
+}
+
+const LOOK_KEY = 'plan-des-pistes:jeu-tenue';
+const progressKey = (station: string) => `plan-des-pistes:jeu-progres:${station}`;
+
+/** Couleurs proposées pour la tenue et le matériel. */
+const SWATCHES = ['#d62828', '#f77f00', '#fcbf49', '#2a9d8f', '#1f6fd1', '#7b2cbf', '#e5658f', '#1d2a44', '#2b2b2b', '#f5f5f5'];
+
+function loadLook(): SkierLook {
+  try {
+    const o = JSON.parse(localStorage.getItem(LOOK_KEY) ?? '{}') as Partial<SkierLook>;
+    const hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d);
+    return {
+      board: o.board === true,
+      jacket: hex(o.jacket, DEFAULT_LOOK.jacket),
+      pants: hex(o.pants, DEFAULT_LOOK.pants),
+      helmet: hex(o.helmet, DEFAULT_LOOK.helmet),
+      skis: hex(o.skis, DEFAULT_LOOK.skis),
+    };
+  } catch {
+    return { ...DEFAULT_LOOK };
+  }
+}
+
+type MenuTab = 'departs' | 'defis' | 'decouverte' | 'tenue';
+
+/** Une descente en cours (pour le bilan en bas de la piste). */
+interface Run {
+  time: number;
+  dist: number;
+  maxSpeed: number;
 }
 
 /** Appareil tactile (tablette, téléphone) : boutons à l'écran et dessin plus léger. */
@@ -46,6 +108,23 @@ const KEYS = {
   brake: ['ArrowDown', 'KeyS', 'Space'],
   push: ['ArrowUp', 'KeyW', 'KeyZ'],
 };
+
+/** Un grand drapeau d'arrivée (mât et banderole), visible de loin. */
+function makeFlag(): THREE.Group {
+  const g = new THREE.Group();
+  const mat = (c: string) => new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide, fog: false });
+  for (const sx of [-6, 6]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 7, 6), mat('#f5f5f5'));
+    pole.position.set(sx, 3.5, 0);
+    g.add(pole);
+  }
+  const banner = new THREE.Mesh(new THREE.PlaneGeometry(12, 1.6), mat('#d62828'));
+  banner.position.set(0, 6.2, 0);
+  const check = new THREE.Mesh(new THREE.PlaneGeometry(12, 0.4), mat('#111111'));
+  check.position.set(0, 5.2, 0.01);
+  g.add(banner, check);
+  return g;
+}
 
 export class GameView {
   private active = false;
@@ -61,7 +140,8 @@ export class GameView {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(60, 1, 0.5, 14000);
   private decor = new THREE.Group();
-  private model = new SkierModel();
+  private look = loadLook();
+  private model = new SkierModel(this.look);
   private sky?: THREE.Mesh;
   private lines: LiftLine[] = [];
   private carriers?: LiftCarriers;
@@ -71,6 +151,24 @@ export class GameView {
   private ride?: Ride;
   /** Remontée qu'on peut prendre d'ici (−1 : aucune). */
   private nearLift = -1;
+
+  // Découverte, descentes et défis.
+  private progress: Progress = parseProgress(null);
+  private progressFor = '';
+  private discovery = new Discovery(new Set());
+  private allPistes: { key: string; name: string; kind: string }[] = [];
+  private chList: Challenge[] = [];
+  private run?: Run;
+  private chrono?: { c: Challenge; t: number; started: boolean };
+  private airTime = 0;
+  private saveTimer = 0;
+  private checkTimer = 0;
+  private menuTab: MenuTab = 'departs';
+  private toastEl = el('div', { class: 'game-toast' });
+  private toastTimer = 0;
+  private chronoEl = el('div', { class: 'game-chrono' });
+  /** Drapeau d'arrivée du défi en cours. */
+  private flag = makeFlag();
 
   private skier?: Skier;
   private start?: Departure;
@@ -100,15 +198,18 @@ export class GameView {
     private root: HTMLElement,
     private opts: GameOptions,
   ) {
-    this.scene.add(this.decor, this.model.root, this.model.ground);
-    this.root.replaceChildren(this.stage, this.hud, this.pads, el('div', { class: 'game-board-row' }, this.boardBtn, this.skipBtn), this.menu);
+    this.scene.add(this.decor, this.model.root, this.model.ground, this.flag);
+    this.flag.visible = false;
+    this.root.replaceChildren(this.stage, this.hud, this.pads, el('div', { class: 'game-board-row' }, this.boardBtn, this.skipBtn), this.toastEl, this.menu);
+    this.toastEl.hidden = true;
+    this.chronoEl.hidden = true;
     this.boardBtn.hidden = true;
     this.skipBtn.hidden = true;
     this.boardBtn.addEventListener('click', () => this.board());
     this.skipBtn.addEventListener('click', () => this.ride && this.arrive());
     this.hud.append(
       el('div', { class: 'game-speed' }, this.speedEl, el('small', {}, ' km/h'), el('br'), this.altEl),
-      this.whereEl,
+      el('div', { class: 'game-hud-mid' }, this.whereEl, this.chronoEl),
       this.hudButtons(),
     );
     this.buildPads();
@@ -179,6 +280,7 @@ export class GameView {
         paintWorld(w, src);
         this.world = w;
         this.deps = departures(w, src);
+        this.loadProgress(w, src);
         this.makeScene(w);
         if (this.skier && !groundOf(w).inside(this.skier.x, this.skier.y)) this.skier = undefined;
         this.openMenu();
@@ -277,6 +379,46 @@ export class GameView {
     this.hud.hidden = !this.playing;
     this.pads.hidden = true;
     this.menu.hidden = false;
+    this.saveProgress();
+    const tabs = el('div', { class: 'game-tabs', role: 'tablist' });
+    for (const [id, label] of [
+      ['departs', 'Départs'],
+      ['defis', 'Défis'],
+      ['decouverte', 'Découverte'],
+      ['tenue', 'Équipement'],
+    ] as const) {
+      const b = el('button', { type: 'button', role: 'tab', class: id === this.menuTab ? 'on' : '' }, label);
+      b.addEventListener('click', () => {
+        this.menuTab = id;
+        this.openMenu();
+      });
+      tabs.append(b);
+    }
+    const resume = el('button', { type: 'button', class: 'primary' }, icon('play'), 'Continuer');
+    resume.addEventListener('click', () => this.resume());
+    const again = el('button', { type: 'button' }, icon('rotate-ccw'), 'Recommencer ce départ');
+    again.addEventListener('click', () => this.start && this.go(this.start));
+    const body =
+      this.menuTab === 'defis'
+        ? this.challengesTab()
+        : this.menuTab === 'decouverte'
+          ? this.discoveryTab()
+          : this.menuTab === 'tenue'
+            ? this.gearTab()
+            : this.departuresTab();
+    this.menu.replaceChildren(
+      el(
+        'div',
+        { class: 'game-card' },
+        el('h2', {}, icon('gamepad', 22), 'Jeu : découvre la station'),
+        this.playing ? el('div', { class: 'game-actions' }, resume, again) : '',
+        tabs,
+        body,
+      ),
+    );
+  }
+
+  private departuresTab(): HTMLElement {
     const list = (type: Departure['type']) =>
       this.deps
         .filter((d) => d.type === type)
@@ -293,39 +435,176 @@ export class GameView {
         });
     const lifts = list('lift');
     const pistes = list('piste');
-    const resume = el('button', { type: 'button', class: 'primary' }, icon('play'), 'Continuer');
-    resume.addEventListener('click', () => this.resume());
-    const again = el('button', { type: 'button' }, icon('rotate-ccw'), 'Recommencer ce départ');
-    again.addEventListener('click', () => this.start && this.go(this.start));
     const help = coarse()
-      ? 'Boutons en bas de l’écran : tourner à gauche ou à droite, freiner, pousser (ou se mettre en boule une fois lancé).'
-      : 'Flèches ← → (ou Q / D) pour tourner, ↓ (ou S, Espace) pour freiner, ↑ (ou Z) pour pousser ou se mettre en boule, Échap pour ce menu.';
-    this.menu.replaceChildren(
+      ? 'Boutons en bas de l’écran : tourner à gauche ou à droite, freiner, pousser (ou se mettre en boule une fois lancé). Au départ d’une remontée, touchez « Monter ».'
+      : 'Flèches ← → (ou Q / D) pour tourner, ↓ (ou S, Espace) pour freiner, ↑ (ou Z) pour pousser ou se mettre en boule, E pour prendre une remontée, Échap pour ce menu.';
+    return el(
+      'div',
+      {},
       el(
-        'div',
-        { class: 'game-card' },
-        el('h2', {}, icon('gamepad', 22), 'Jeu : découvre la station'),
-        el(
-          'p',
-          { class: 'hint' },
-          'Descends sur le vrai relief, entre les vraies bordures des pistes. Le hors-piste est permis, mais la poudreuse et la forêt freinent.',
-        ),
-        this.playing ? el('div', { class: 'game-actions' }, resume, again) : '',
-        lifts.length ? el('h3', {}, 'Partir du haut d’une remontée') : '',
-        lifts.length ? el('div', { class: 'game-deps' }, ...lifts) : '',
-        pistes.length ? el('h3', {}, 'Partir du haut d’une piste') : '',
-        pistes.length ? el('div', { class: 'game-deps' }, ...pistes) : '',
-        !lifts.length && !pistes.length ? el('p', { class: 'hint' }, 'Aucune piste ni remontée sur le plan : ajoutez-en dans l’Éditeur.') : '',
-        el('p', { class: 'hint game-help' }, help),
+        'p',
+        { class: 'hint' },
+        'Descends sur le vrai relief, entre les vraies bordures des pistes. Le hors-piste est permis, mais la poudreuse et la forêt freinent.',
       ),
+      lifts.length ? el('h3', {}, 'Partir du haut d’une remontée') : '',
+      lifts.length ? el('div', { class: 'game-deps' }, ...lifts) : '',
+      pistes.length ? el('h3', {}, 'Partir du haut d’une piste') : '',
+      pistes.length ? el('div', { class: 'game-deps' }, ...pistes) : '',
+      !lifts.length && !pistes.length ? el('p', { class: 'hint' }, 'Aucune piste ni remontée sur le plan : ajoutez-en dans l’Éditeur.') : '',
+      el('p', { class: 'hint game-help' }, help),
     );
   }
 
-  private go(d: Departure): void {
+  private challengesTab(): HTMLElement {
+    const rows = this.chList.map((c) => {
+      const best = this.progress.best[c.key];
+      const medal = best !== undefined ? medalFor(best, c) : '';
+      const b = el(
+        'button',
+        { type: 'button', class: 'game-dep game-ch' },
+        el('i', { class: 'game-dot', style: `background:${pisteColor(c.kind)}` }),
+        el('span', {}, c.name, el('small', {}, ` · ${Math.round(c.drop)} m de dénivelé`)),
+        el(
+          'small',
+          { class: `game-medal ${medal}`, title: `Or : ${formatTime(c.medals[0])} · argent : ${formatTime(c.medals[1])} · bronze : ${formatTime(c.medals[2])}` },
+          best !== undefined ? `${formatTime(best)}${medal ? ` · ${medal}` : ''}` : `or : ${formatTime(c.medals[0])}`,
+        ),
+      );
+      b.addEventListener('click', () => this.startChallenge(c));
+      return b;
+    });
+    return el(
+      'div',
+      {},
+      el(
+        'p',
+        { class: 'hint' },
+        'Descends une piste du haut jusqu’en bas le plus vite possible. Le chrono part dès que tu bouges et s’arrête à l’arrivée (le drapeau en bas de la piste). Médailles d’or, d’argent et de bronze selon ton temps.',
+      ),
+      rows.length ? el('div', { class: 'game-deps game-chs' }, ...rows) : el('p', { class: 'hint' }, 'Aucune piste nommée assez longue sur le plan.'),
+    );
+  }
+
+  private discoveryTab(): HTMLElement {
+    const p = this.progress;
+    const found = new Set(p.found);
+    const n = this.allPistes.filter((x) => found.has(x.key)).length;
+    const total = this.allPistes.length;
+    const pct = total ? Math.round((n / total) * 100) : 0;
+    const bar = el('div', { class: 'game-bar' }, el('i', { style: `width:${pct}%` }));
+    const list = this.allPistes
+      .slice()
+      .sort((a, b) => Number(found.has(b.key)) - Number(found.has(a.key)) || a.name.localeCompare(b.name, 'fr'))
+      .map((x) =>
+        el(
+          'li',
+          { class: found.has(x.key) ? 'on' : '' },
+          el('i', { class: 'game-dot', style: `background:${pisteColor(x.kind)}` }),
+          el('span', {}, x.name),
+          found.has(x.key) ? icon('check', 14) : '',
+        ),
+      );
+    const stats = statsOf(p, this.allPistes, this.chList);
+    const ach = ACHIEVEMENTS.map((a) =>
+      el('li', { class: p.done.includes(a.id) ? 'on' : '' }, p.done.includes(a.id) ? icon('star', 14) : el('i', { class: 'game-star-off' }), el('span', {}, a.label)),
+    );
+    const reset = el('button', { type: 'button' }, icon('trash'), 'Tout effacer');
+    reset.addEventListener('click', () => {
+      if (!confirm('Effacer les pistes découvertes, les meilleurs temps et les exploits de cette station ?')) return;
+      this.progress = parseProgress(null);
+      this.discovery = new Discovery(new Set());
+      this.saveProgress(true);
+      this.openMenu();
+    });
+    return el(
+      'div',
+      {},
+      el('p', { class: 'game-big' }, `${n} piste${n > 1 ? 's' : ''} découverte${n > 1 ? 's' : ''} sur ${total}`, el('b', {}, ` · ${pct} % du domaine`)),
+      bar,
+      el(
+        'p',
+        { class: 'hint' },
+        `Une piste est découverte quand on y a skié une centaine de mètres. Distance skiée : ${formatDistance(p.distance)} · vitesse la plus haute : ${Math.round(
+          stats.maxSpeed * 3.6,
+        )} km/h · plus long saut : ${p.maxAir.toFixed(1).replace('.', ',')} s.`,
+      ),
+      el('h3', {}, 'Exploits'),
+      el('ul', { class: 'game-list game-ach' }, ...ach),
+      el('h3', {}, 'Pistes'),
+      el('ul', { class: 'game-list' }, ...list),
+      el('div', { class: 'game-actions' }, reset),
+    );
+  }
+
+  private gearTab(): HTMLElement {
+    const look = this.look;
+    const kind = el('div', { class: 'game-seg' });
+    for (const [board, label] of [
+      [false, 'Skis'],
+      [true, 'Snowboard'],
+    ] as const) {
+      const b = el('button', { type: 'button', class: look.board === board ? 'on' : '' }, label);
+      b.addEventListener('click', () => this.setLook({ board }));
+      kind.append(b);
+    }
+    const row = (key: 'jacket' | 'pants' | 'helmet' | 'skis', label: string) =>
+      el(
+        'div',
+        { class: 'game-swatch-row' },
+        el('span', {}, label),
+        el(
+          'div',
+          { class: 'game-swatches' },
+          ...SWATCHES.map((c) => {
+            const b = el('button', { type: 'button', class: look[key] === c ? 'on' : '', style: `background:${c}`, 'aria-label': `${label} ${c}` });
+            b.addEventListener('click', () => this.setLook({ [key]: c }));
+            return b;
+          }),
+        ),
+      );
+    return el(
+      'div',
+      {},
+      el(
+        'p',
+        { class: 'hint' },
+        'Skis : plus rapides sur les pistes damées, virages vifs. Snowboard : meilleur dans la poudreuse, virages plus larges. Le choix est gardé dans cet appareil.',
+      ),
+      kind,
+      row('jacket', 'Veste'),
+      row('pants', 'Pantalon'),
+      row('helmet', 'Casque'),
+      row('skis', look.board ? 'Planche' : 'Skis'),
+    );
+  }
+
+  /** Change l'équipement ou la tenue, et redessine le personnage. */
+  private setLook(change: Partial<SkierLook>): void {
+    this.look = { ...this.look, ...change };
+    localStorage.setItem(LOOK_KEY, JSON.stringify(this.look));
+    this.scene.remove(this.model.root, this.model.ground);
+    this.model.dispose();
+    this.model = new SkierModel(this.look);
+    this.scene.add(this.model.root, this.model.ground);
+    if (this.ride) this.model.setSeated(this.lines[this.ride.lift]?.type === 'chair');
+    this.openMenu();
+  }
+
+  private go(d: Departure, chrono?: Challenge): void {
     const w = this.world;
     if (!w) return;
     const ground = groundOf(w);
     this.start = d;
+    this.chrono = chrono ? { c: chrono, t: 0, started: false } : undefined;
+    this.chronoEl.hidden = !chrono;
+    this.flag.visible = !!chrono;
+    if (chrono) {
+      this.chronoEl.textContent = `Défi ${chrono.name} · prêt`;
+      const [fx, fy] = chrono.finish;
+      this.flag.position.set(fx, heightAt(w, fx, fy), -fy);
+      this.flag.rotation.y = -Math.atan2(fx - chrono.start[0], fy - chrono.start[1]);
+    }
+    this.run = { time: 0, dist: 0, maxSpeed: 0 };
     this.ride = undefined;
     this.root.classList.remove('riding');
     this.skipBtn.hidden = true;
@@ -432,7 +711,11 @@ export class GameView {
       }
     } else if (this.playing && this.skier) {
       const inp = this.paused ? { steer: 0, brake: false, push: false } : this.input(dt);
-      if (!this.paused) this.skier = step(this.skier, inp, dt, groundOf(w), SKI);
+      if (!this.paused) {
+        const before = this.skier;
+        this.skier = step(this.skier, inp, dt, groundOf(w), this.look.board ? SNOWBOARD : SKI);
+        this.track(w, before, this.skier, dt);
+      }
       this.drawSkier(w, this.skier, inp);
       if (!this.paused) this.placeCamera(false, dt);
       this.updateHud(w, this.skier);
@@ -511,6 +794,123 @@ export class GameView {
       );
   }
 
+  // ---------- Découverte, descentes, défis ----------
+
+  private loadProgress(w: World, src: GameSource): void {
+    const station = this.opts.stationId();
+    if (station !== this.progressFor) {
+      this.progressFor = station;
+      this.progress = parseProgress(localStorage.getItem(progressKey(station)));
+      this.discovery = new Discovery(new Set(this.progress.found));
+    }
+    this.allPistes = discoverable(w.pistes);
+    this.chList = challenges(w, src);
+  }
+
+  private saveProgress(now = false): void {
+    if (!this.progressFor) return;
+    window.clearTimeout(this.saveTimer);
+    const save = () => localStorage.setItem(progressKey(this.progressFor), JSON.stringify(this.progress));
+    if (now) save();
+    else this.saveTimer = window.setTimeout(save, 1500);
+  }
+
+  /** Après chaque pas : distance, vitesse, sauts, pistes découvertes, chrono du défi. */
+  private track(w: World, a: Skier, b: Skier, dt: number): void {
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    const p = this.progress;
+    p.distance += d;
+    p.maxSpeed = Math.max(p.maxSpeed, b.speed);
+    if (b.air) this.airTime += dt;
+    else if (this.airTime > 0) {
+      p.maxAir = Math.max(p.maxAir, this.airTime);
+      this.airTime = 0;
+    }
+    if (this.run) {
+      this.run.time += dt;
+      this.run.dist += d;
+      this.run.maxSpeed = Math.max(this.run.maxSpeed, b.speed);
+    }
+    const piste = pisteAt(w, b.x, b.y);
+    const fresh = piste ? this.discovery.add(pisteKey(piste), d) : undefined;
+    if (fresh) {
+      p.found = [...new Set([...p.found, fresh])];
+      const n = this.allPistes.filter((x) => p.found.includes(x.key)).length;
+      this.toast(`Nouvelle piste découverte : ${piste!.name} (${n} sur ${this.allPistes.length})`);
+      this.checkAchievements();
+      this.saveProgress();
+    }
+    const ch = this.chrono;
+    if (ch) {
+      if (!ch.started && Math.hypot(b.x - ch.c.start[0], b.y - ch.c.start[1]) > 4) ch.started = true;
+      if (ch.started) ch.t += dt;
+      this.chronoEl.textContent = `Défi ${ch.c.name} · ${formatTime(ch.t)}`;
+      if (ch.started && Math.hypot(b.x - ch.c.finish[0], b.y - ch.c.finish[1]) < FINISH_RADIUS) this.finishChallenge();
+    }
+    // Les exploits de vitesse, de saut et de distance : vérifiés de temps en temps.
+    this.checkTimer += dt;
+    if (this.checkTimer > 2) {
+      this.checkTimer = 0;
+      this.checkAchievements();
+      this.saveProgress();
+    }
+  }
+
+  private checkAchievements(): void {
+    const fresh = newAchievements(this.progress, statsOf(this.progress, this.allPistes, this.chList));
+    for (const id of fresh) this.toast(`Exploit réussi : ${ACHIEVEMENTS.find((a) => a.id === id)?.label ?? id}`, true);
+    if (fresh.length) this.saveProgress();
+  }
+
+  private startChallenge(c: Challenge): void {
+    const w = this.world;
+    if (!w) return;
+    this.go({ label: c.name, type: 'piste', kind: c.kind, x: c.start[0], y: c.start[1], alt: heightAt(w, ...c.start) }, c);
+    this.toast(`Défi ${c.name} : descends jusqu’en bas de la piste. Or en moins de ${formatTime(c.medals[0])} !`);
+  }
+
+  private finishChallenge(): void {
+    const ch = this.chrono;
+    if (!ch) return;
+    this.chrono = undefined;
+    this.flag.visible = false;
+    const t = ch.t;
+    const prev = this.progress.best[ch.c.key];
+    const record = prev === undefined || t < prev;
+    if (record) this.progress.best[ch.c.key] = t;
+    const medal = medalFor(t, ch.c);
+    this.chronoEl.textContent = `Défi ${ch.c.name} · ${formatTime(t)}${medal ? ` · ${medal}` : ''}`;
+    window.setTimeout(() => !this.chrono && (this.chronoEl.hidden = true), 6000);
+    this.toast(
+      `Arrivée ! ${formatTime(t)}${medal ? ` : médaille ${medal === 'or' ? 'd’or' : medal === 'argent' ? 'd’argent' : 'de bronze'}` : ''}${
+        record && prev !== undefined ? ' · nouveau record' : ''
+      }${!medal ? ` (bronze en ${formatTime(ch.c.medals[2])})` : ''}`,
+      true,
+    );
+    this.checkAchievements();
+    this.saveProgress(true);
+  }
+
+  /** Fin d'une descente (on prend une remontée) : un petit bilan. */
+  private endRun(): void {
+    const r = this.run;
+    this.run = undefined;
+    if (this.chrono) {
+      this.chrono = undefined;
+      this.chronoEl.hidden = true;
+      this.flag.visible = false;
+    }
+    if (r && r.dist > 150) this.toast(`Descente : ${formatDistance(r.dist)} en ${formatTime(r.time)} · vitesse max ${Math.round(r.maxSpeed * 3.6)} km/h`);
+  }
+
+  private toast(msg: string, big = false): void {
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.toggle('big', big);
+    this.toastEl.hidden = false;
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => (this.toastEl.hidden = true), big ? 5000 : 3500);
+  }
+
   // ---------- Remontées ----------
 
   private liftLabel(l: LiftLine): string {
@@ -530,6 +930,7 @@ export class GameView {
   private board(): void {
     if (this.ride || this.nearLift < 0 || !this.skier) return;
     const l = this.lines[this.nearLift];
+    this.endRun();
     this.ride = { lift: this.nearLift, s: 0 };
     this.root.classList.add('riding');
     this.nearLift = -1;
@@ -562,6 +963,7 @@ export class GameView {
     this.model.setSeated(false);
     this.model.root.visible = true;
     this.skier = { ...startSkier(x, y, downhill(ground, x, y, 8), ground), speed: 1 };
+    this.run = { time: 0, dist: 0, maxSpeed: 0 };
     this.steer = 0;
     this.placeCamera(true);
   }
@@ -600,7 +1002,7 @@ export class GameView {
   }
 
   /** Pour les essais automatiques. */
-  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number; lifts: { name: string; type: string; bottom: number[] }[]; ride?: Ride; near: number } {
+  debugState(): { playing: boolean; skier?: Skier; departures: number; cells?: number; lifts: { name: string; type: string; bottom: number[] }[]; ride?: Ride; near: number; progress: Progress; challenges: number; chrono?: { key: string; t: number } } {
     return {
       playing: this.playing,
       skier: this.skier,
@@ -609,6 +1011,9 @@ export class GameView {
       lifts: this.lines.map((l) => ({ name: l.name, type: l.type, bottom: l.pts[0] })),
       ride: this.ride,
       near: this.nearLift,
+      progress: this.progress,
+      challenges: this.chList.length,
+      chrono: this.chrono ? { key: this.chrono.c.key, t: this.chrono.t } : undefined,
     };
   }
 }

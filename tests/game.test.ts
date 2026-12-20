@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { advanceRide, arrival, boardable, cableAt, carriersAt, liftLines, liftSpec } from '../src/game/lifts';
-import { downhill, SKI, startSkier, step, type Ground, type Input, type Skier, type Surface } from '../src/game/physics';
+import { challenges, Discovery, discoverable, formatDistance, formatTime, medalFor, newAchievements, parseProgress, pisteKey, statsOf } from '../src/game/progress';
+import { downhill, SKI, SNOWBOARD, startSkier, step, type Ground, type Input, type Skier, type Surface } from '../src/game/physics';
 import {
   cellSize,
   departures,
@@ -275,5 +276,86 @@ describe('jeu : remontées', () => {
     expect(liftSpec('t_bar').type).toBe('tbar');
     expect(liftSpec('magic_carpet').type).toBe('carpet');
     expect(liftSpec('chair_lift').height).toBeGreaterThan(liftSpec('drag_lift').height);
+  });
+});
+
+describe('jeu : découverte, défis, exploits', () => {
+  it('une piste est découverte après une centaine de mètres', () => {
+    const d = new Discovery(new Set(['bleue|lac']));
+    expect(d.add('bleue|lac', 500)).toBeUndefined();
+    expect(d.add('', 500)).toBeUndefined();
+    expect(d.add('rouge|record', 50)).toBeUndefined();
+    expect(d.add('rouge|record', 40)).toBe('rouge|record');
+    expect(d.add('rouge|record', 40)).toBeUndefined();
+    expect(pisteKey({ name: 'Les Marmottes', kind: 'bleue' })).toBe(pisteKey({ name: 'les marmottes', kind: 'bleue' }));
+    expect(pisteKey({ name: '', kind: 'bleue' })).toBe('');
+  });
+
+  it('les pistes à découvrir : nommées, une fois, sans les espaces ludiques', () => {
+    const list = discoverable([
+      { name: 'Lac', kind: 'bleue' },
+      { name: 'lac', kind: 'bleue' },
+      { name: '', kind: 'rouge' },
+      { name: 'Luge', kind: 'fun:luge' },
+      { name: 'Record', kind: 'rouge' },
+    ]);
+    expect(list.map((x) => x.name)).toEqual(['Lac', 'Record']);
+  });
+
+  it('défis : du haut en bas des pistes assez longues, médailles selon le temps', () => {
+    const frame = new Frame(0.58, 42.76);
+    const ll = (x: number, y: number) => frame.toLngLat(x, y);
+    const w = emptyWorld(frame, [-600, -600, 600, 600], 4);
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 2000 - r * 2;
+    const src: GameSource = {
+      area: [...ll(-600, -600), ...ll(600, 600)] as [number, number, number, number],
+      pistes: [
+        { name: 'Longue', kind: 'rouge', areas: [], lines: [[ll(0, 400), ll(0, -400)]] },
+        { name: 'Courte', kind: 'verte', areas: [], lines: [[ll(200, 10), ll(200, -10)]] },
+      ],
+      lifts: [],
+      forests: [],
+    };
+    paintWorld(w, src);
+    const list = challenges(w, src);
+    expect(list.map((c) => c.name)).toEqual(['Longue']);
+    const c = list[0];
+    expect(c.start[1]).toBeGreaterThan(c.finish[1]);
+    expect(c.drop).toBeGreaterThan(300);
+    expect(c.medals[0]).toBeLessThan(c.medals[1]);
+    expect(c.medals[1]).toBeLessThan(c.medals[2]);
+    expect(medalFor(c.medals[0] - 1, c)).toBe('or');
+    expect(medalFor(c.medals[2], c)).toBe('bronze');
+    expect(medalFor(c.medals[2] + 1, c)).toBe('');
+  });
+
+  it('exploits et enregistrement', () => {
+    const p = parseProgress(JSON.stringify({ found: ['verte|a', 'bleue|b', 'rouge|c', 'noire|d', 42], best: { x: 12, y: -1 }, distance: 12000, maxSpeed: 25, maxAir: 1.2 }));
+    expect(p.found).toEqual(['verte|a', 'bleue|b', 'rouge|c', 'noire|d']);
+    expect(p.best).toEqual({ x: 12 });
+    const all = ['verte|a', 'bleue|b', 'rouge|c', 'noire|d'].map((key) => ({ key, kind: key.split('|')[0] }));
+    const fresh = newAchievements(p, statsOf(p, all, []));
+    expect(fresh).toEqual(expect.arrayContaining(['first', 'colors', 'half', 'all', 'speed', 'air', 'ten-km']));
+    expect(fresh).not.toContain('ten');
+    expect(newAchievements(p, statsOf(p, all, []))).toEqual([]);
+    expect(parseProgress('pas du json').found).toEqual([]);
+  });
+
+  it('le snowboard va moins vite sur piste mais mieux dans la poudreuse', () => {
+    const g = (surface: Surface) => slopeGround(0.3, surface);
+    const v = (surface: Surface, gear = SKI) => {
+      let s = startSkier(0, 0, south, g(surface));
+      for (let t = 0; t < 30; t += 1 / 60) s = step(s, none, 1 / 60, g(surface), gear);
+      return s.speed;
+    };
+    expect(v('piste', SNOWBOARD)).toBeLessThan(v('piste'));
+    expect(v('snow', SNOWBOARD)).toBeGreaterThan(v('snow'));
+  });
+
+  it('temps et distances lisibles', () => {
+    expect(formatTime(42.66)).toBe('42,7 s');
+    expect(formatTime(65.3)).toBe('1:05,3');
+    expect(formatDistance(850.2)).toBe('850 m');
+    expect(formatDistance(2400)).toBe('2,4 km');
   });
 });

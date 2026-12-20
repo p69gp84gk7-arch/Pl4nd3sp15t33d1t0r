@@ -81,9 +81,25 @@ importées d'un KMZ Google Earth ; sinon une bande d'une trentaine de mètres au
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
 
-À venir : le choix entre skis et snowboard
-et de la tenue, les pistes découvertes et le pourcentage du domaine parcouru, les descentes
-chronométrées et des défis.
+Le menu du jeu a quatre onglets :
+
+- **Départs** : la liste des départs ci-dessus.
+- **Défis** : une descente chronométrée par piste nommée (assez longue), du haut jusqu'au
+  bas de la piste. Une banderole rouge marque l'arrivée, le chrono part au premier mouvement.
+  Médailles d'**or**, d'**argent** et de **bronze** selon le temps (calculé d'après la longueur
+  de la piste), et le meilleur temps est gardé.
+- **Découverte** : une piste est **découverte** quand on y a skié une centaine de mètres
+  (un message s'affiche). L'onglet montre le nombre de pistes découvertes, le **pourcentage du
+  domaine**, la liste des pistes (cochées ou non), la distance skiée, la vitesse maximale, le
+  plus long saut, et des **exploits** à réussir (toutes les couleurs, la moitié du domaine,
+  80 km/h, un saut d'une seconde, 10 km skiés, une médaille d'or…). Un bouton efface tout.
+- **Équipement** : **skis** ou **snowboard** (le snowboard va un peu moins vite sur piste
+  damée mais mieux dans la poudreuse, et tourne plus large), et les couleurs de la **veste**,
+  du **pantalon**, du **casque** et des **skis** (ou de la planche).
+
+À la fin d'une descente (quand on prend une remontée), un petit bilan s'affiche : distance,
+temps, vitesse maximale. La tenue et la progression sont gardées dans l'appareil (une
+progression par domaine).
 
 ## Éditeur : pistes retirées du plan et ski de randonnée
 
@@ -830,6 +846,7 @@ src/
     physics.ts       la glisse (pente, frottement de la neige, air, virages, sauts)
     world.ts         le domaine : altitudes, pistes, forêt, remontées, départs
     lifts.ts         les remontées qui tournent (câble, sièges, trajet du skieur)
+    progress.ts      pistes découvertes, défis chronométrés, médailles, exploits
     terrainLoad.ts   relief et hauteur des arbres de l'IGN sur la grille du jeu
     scene.ts         le décor 3D (relief, pistes, sapins, remontées) et le skieur
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage
