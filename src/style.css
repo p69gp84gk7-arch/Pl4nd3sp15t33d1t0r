@@ -3381,6 +3381,14 @@ body.mode-game #map {
   gap: 10px;
   pointer-events: none;
 }
+.game-note {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff4e5;
+  color: #6b4100;
+  font-size: 13px;
+}
 .game-minimap {
   position: absolute;
   left: 10px;

@@ -384,6 +384,22 @@ describe('jeu : le domaine', () => {
     expect(east.every((p) => !p.right)).toBe(true);
   });
 
+  it('une zone hors-piste du KMZ reste en neige non damée', () => {
+    const src: GameSource = {
+      area: [...ll(-500, -500), ...ll(500, 500)] as [number, number, number, number],
+      pistes: [
+        { name: 'Bleue', kind: 'bleue', areas: [square(-100, -200, 0, 200)], lines: [] },
+        { name: 'Vallon', kind: 'horspiste', areas: [square(100, -200, 200, 200)], lines: [] },
+      ],
+      lifts: [],
+      forests: [],
+    };
+    const w = emptyWorld(frame, [-480, -480, 480, 480], 4);
+    paintWorld(w, src);
+    expect(pisteAt(w, -50, 0)?.name).toBe('Bleue');
+    expect(pisteAt(w, 150, 0)).toBeFalsy();
+  });
+
   it('les bordures ne se croisent pas : seul le bord du domaine skiable est dessiné', () => {
     // Deux pistes qui se chevauchent (une bleue, une rouge qui empiète dessus).
     const src: GameSource = {
