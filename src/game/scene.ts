@@ -32,8 +32,9 @@ const mix = (a: [number, number, number], b: [number, number, number], t: number
   a[2] + (b[2] - a[2]) * t,
 ];
 
-const GROOMED_RGB: [number, number, number] = [250, 252, 255];
-const POWDER_RGB: [number, number, number] = [236, 242, 250];
+const GROOMED_RGB: [number, number, number] = [253, 254, 255];
+/** Neige non damée, un peu plus grise et bleutée : le bord de la piste se voit. */
+const POWDER_RGB: [number, number, number] = [221, 229, 241];
 const FOREST_RGB: [number, number, number] = [214, 224, 220];
 const ROCK_RGB: [number, number, number] = [128, 124, 120];
 
@@ -59,11 +60,13 @@ export function groundTexture(w: World): THREE.DataTexture {
         const steep = Math.hypot(h[r * cols + c1] - h[i], h[r1 * cols + c] - h[i]) / cell;
         col = steep > 1.1 ? ROCK_RGB : steep > 0.85 ? mix(POWDER_RGB, ROCK_RGB, (steep - 0.85) / 0.25) : POWDER_RGB;
       }
-      const n = rand() * (surf[i] === PISTE ? 3 : 7);
+      const groomed = surf[i] === PISTE && piste[i] !== 0;
+      const n = rand() * (groomed ? 2 : 12);
       data[i * 4] = Math.max(0, Math.min(255, col[0] + n));
       data[i * 4 + 1] = Math.max(0, Math.min(255, col[1] + n));
       data[i * 4 + 2] = Math.max(0, Math.min(255, col[2] + n));
-      data[i * 4 + 3] = 255;
+      // Canal alpha : 255 sur la piste damée, 0 ailleurs (le relief s'en sert pour le grain).
+      data[i * 4 + 3] = groomed ? 255 : 0;
     }
   const tex = new THREE.DataTexture(data, cols, rows, THREE.RGBAFormat);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -147,15 +150,33 @@ export function polePositions(w: World, maxPoles = 6000): { x: number; y: number
 export function buildPoles(w: World, step: number, maxPoles = 6000): THREE.Group {
   const group = new THREE.Group();
   const poles = polePositions(w, maxPoles);
+  group.userData = { count: poles.length, max: maxPoles };
   if (!poles.length) return group;
   const H = 1.8;
   // Le piquet (à la couleur de la piste) et, à droite, son haut orange fluo.
-  const body = new THREE.CylinderGeometry(0.022, 0.026, H, 6).translate(0, H / 2, 0);
-  const cap = new THREE.CylinderGeometry(0.03, 0.03, 0.32, 6).translate(0, H - 0.2, 0);
+  const body = new THREE.CylinderGeometry(0.035, 0.04, H, 6).translate(0, H / 2, 0);
+  const cap = new THREE.CylinderGeometry(0.045, 0.045, 0.35, 6).translate(0, H - 0.2, 0);
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0 });
   const mesh = new THREE.InstancedMesh(body, mat, poles.length);
   const rights = poles.filter((p) => p.right);
-  const caps = new THREE.InstancedMesh(cap, new THREE.MeshStandardMaterial({ color: '#ff6a00', emissive: '#ff3d00', emissiveIntensity: 0.35, roughness: 0.5 }), Math.max(1, rights.length));
+  const capMat = new THREE.MeshStandardMaterial({ color: '#ff6a00', emissive: '#ff3d00', emissiveIntensity: 0.35, roughness: 0.5 });
+  // De loin, un jalon de 4 cm deviendrait plus fin qu'un pixel et disparaîtrait : on l'épaissit
+  // (et on l'allonge un peu) avec la distance, pour que le balisage reste lisible.
+  for (const m of [mat, capMat])
+    m.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          vec3 foot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          float d = distance(foot, cameraPosition);
+          float k = clamp(d / 18.0, 1.0, 10.0);
+          transformed.xz *= k;
+          transformed.y *= mix(1.0, 1.6, clamp((d - 30.0) / 400.0, 0.0, 1.0));
+        }`,
+      );
+    };
+  const caps = new THREE.InstancedMesh(cap, capMat, Math.max(1, rights.length));
   caps.count = rights.length;
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -297,10 +318,16 @@ export function snowMaterial(map: THREE.Texture): THREE.MeshLambertMaterial {
         '#include <map_fragment>',
         `#include <map_fragment>
         {
+          // Damée (alpha 1) : neige lisse et claire.
+          // Hors piste (alpha 0) : neige bosselée, plus marquée. La limite des deux est le bord.
+          float groomed = smoothstep(0.25, 0.75, diffuseColor.a);
+          diffuseColor.a = 1.0;
           float dist = length(vSnowPos - cameraPosition);
-          float near = 1.0 - smoothstep(60.0, 450.0, dist);
+          float near = 1.0 - smoothstep(60.0, 500.0, dist);
           float g = texture2D(detailMap, vSnowPos.xz / 9.0).r * 0.6 + texture2D(detailMap, vSnowPos.xz / 41.0).r * 0.4;
-          diffuseColor.rgb *= mix(1.0, 0.9 + g * 0.17, near);
+          float bumps = texture2D(detailMap, vSnowPos.xz / 5.0).r;
+          float rough = mix(0.8 + bumps * 0.22, 0.98 + g * 0.04, groomed);
+          diffuseColor.rgb *= mix(1.0, rough, near);
         }`,
       );
   };
