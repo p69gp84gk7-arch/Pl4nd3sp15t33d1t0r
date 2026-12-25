@@ -34,7 +34,7 @@ const mix = (a: [number, number, number], b: [number, number, number], t: number
 
 const GROOMED_RGB: [number, number, number] = [253, 254, 255];
 /** Neige non damée, un peu plus grise et bleutée : le bord de la piste se voit. */
-const POWDER_RGB: [number, number, number] = [221, 229, 241];
+const POWDER_RGB: [number, number, number] = [242, 246, 252];
 const FOREST_RGB: [number, number, number] = [214, 224, 220];
 const ROCK_RGB: [number, number, number] = [128, 124, 120];
 
@@ -310,24 +310,40 @@ export function snowMaterial(map: THREE.Texture): THREE.MeshLambertMaterial {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.detailMap = { value: detail };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSnowPos;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSnowPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSnowPos;\nvarying vec3 vSnowNormal;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSnowPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvSnowNormal = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D detailMap;\nvarying vec3 vSnowPos;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D detailMap;\nvarying vec3 vSnowPos;\nvarying vec3 vSnowNormal;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         {
-          // Damée (alpha 1) : neige lisse et claire.
-          // Hors piste (alpha 0) : neige bosselée, plus marquée. La limite des deux est le bord.
-          float groomed = smoothstep(0.25, 0.75, diffuseColor.a);
+          // alpha 1 : piste damée ; alpha 0 : neige non damée. Entre les deux : le bord.
+          float a = diffuseColor.a;
+          float groomed = smoothstep(0.3, 0.7, a);
           diffuseColor.a = 1.0;
           float dist = length(vSnowPos - cameraPosition);
-          float near = 1.0 - smoothstep(60.0, 500.0, dist);
+          float near = 1.0 - smoothstep(80.0, 600.0, dist);
           float g = texture2D(detailMap, vSnowPos.xz / 9.0).r * 0.6 + texture2D(detailMap, vSnowPos.xz / 41.0).r * 0.4;
           float bumps = texture2D(detailMap, vSnowPos.xz / 5.0).r;
-          float rough = mix(0.8 + bumps * 0.22, 0.98 + g * 0.04, groomed);
-          diffuseColor.rgb *= mix(1.0, rough, near);
+          // Hors piste : neige bosselée, un peu bleutée dans les creux.
+          vec3 powder = vec3(0.84, 0.89, 0.97) * (0.8 + bumps * 0.24);
+          // Piste damée : les rainures du dameur, dans le sens de la pente, par bandes de
+          // la largeur d'une fraise (environ 6 m), avec un léger joint entre deux passages.
+          vec2 fall = vSnowNormal.xz;
+          float steep = length(fall);
+          vec2 dir = steep > 1e-4 ? fall / steep : vec2(0.0, 1.0);
+          float across = dot(vSnowPos.xz, vec2(-dir.y, dir.x));
+          float ridges = 0.5 + 0.5 * sin(across * 6.2832 / 0.12);
+          float pass = smoothstep(0.0, 0.25, abs(fract(across / 6.0) - 0.5) * 2.0);
+          float cord = mix(1.0, 0.95 + ridges * 0.05, (1.0 - smoothstep(5.0, 22.0, dist)) * smoothstep(0.02, 0.12, steep));
+          cord *= mix(0.965, 1.0, pass * 0.7 + 0.3 * (1.0 - smoothstep(20.0, 160.0, dist)));
+          vec3 groomedCol = vec3(1.0, 1.0, 1.0) * (0.97 + g * 0.04) * cord;
+          vec3 snow = mix(powder, groomedCol, groomed);
+          // Le bourrelet au bord de la piste : une ligne d'ombre douce là où s'arrête le dameur.
+          float edge = 1.0 - abs(a * 2.0 - 1.0);
+          snow *= mix(vec3(1.0), vec3(0.74, 0.8, 0.9), smoothstep(0.3, 0.85, edge));
+          diffuseColor.rgb *= mix(vec3(1.0), snow, max(near, 0.55));
         }`,
       );
   };
@@ -936,10 +952,10 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
 /** Hauteur des hanches du skieur debout (m). */
-const HIP = 0.85;
+const HIP = 0.95;
 /** Longueur de la cuisse et du tibia (m). */
-const THIGH = 0.41;
-const SHIN = 0.4;
+const THIGH = 0.45;
+const SHIN = 0.43;
 /** Hauteur de la cheville au-dessus de la semelle (m). */
 const ANKLE = 0.12;
 
@@ -1049,24 +1065,41 @@ export class SkierModel {
         this.feet.add(ski, sole, tip1, tip2, tail, plate, toe, heel);
       }
 
-    // --- Jambes : hanche, cuisse, genou, tibia, chaussure ---
+    // --- Jambes : hanche, cuisse, genou, tibia, chaussure (proportions d'un adulte de 1,78 m) ---
     this.body.rotation.y = look.board ? Math.PI / 2.3 : 0;
-    const legX = look.board ? 0.2 : 0.12;
+    const legX = look.board ? 0.16 : 0.1;
+    // Le bassin, dans le pantalon, relie les deux jambes.
+    const pelvis = new THREE.Mesh(
+      lathe([[0.0, -0.1], [0.12, -0.1], [0.155, -0.04], [0.165, 0.03], [0.155, 0.1], [0.0, 0.1]], 16),
+      pants,
+    );
+    pelvis.scale.set(1, 1, 0.72);
+    pelvis.position.set(0, HIP, 0.01);
+    this.body.add(pelvis);
     for (const sx of [-legX, legX]) {
       const hip = new THREE.Group();
-      hip.position.set(sx * (look.board ? 0.75 : 1), HIP, 0.02);
-      const thigh = limb(0.085, 0.07, THIGH, pants);
+      hip.position.set(sx, HIP - 0.04, 0.01);
+      // Cuisse forte en haut, genou plus fin ; mollet galbé.
+      const thigh = new THREE.Mesh(lathe([[0.0, 0.02], [0.088, 0.0], [0.084, -0.15], [0.07, -0.33], [0.058, -THIGH], [0.0, -THIGH - 0.03]], 12), pants);
       const knee = new THREE.Group();
       knee.position.set(0, -THIGH, 0);
-      const shin = limb(0.07, 0.06, SHIN, pants);
-      // La chaussure : coque, collier, semelle.
-      const shell = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.3), boots);
-      shell.position.set(0, -SHIN - 0.02, -0.04);
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.07, 0.17, 10), bootCuff);
-      cuff.position.set(0, -SHIN + 0.1, 0);
-      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.02, 0.06), steel);
-      buckle.position.set(0, -SHIN + 0.02, -0.12);
-      knee.add(shin, cuff, shell, buckle);
+      const shin = new THREE.Mesh(lathe([[0.0, 0.03], [0.058, 0.0], [0.064, -0.12], [0.056, -0.26], [0.05, -SHIN + 0.08], [0.0, -SHIN + 0.06]], 12), pants);
+      // La chaussure : coque haute, collier, boucles, semelle.
+      const shell = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.13, 0.31), boots);
+      shell.position.set(0, -SHIN - 0.06, -0.035);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.068, 0.22, 12), bootCuff);
+      cuff.position.set(0, -SHIN + 0.04, 0.005);
+      const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.2, 0.03), boots);
+      tongue.position.set(0, -SHIN + 0.0, -0.075);
+      tongue.rotation.x = -0.15;
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 0.32), base);
+      sole.position.set(0, -SHIN - 0.13, -0.035);
+      knee.add(shin, cuff, tongue, shell, sole);
+      for (const by of [-0.02, 0.06]) {
+        const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.012, 0.05), steel);
+        buckle.position.set(0, -SHIN + by, -0.06);
+        knee.add(buckle);
+      }
       thigh.add(knee);
       hip.add(thigh);
       this.hips.push(hip);
@@ -1074,63 +1107,71 @@ export class SkierModel {
       this.body.add(hip);
     }
 
-    // --- Haut du corps ---
+    // --- Haut du corps : buste galbé (hanches, taille, poitrine, épaules), cou, tête ---
     this.upper.position.set(0, HIP, 0);
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.3, 6, 14), jacket);
-    torso.scale.set(1.05, 1, 0.78);
-    torso.position.set(0, 0.3, 0);
-    // Bas de veste plus sombre, ceinture, fermeture éclair et col montant.
-    const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.18, 0.12, 14), jacketDark);
-    hem.scale.set(1.02, 1, 0.8);
-    hem.position.set(0, 0.08, 0);
-    const zip = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.42, 0.01), jacketDark);
-    zip.position.set(0, 0.32, -0.145);
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.1, 12), jacketDark);
+    const torso = new THREE.Mesh(
+      lathe([[0.0, -0.02], [0.15, -0.02], [0.162, 0.06], [0.15, 0.16], [0.152, 0.26], [0.172, 0.36], [0.185, 0.44], [0.178, 0.51], [0.13, 0.565], [0.07, 0.595], [0.0, 0.6]], 20),
+      jacket,
+    );
+    torso.scale.set(1, 1, 0.66);
+    // Bas de veste plus sombre, fermeture éclair et col montant.
+    const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.158, 0.07, 18, 1, true), jacketDark);
+    hem.scale.set(1, 1, 0.68);
+    hem.position.set(0, 0.02, 0);
+    const zip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.5, 0.012), jacketDark);
+    zip.position.set(0, 0.3, -0.118);
+    const panel = new THREE.Mesh(new THREE.CylinderGeometry(0.181, 0.176, 0.05, 20, 1, true), jacketDark);
+    panel.scale.set(1, 1, 0.67);
+    panel.position.set(0, 0.4, 0);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.09, 14), jacketDark);
     collar.position.set(0, 0.6, 0);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 8), skin);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.06, 10), skin);
     neck.position.set(0, 0.66, 0);
-    // Tête, casque (coque et visière), masque (cadre, verre miroir, sangle).
+    // Tête, casque (coque), masque (verre miroir, cadre, sangle).
     const head = new THREE.Group();
-    head.position.set(0, 0.79, -0.02);
-    const face = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), skin);
-    face.scale.set(0.95, 1.08, 1);
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.128, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), shiny(look.helmet, 0.25, 0.05));
-    shell.position.set(0, 0.02, 0.012);
+    head.position.set(0, 0.76, -0.01);
+    const face = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 12), skin);
+    face.scale.set(0.92, 1.12, 1);
+    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), skin);
+    chin.position.set(0, -0.06, -0.035);
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.118, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.47), shiny(look.helmet, 0.25, 0.05));
+    shell.position.set(0, 0.025, 0.01);
+    shell.scale.set(0.95, 1, 1.08);
     // Le masque : verre miroir orangé sur le devant, sangle qui fait le tour par l'arrière.
     const lens = new THREE.Mesh(
-      new THREE.SphereGeometry(0.118, 18, 6, Math.PI * 1.2, Math.PI * 0.6, Math.PI * 0.42, Math.PI * 0.17),
+      new THREE.SphereGeometry(0.104, 18, 6, Math.PI * 1.2, Math.PI * 0.6, Math.PI * 0.42, Math.PI * 0.17),
       new THREE.MeshStandardMaterial({ color: '#ff8a1a', roughness: 0.08, metalness: 0.9, emissive: '#5a2200', emissiveIntensity: 0.3, side: THREE.DoubleSide }),
     );
     const rim = new THREE.Mesh(
-      new THREE.SphereGeometry(0.114, 18, 6, Math.PI * 1.17, Math.PI * 0.66, Math.PI * 0.39, Math.PI * 0.23),
+      new THREE.SphereGeometry(0.1, 18, 6, Math.PI * 1.17, Math.PI * 0.66, Math.PI * 0.39, Math.PI * 0.23),
       shiny('#1a1d21', 0.5),
     );
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.016, 4, 20, Math.PI).rotateX(Math.PI / 2), shiny('#1a1d21', 0.6));
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.014, 4, 20, Math.PI).rotateX(Math.PI / 2), shiny('#1a1d21', 0.6));
     strap.position.set(0, -0.005, 0);
-    head.add(face, shell, strap, rim, lens);
-    this.upper.add(torso, hem, zip, collar, neck, head);
+    head.add(face, chin, shell, strap, rim, lens);
+    this.upper.add(torso, hem, panel, zip, collar, neck, head);
     // Bras : épaule, bras, coude, avant-bras, gant (et bâton).
     for (const sx of [-1, 1]) {
       const shoulder = new THREE.Group();
-      shoulder.position.set(sx * 0.21, 0.5, 0);
-      const arm = limb(0.06, 0.052, 0.28, jacket);
+      shoulder.position.set(sx * 0.195, 0.5, 0);
+      const arm = limb(0.058, 0.048, 0.3, jacket);
       const elbow = new THREE.Group();
-      elbow.position.set(0, -0.28, 0);
-      const fore = limb(0.052, 0.045, 0.25, jacket);
+      elbow.position.set(0, -0.3, 0);
+      const fore = limb(0.048, 0.04, 0.26, jacket);
       const cuffW = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 10), gloves);
-      cuffW.position.set(0, -0.24, 0);
+      cuffW.position.set(0, -0.25, 0);
       const glove = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), gloves);
       glove.scale.set(0.9, 1.25, 0.95);
-      glove.position.set(0, -0.3, 0);
+      glove.position.set(0, -0.31, 0);
       elbow.add(fore, cuffW, glove);
       if (!look.board) {
         // Le bâton, tenu dans le gant, pointe vers l'arrière et le bas.
         const pole = new THREE.Group();
-        pole.position.set(0, -0.3, 0);
+        pole.position.set(0, -0.31, 0);
         pole.rotation.x = -1.55;
         const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.018, 0.14, 8).translate(0, 0.02, 0), base);
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.006, 1.12, 6).translate(0, -0.56, 0), steel);
-        const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.01, 10).translate(0, -1.02, 0), base);
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.006, 1.2, 6).translate(0, -0.6, 0), steel);
+        const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.01, 10).translate(0, -1.1, 0), base);
         pole.add(grip, shaft, basket);
         elbow.add(pole);
       }
@@ -1225,7 +1266,7 @@ export class SkierModel {
     this.edge.rotation.z = -lean * 0.5;
     if (!this.seated) {
       // On plie les genoux (pas le dos) : les hanches descendent jusqu'à 0,4 m en boule.
-      const drop = 0.06 + crouch * 0.36;
+      const drop = 0.05 + crouch * 0.34;
       this.body.position.y = -drop;
       this.legs(drop);
       this.upper.position.y = HIP;

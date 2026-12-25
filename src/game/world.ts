@@ -284,6 +284,9 @@ export const TREE_MIN = 3;
  * Remplit le sol de la grille d'après le plan : pistes (zones d'abord, puis bandes autour des
  * tracés là où il n'y a pas de zone), forêts du plan et arbres mesurés, remontées.
  */
+/** Pistes qui ne sont pas damées (itinéraires hors-piste, randonnée). */
+const UNGROOMED = new Set(['horspiste', 'rando']);
+
 export function paintWorld(w: World, src: GameSource): void {
   const { frame } = w;
   const local = (ring: Position[]) => ring.map((p) => frame.toLocal(p[0], p[1]));
@@ -296,6 +299,8 @@ export function paintWorld(w: World, src: GameSource): void {
   for (const poly of src.forests) fillPolygon(w, poly.map(local), (i) => (w.surf[i] = FOREST));
   // Les zones de pistes (vraies bordures), puis les tracés seuls.
   src.pistes.forEach((p, n) => {
+    // Un itinéraire hors-piste n'est pas damé.
+    if (UNGROOMED.has(p.kind)) return;
     for (const poly of p.areas) for (const ring of poly) if (ring.length > 2) w.borders.push({ piste: n + 1, ring: local(ring) });
     for (const poly of p.areas)
       fillPolygon(w, poly.map(local), (i) => {
@@ -309,7 +314,7 @@ export function paintWorld(w: World, src: GameSource): void {
   for (let i = 0; i < zoned.length; i++) zoned[i] = w.piste[i] ? 1 : 0;
   const anyZone = src.pistes.some((p) => p.areas.length);
   src.pistes.forEach((p, n) => {
-    if (p.areas.length || anyZone) return;
+    if (p.areas.length || anyZone || UNGROOMED.has(p.kind)) return;
     for (const line of p.lines) {
       if (line.length < 2) continue;
       for (const side of [-1, 1]) w.borders.push({ piste: n + 1, ring: offsetLine(local(line), LINE_PISTE_HALF * side), open: true });

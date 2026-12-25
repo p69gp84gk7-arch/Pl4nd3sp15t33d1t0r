@@ -57,9 +57,14 @@ de l'IGN), entre les **vraies bordures des pistes** (les zones de pistes du plan
 importées d'un KMZ Google Earth). Dès que le plan a des zones de pistes, seules ces zones
 comptent : une piste qui n'a qu'un tracé (sans zone) n'est pas dessinée dans le jeu, pour ne pas
 ajouter de lignes en travers. Si le plan n'a aucune zone, chaque piste prend une bande d'une
-trentaine de mètres autour de son tracé. Les pistes sont en neige damée, lisse et bien blanche ;
-autour, la neige non damée est bosselée et un peu plus grise : le **bord de la piste se voit**
-sur la neige. Elles sont aussi **balisées par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
+trentaine de mètres autour de son tracé. Toutes les zones de pistes du KMZ sont en **neige
+damée** : bien blanche, avec de près les fines rainures laissées par la dameuse dans le sens de
+la pente et les bandes de ses passages. Les zones marquées hors-piste ou randonnée restent en
+neige non damée. Autour des pistes, la neige non damée est bosselée et un peu bleutée, et une
+**bande bleu-gris** (le bourrelet laissé par la dameuse) marque le **bord de la piste**.
+Si le plan n'a encore aucune zone de piste, le menu du jeu le signale et explique comment
+importer le KMZ des pistes dans l'Éditeur (bouton Importer) : sans ces zones, il n'y a ni bord
+de piste ni jalons. Elles sont aussi **balisées par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
 25 m juste à l'extérieur du bord ; ceux du bord droit (en descendant) ont le haut **orange
 fluo**. De loin, les jalons sont dessinés plus épais pour rester visibles. Seul le bord du
 domaine skiable est jalonné : jamais de jalon au milieu d'une piste, ni
@@ -95,8 +100,10 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Bâtiments** : ceux de l'Éditeur, comme dans sa vue 3D (même contour, même hauteur, 8 m si
   elle n'est pas notée, mêmes murs clairs), avec un toit enneigé. On ne passe pas au travers, et
   il n'y a pas de sapins dedans.
-- **Le skieur** : casque et masque, veste, gants, pantalon, chaussures, skis à spatule relevée
-  avec leurs fixations, bâtons à rondelle. Il **plie vraiment les genoux**, met les skis **sur
+- **Le skieur** : proportions d'un adulte d'environ 1,75 m (jambes longues, bassin, taille
+  et épaules dessinés, tête à la bonne taille), casque et masque avec sa sangle, veste avec
+  col et fermeture, gants, pantalon, chaussures à boucles, skis à spatule relevée avec leurs
+  fixations, bâtons à rondelle. Il **plie vraiment les genoux**, met les skis **sur
   la carre** dans les virages et laisse **ses traces dans la neige** derrière lui.
 - **Rendu** : lumière d'un soleil d'hiver avec de vraies **ombres** (skieur, jalons, canons,
   bâtiments, remontées, et sapins sur ordinateur), grain de la neige visible de près, sapins à

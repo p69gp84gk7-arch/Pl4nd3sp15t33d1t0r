@@ -158,6 +158,8 @@ export class GameView {
   private sun = new THREE.DirectionalLight('#fff3e2', 2.4);
   private tracks = new SkiTracks();
   private poles?: THREE.Group;
+  /** Nombre de pistes du plan qui ont leur zone (leurs vraies bordures). */
+  private zones = 0;
   private decor = new THREE.Group();
   private look = loadLook();
   private model = new SkierModel(this.look);
@@ -309,6 +311,7 @@ export class GameView {
         paintWorld(w, src);
         this.world = w;
         this.deps = departures(w, src);
+        this.zones = src.pistes.filter((p) => p.areas.length).length;
         this.loadProgress(w, src);
         this.makeScene(w);
         if (this.skier && !groundOf(w).inside(this.skier.x, this.skier.y)) this.skier = undefined;
@@ -511,6 +514,14 @@ export class GameView {
       ),
       this.world ? el('h3', {}, 'Ski libre : touchez la carte pour partir de n’importe où') : '',
       this.world ? this.freeMap(this.world) : '',
+      this.world && !this.zones
+        ? el(
+            'p',
+            { class: 'game-note' },
+            'Le plan n’a pas encore les zones des pistes : les pistes sont des bandes autour de leur tracé. ',
+            'Pour avoir les vraies bordures et la neige damée, importez le KMZ des pistes dans l’Éditeur (bouton Importer).',
+          )
+        : '',
       lifts.length ? el('h3', {}, 'Partir du haut d’une remontée') : '',
       lifts.length ? el('div', { class: 'game-deps' }, ...lifts) : '',
       pistes.length ? el('h3', {}, 'Partir du haut d’une piste') : '',
@@ -1412,7 +1423,7 @@ export class GameView {
       cannon: this.world?.cannons.find((c) => c.kind === 'snow_cannon'),
       lance: this.world?.cannons.find((c) => c.kind === 'snow_lance'),
       buildings: this.world?.buildings.length ?? 0,
-      poles: { ...this.poles?.userData, cell: this.world?.cell, pieces: this.world ? borderPieces(this.world).length : 0, borders: this.world?.borders.length },
+      poles: { ...this.poles?.userData, zones: this.zones, cell: this.world?.cell, pieces: this.world ? borderPieces(this.world).length : 0, borders: this.world?.borders.length },
       chrono: this.chrono ? { key: this.chrono.c.key, t: this.chrono.t } : undefined,
     };
   }
