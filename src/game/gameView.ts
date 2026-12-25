@@ -1180,7 +1180,7 @@ export class GameView {
       this.drawSkier(w, this.skier, inp);
       const sk = this.skier;
       if (sk.air || sk.fallen || sk.speed < 0.8) this.tracks.lift();
-      else this.tracks.add(w, this.fine.step, sk.x, sk.y, sk.heading, this.look.board, this.sinkAt(w, sk) > 0);
+      else this.tracks.add(w, this.fine.step, sk.x, sk.y, sk.heading, this.look.board, this.sinkAt(w, sk) > 0, this.model.skateSteps());
       if (!this.paused) this.placeCamera(false, dt);
       this.updateHud(w, this.skier);
       this.drawMinimap(w, this.skier, dt);
@@ -1241,6 +1241,7 @@ export class GameView {
         fallen: s.fallen > 0 ? Math.min(1, s.fallen * 3) : 0,
         sink: this.sinkAt(w, s),
         steer: inp.steer,
+        stride: s.stride,
         vz: s.vz,
         airTime: s.airTime,
         toLand: s.air ? timeToLand(s, groundOf(w)) : 0,

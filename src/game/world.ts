@@ -630,21 +630,126 @@ function nearPiste(w: World, x: number, y: number, reach = 120): boolean {
 /** Autour d'une gare : rayon plat, puis rayon où l'on retrouve la pente (m). */
 const YARD = [13, 30];
 
+/** Largeurs (m) : jusqu'à la première, un chemin est mis à plat en travers ; à la seconde, la piste garde son dévers. */
+const PATH_WIDTH = [16, 40];
+const smooth01 = (t: number) => {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u * (3 - 2 * u);
+};
+
+/**
+ * Un chemin (traversée, piste étroite) est une plate-forme taillée dans le versant : plate d'un
+ * bord à l'autre, elle ne penche que dans le sens de la marche. La grille du jeu, plus large que
+ * les détails du LiDAR, mélange cette plate-forme avec le talus et la fait paraître en dévers.
+ * On remet donc chaque tranche en travers d'un chemin à l'altitude de son milieu. Une piste
+ * large garde son vrai dévers.
+ */
+export function levelPaths(w: World): void {
+  const { cols, rows, cell, h, piste } = w;
+  const from = h.slice();
+  /** Part de mise à plat de chaque case (0 à 1). */
+  const level = new Float32Array(h.length);
+  const reach = Math.max(2, Math.round(27 / cell));
+  const far = Math.ceil(PATH_WIDTH[1] / cell) + 1;
+  const yard = w.pistes.findIndex((p) => p.kind === YARD_KIND) + 1;
+  for (let r = reach; r < rows - reach; r++)
+    for (let c = reach; c < cols - reach; c++) {
+      const i = r * cols + c;
+      const id = piste[i];
+      if (!id || id === yard) continue;
+      // Le sens du chemin : là où sa neige s'étire le plus, autour de ce point.
+      let [n, sx, sy, sxx, syy, sxy] = [0, 0, 0, 0, 0, 0];
+      for (let dr = -reach; dr <= reach; dr++)
+        for (let dc = -reach; dc <= reach; dc++) {
+          if (dr * dr + dc * dc > reach * reach || piste[i + dr * cols + dc] !== id) continue;
+          n++;
+          sx += dc;
+          sy += dr;
+          sxx += dc * dc;
+          syy += dr * dr;
+          sxy += dc * dr;
+        }
+      const a = 0.5 * Math.atan2(2 * (sxy / n - (sx * sy) / (n * n)), sxx / n - (sx / n) ** 2 - (syy / n - (sy / n) ** 2));
+      const [ux, uy] = [-Math.sin(a), Math.cos(a)];
+      // La tranche en travers, jusqu'aux deux bords.
+      const ends = [0, 0];
+      for (const k of [0, 1]) {
+        const s = k ? 1 : -1;
+        for (let d = 0.5; d < far; d += 0.5) {
+          const C = Math.round(c + ux * d * s);
+          const R = Math.round(r + uy * d * s);
+          if (C < 1 || R < 1 || C >= cols - 1 || R >= rows - 1 || !piste[R * cols + C]) break;
+          ends[k] = d;
+        }
+      }
+      const wide = (ends[0] + ends[1] + 1) * cell;
+      if (wide >= PATH_WIDTH[1]) continue;
+      const mid = (ends[1] - ends[0]) / 2;
+      const half = wide / cell / 2;
+      let sum = 0;
+      let weight = 0;
+      for (let d = -ends[0]; d <= ends[1]; d += 0.5) {
+        const k = 1.05 - Math.min(1, Math.abs(d - mid) / half);
+        sum += k * bilinear(from, cols, rows, c + ux * d, r + uy * d);
+        weight += k;
+      }
+      const flat = 1 - smooth01((wide - PATH_WIDTH[0]) / (PATH_WIDTH[1] - PATH_WIDTH[0]));
+      // Bande plus large autour d'un tracé : au moins le milieu est plat.
+      const core = (1 - smooth01((Math.abs(mid) * cell - 4) / 6)) * (1 - smooth01((wide - 30) / 10));
+      level[i] = Math.max(flat, core);
+      h[i] = from[i] + (sum / weight - from[i]) * level[i];
+    }
+  // La plate-forme va jusqu'à son bord (la case juste dehors), puis le talus la rejoint.
+  for (const part of [0.9, 0.35]) {
+    const z = h.slice();
+    const was = level.slice();
+    for (let r = 1; r < rows - 1; r++)
+      for (let c = 1; c < cols - 1; c++) {
+        const i = r * cols + c;
+        if (piste[i] || was[i]) continue;
+        let sum = 0;
+        let most = 0;
+        let n = 0;
+        for (let dr = -1; dr <= 1; dr++)
+          for (let dc = -1; dc <= 1; dc++) {
+            const j = i + dr * cols + dc;
+            if (!was[j]) continue;
+            sum += z[j];
+            most = Math.max(most, was[j]);
+            n++;
+          }
+        if (!n) continue;
+        level[i] = most;
+        // Contre une falaise, le talus n'est entaillé que de quelques mètres.
+        h[i] += Math.max(-5, Math.min(5, (sum / n - h[i]) * most * part));
+      }
+  }
+}
+
 /**
  * Le travail de la dameuse sur le relief : les pistes sont lissées (plus de petites bosses) et la
  * neige est aplanie au pied et en haut des remontées, pour que les gares soient posées à plat.
  */
 export function groomRelief(w: World): void {
   const { cols, rows, h } = w;
+  levelPaths(w);
   for (let pass = 0; pass < 3; pass++) {
     const from = h.slice();
     for (let r = 1; r < rows - 1; r++)
       for (let c = 1; c < cols - 1; c++) {
         const i = r * cols + c;
         if (!w.piste[i]) continue;
+        // Seulement avec la neige damée voisine : le talus d'à côté ne doit pas pencher la piste.
         let sum = 0;
-        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) sum += from[i + dr * cols + dc];
-        h[i] = sum / 9;
+        let n = 0;
+        for (let dr = -1; dr <= 1; dr++)
+          for (let dc = -1; dc <= 1; dc++) {
+            const j = i + dr * cols + dc;
+            if (!w.piste[j]) continue;
+            sum += from[j];
+            n++;
+          }
+        h[i] = sum / n;
       }
   }
   for (const l of w.lifts)
