@@ -3,6 +3,7 @@
  * ses statistiques (vitesse, dénivelé, descentes, pistes par couleur, domaine skié),
  * en direct et pour les sorties passées.
  */
+import { isAdmin } from '../auth/space';
 import { button, el } from '../ui/dom';
 import { SubTabs } from '../ui/subTabs';
 import { listSessions, Recorder, type StoredSession } from './recorder';
@@ -239,7 +240,9 @@ export class TrackerPanel {
       'section',
       {},
       el('h2', { class: 'trk-list-only' }, 'Mes sorties'),
-      el('p', { class: 'hint trk-list-only' }, 'Chaque sortie terminée est gardée aussi dans le tableur (onglet « Sorties ») : on la retrouve sur les autres appareils.'),
+      el('p', { class: 'hint trk-list-only' }, isAdmin()
+          ? 'Chaque sortie terminée est gardée aussi dans le tableur (onglet « Sorties ») : on la retrouve sur les autres appareils.'
+          : 'Chaque sortie terminée est aussi enregistrée en ligne, pour la retrouver sur vos autres appareils. La personne qui gère l’application peut la voir ; les autres utilisateurs, non.'),
       this.list,
     );
   }

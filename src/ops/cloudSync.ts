@@ -7,6 +7,7 @@
  * - Elle vient d'un autre appareil : s'il n'a rien changé depuis, il la reprend ; s'il a aussi des
  *   modifications, la plus récente gagne, et l'autre version reste dans les sauvegardes du tableur.
  */
+import { userKey } from '../auth/space';
 import { backupTime, type SheetBackup } from './sheet';
 
 export interface SyncMark {
@@ -29,6 +30,10 @@ export type SyncAction =
 /** Marge pour les horloges et les enregistrements faits juste après une synchronisation. */
 const SLACK = 2000;
 
+/** Sans accès à l'Éditeur, on ne fait que lire : reprendre le plan du tableur quand il a changé. */
+export const readerDecision = (newest: SheetBackup | undefined, localSavedAt: number | undefined, mark: SyncMark | undefined): SyncAction =>
+  newest && (localSavedAt === undefined || newest.id !== mark?.id) ? 'download' : 'none';
+
 export function syncDecision(newest: SheetBackup | undefined, localSavedAt: number | undefined, mark: SyncMark | undefined): SyncAction {
   if (!newest) return localSavedAt ? 'upload' : 'none';
   const changedHere = localSavedAt !== undefined && (!mark || localSavedAt > mark.at + SLACK);
@@ -37,7 +42,7 @@ export function syncDecision(newest: SheetBackup | undefined, localSavedAt: numb
   return backupTime(newest.id) > localSavedAt ? 'upload-then-download' : 'upload';
 }
 
-const KEY = (station: string) => `plan-des-pistes:synchro:${station}`;
+const KEY = (station: string) => userKey(`plan-des-pistes:synchro:${station}`);
 
 export function readMark(station: string): SyncMark | undefined {
   try {

@@ -478,8 +478,13 @@ body.panel-hidden #side {
 }
 
 @media (max-width: 640px) {
-  #tabs button span {
+  #tabs button span,
+  #topbar .domain-chip {
     display: none;
+  }
+  #topbar {
+    gap: 6px;
+    padding: 0 8px;
   }
 }
 
@@ -3663,6 +3668,206 @@ body.mode-perspective #map {
 #topbar button.logout-btn:hover {
   background: rgba(255, 255, 255, 0.2);
 }
+/* Un utilisateur qui n'a qu'une partie : pas de rangée d'onglets. */
+body.one-part #tabs {
+  visibility: hidden;
+}
+
+/* ---------- Utilisateurs (admin) ---------- */
+.users-dialog {
+  width: min(480px, calc(100vw - 20px));
+  max-height: calc(100dvh - 40px);
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  box-shadow: 0 12px 48px rgb(13 39 66 / 0.4);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+.users-dialog::backdrop {
+  background: rgb(13 39 66 / 0.5);
+}
+.users-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 8px 18px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.users-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.users-body {
+  padding: 14px 18px 18px;
+}
+.users-body h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+.users-dialog button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.users-dialog button:disabled {
+  opacity: 0.5;
+}
+.users-dialog button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.users-dialog button.danger {
+  color: #b3261e;
+}
+.users-dialog button.users-close {
+  width: 42px;
+  padding: 0;
+  border: none;
+}
+.users-dialog button.users-add {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.users-dialog button.users-row {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  text-align: left;
+}
+.users-row.off .users-who {
+  opacity: 0.55;
+}
+.users-who {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.users-who small {
+  color: var(--muted);
+}
+.users-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.users-chips > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: #e7f0fc;
+  font-size: 12px;
+}
+.users-chips > .none {
+  background: #f1f3f6;
+}
+.users-form > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+.users-form > label input {
+  padding: 10px;
+  border: 1px solid #c4ced9;
+  border-radius: 9px;
+  /* 16 px au moins : l'iPhone n'agrandit pas la page quand on écrit. */
+  font: inherit;
+  font-size: 16px;
+}
+.users-form fieldset {
+  margin: 0 0 12px;
+  padding: 0;
+  border: none;
+}
+.users-form legend {
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+.users-part {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.users-part:has(:checked) {
+  border-color: var(--accent);
+  background: #f2f7fe;
+}
+.users-part input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.users-part span {
+  display: flex;
+  flex-direction: column;
+}
+.users-part small,
+.users-steps small {
+  color: var(--muted);
+}
+.users-dialog .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.users-dialog .buttons button {
+  flex: 1;
+}
+.users-more {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.users-steps {
+  margin: 0 0 14px;
+  padding-left: 20px;
+}
+.users-steps li {
+  margin-bottom: 10px;
+}
+.users-steps small {
+  display: block;
+  margin-top: 4px;
+}
+.users-card {
+  margin: 10px 0 14px;
+  padding: 12px;
+  border-radius: 9px;
+  background: #f1f5fa;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* Téléphone : les outils de l'aperçu tiennent sur deux lignes, au-dessus de l'image. */
 @media (max-width: 520px) {
   .pano-stage {

@@ -3,6 +3,7 @@
  * une sortie terminée part dès qu'on appuie sur « Terminer », et on la retrouve sur les
  * autres appareils. Une sortie supprimée l'est aussi dans le tableur (et ailleurs ensuite).
  */
+import { userKey } from '../auth/space';
 import { dbGet, dbPut } from '../db';
 import type { SheetTrackRow } from '../ops/sheet';
 import { deleteSession, listSessions, type StoredSession } from './recorder';
@@ -74,7 +75,7 @@ export function trackRow(s: StoredSession): SheetTrackRow {
 
 export function goneTracks(): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(GONE_KEY) ?? '[]') as unknown;
+    const v = JSON.parse(localStorage.getItem(userKey(GONE_KEY)) ?? '[]') as unknown;
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
   } catch {
     return [];
@@ -82,8 +83,8 @@ export function goneTracks(): string[] {
 }
 
 function setGone(ids: string[]): void {
-  if (ids.length) localStorage.setItem(GONE_KEY, JSON.stringify([...new Set(ids)].slice(-500)));
-  else localStorage.removeItem(GONE_KEY);
+  if (ids.length) localStorage.setItem(userKey(GONE_KEY), JSON.stringify([...new Set(ids)].slice(-500)));
+  else localStorage.removeItem(userKey(GONE_KEY));
 }
 
 /** Supprime une sortie sur cet appareil ; elle le sera dans le tableur à la prochaine liaison. */

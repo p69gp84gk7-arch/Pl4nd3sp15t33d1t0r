@@ -5,6 +5,7 @@
  * Commandes : flèches ou Q/D (A/D), ↓ ou S pour freiner, ↑ ou Z/W pour pousser ou se mettre en
  * boule ; sur tablette et téléphone, des boutons à l'écran.
  */
+import { userKey } from '../auth/space';
 import * as THREE from 'three';
 import { el } from '../panorama/panoramaEditor';
 import { icon } from '../ui/glyphs';
@@ -88,7 +89,7 @@ export interface GameOptions {
 }
 
 const LOOK_KEY = 'plan-des-pistes:jeu-tenue';
-const progressKey = (station: string) => `plan-des-pistes:jeu-progres:${station}`;
+const progressKey = (station: string) => userKey(`plan-des-pistes:jeu-progres:${station}`);
 
 /** Couleurs proposées pour la tenue et le matériel. */
 const SWATCHES = ['#d62828', '#f77f00', '#fcbf49', '#2a9d8f', '#1f6fd1', '#7b2cbf', '#e5658f', '#1d2a44', '#2b2b2b', '#f5f5f5'];

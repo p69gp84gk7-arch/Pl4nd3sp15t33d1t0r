@@ -2,7 +2,10 @@
  * Petite mémoire locale du navigateur (IndexedDB) : données téléchargées
  * et projets en cours. Si elle est indisponible, l'app continue sans elle.
  */
-const DB_NAME = 'plan-des-pistes';
+import { userKey } from './auth/space';
+
+/** Une mémoire par utilisateur : les sorties de l'un ne se mélangent pas à celles de l'autre. */
+const dbName = () => userKey('plan-des-pistes');
 const DB_VERSION = 6;
 /** « images » : les photos des vues de la composition (trop lourdes pour le projet lui-même). */
 /** « ops » : l'état d'ouverture des pistes ; « ops-log » : le registre (une ligne par clé). */
@@ -14,7 +17,7 @@ let dbPromise: Promise<IDBDatabase> | undefined;
 
 function openDb(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    const req = indexedDB.open(dbName(), DB_VERSION);
     req.onupgradeneeded = () => {
       for (const name of ['osm-cache', 'projects', 'images', 'ops', 'ops-log', 'tracks', 'relief']) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);

@@ -7,6 +7,7 @@
  */
 import { findStation } from '../stations';
 import { dbGet, dbPrefix, dbPut, dbPutMany } from '../db';
+import { userKey } from '../auth/space';
 import { canWrite, loadSheetConfig, logPayload, saveSheetConfig, type SheetConfig, sheetGet, sheetPost } from './sheet';
 import {
   type Domain,
@@ -90,10 +91,10 @@ export class OpsModel {
   }
 
   get who(): string {
-    return localStorage.getItem(WHO_KEY) ?? '';
+    return localStorage.getItem(userKey(WHO_KEY)) ?? '';
   }
   set who(v: string) {
-    localStorage.setItem(WHO_KEY, v.trim());
+    localStorage.setItem(userKey(WHO_KEY), v.trim());
   }
 
   async open(station: string): Promise<void> {

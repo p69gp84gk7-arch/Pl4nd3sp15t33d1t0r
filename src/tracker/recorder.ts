@@ -5,6 +5,7 @@
  * si la page se recharge, la sortie en cours se retrouve en pause, prête à reprendre.
  * L'écran reste allumé pendant l'enregistrement (sinon le navigateur coupe le GPS).
  */
+import { userKey } from '../auth/space';
 import { dbDelete, dbGet, dbPrefix, dbPut } from '../db';
 import type { TrackPoint, TrackSession } from './track';
 
@@ -93,11 +94,11 @@ export class Recorder {
 
   /** Retrouve une sortie restée en cours (page rechargée) : elle revient en pause. */
   async restore(): Promise<void> {
-    const id = localStorage.getItem(CURRENT_KEY);
+    const id = localStorage.getItem(userKey(CURRENT_KEY));
     if (!id) return;
     const s = await dbGet<StoredSession>('tracks', id);
     if (!s || s.end) {
-      localStorage.removeItem(CURRENT_KEY);
+      localStorage.removeItem(userKey(CURRENT_KEY));
       return;
     }
     this.session = s;
@@ -110,7 +111,7 @@ export class Recorder {
     if (this.state !== 'idle') return;
     const now = Date.now();
     this.session = { id: `${TRACK_PREFIX}${now}`, start: now, points: [], ...(station ? { station } : {}) };
-    localStorage.setItem(CURRENT_KEY, this.session.id);
+    localStorage.setItem(userKey(CURRENT_KEY), this.session.id);
     this.listen();
   }
 
@@ -135,7 +136,7 @@ export class Recorder {
     s.end = s.points[s.points.length - 1]?.t ?? Date.now();
     if (summary) s.summary = summary;
     await this.save();
-    localStorage.removeItem(CURRENT_KEY);
+    localStorage.removeItem(userKey(CURRENT_KEY));
     this.session = undefined;
     this.state = 'idle';
     this.gps = '';
@@ -148,7 +149,7 @@ export class Recorder {
     if (!this.session) return;
     this.unlisten();
     await dbDelete('tracks', this.session.id);
-    localStorage.removeItem(CURRENT_KEY);
+    localStorage.removeItem(userKey(CURRENT_KEY));
     this.session = undefined;
     this.state = 'idle';
     this.gps = '';

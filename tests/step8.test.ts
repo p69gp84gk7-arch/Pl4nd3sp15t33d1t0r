@@ -196,7 +196,9 @@ describe('liaison au tableur : diagnostic en clair', () => {
     expect((await diagnoseSheet(cfg, 'sb', v2 as unknown as typeof fetch)).at(-1)!.text).toMatch(/identifiant admin/);
     const v3 = vi.fn().mockResolvedValueOnce(json({ ok: true, version: 3 })).mockResolvedValueOnce(json({ ok: true, version: 3 }));
     expect((await diagnoseSheet(cfg, 'sb', v3 as unknown as typeof fetch)).at(-1)!.text).toMatch(/toutes les 5 minutes/);
-    const good = vi.fn().mockResolvedValueOnce(json({ ok: true, version: 4 })).mockResolvedValueOnce(json({ ok: true, version: 4 }));
+    const v4 = vi.fn().mockResolvedValueOnce(json({ ok: true, version: 4 })).mockResolvedValueOnce(json({ ok: true, version: 4 }));
+    expect((await diagnoseSheet(cfg, 'sb', v4 as unknown as typeof fetch)).at(-1)!.text).toMatch(/créer d’utilisateurs/);
+    const good = vi.fn().mockResolvedValueOnce(json({ ok: true, version: 5 })).mockResolvedValueOnce(json({ ok: true, version: 5 }));
     const steps = await diagnoseSheet(cfg, 'sb', good as unknown as typeof fetch);
     expect(steps.every((s) => s.ok)).toBe(true);
     // Le mot de passe part dans le corps du message, pas dans l'adresse.
