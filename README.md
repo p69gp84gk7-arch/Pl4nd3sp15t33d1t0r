@@ -11,18 +11,43 @@ réglages du Mourtis et de Bourg-d'Oueil sont gardés dans `src/stations.ts` pou
 
 ## L'écran
 
-- **En haut**, une barre avec le logo, les onglets (**Éditeur**, **Perspective**,
-  **Ouverture des pistes**, **Traqueur**, **Jeu**) et le domaine géré. Le bouton tout à gauche replie le panneau de gauche
-  (pratique sur tablette).
+- **En haut**, une barre avec le logo, les onglets (**Accueil**, **Éditeur**, **Perspective**,
+  **Ouverture des pistes**, **Traqueur**, **Jeu**) et le domaine géré. Le bouton tout à gauche
+  replie le panneau de gauche (pratique sur tablette). Sur un téléphone tenu droit, les onglets
+  sont en bas de l'écran, sous le pouce.
 - **À gauche**, le panneau est rangé en **sous-onglets**, pour ne voir qu'une chose à la fois :
-  - dans l'éditeur : **Projet** (enregistrer, ouvrir, importer, données OpenStreetMap),
+  - dans l'éditeur : **Projet** (importer, copie dans un fichier, ouvrir, données OpenStreetMap),
     **Calques** (fond de carte, calques, filtres et couleurs), **Style**, **Vue** (3D,
     ambiance, cadrages, composer et imprimer) et **Bulles** (ouverture des pistes) ;
   - dans l'ouverture des pistes : **Pistes**, **Écrans** et **Tableur**.
-- **À droite**, une barre verticale de petits outils de dessin (leur nom s'affiche au
-  survol de la souris) ; la ligne d'aide de l'outil choisi est en bas de la carte.
+- **À droite**, une barre verticale d'outils de dessin, rangés par groupes. Leur nom est écrit
+  à côté sur un grand écran ; le bouton « T » le montre ou le cache. La ligne d'aide de l'outil
+  choisi est en bas de la carte.
+- **Sur téléphone**, la fiche d'un objet s'ouvre en bas, sous la carte.
 - Pas d'emoji : tous les pictogrammes (outils, boutons, services sur la carte, légende)
   sont de petits dessins au trait, identiques sur tous les appareils.
+
+## Accueil, recherche et raccourcis
+
+- **Accueil** : une carte par partie de l'application, avec ce qu'on y a laissé (dernière
+  modification du plan, pistes et remontées ouvertes, dernière sortie). On peut démarrer une
+  sortie ou ouvrir la liste en plein écran directement. « À l'ouverture, afficher » choisit entre
+  cette page et le dernier onglet utilisé. Une personne qui n'a accès qu'à une seule partie arrive
+  directement dessus ; une sortie en cours rouvre le Traqueur.
+- **Recherche** (en haut à gauche de la carte, dans l'Éditeur, l'Ouverture et le Traqueur) : une
+  piste, une remontée, un bâtiment, un service, ou un canon par son numéro (« canon 57 »). Les
+  accents et les majuscules ne comptent pas. La carte va sur l'objet et ouvre sa fiche (Éditeur)
+  ou sa ligne dans la liste (Ouverture).
+- **Raccourcis clavier** : la touche « ? » en montre la liste. « / » ou Ctrl + K cherche, une
+  lettre choisit un outil (P pour piste, R pour remontée…), Ctrl + Z annule, Ctrl + D copie
+  l'objet sélectionné juste à côté.
+- **Suppression** : un message propose « Annuler » pendant quelques secondes.
+- **Sans réseau** : après une première visite, l'application s'ouvre même sans connexion, avec le
+  plan enregistré sur l'appareil. Les fonds de carte déjà vus restent souvent visibles ; les
+  autres reviennent avec le réseau, comme le tableur.
+- **Sur l'écran d'accueil du téléphone** : sur iPhone, bouton Partager puis « Sur l'écran
+  d'accueil » ; sur Android, menu du navigateur puis « Installer l'application ». Il faut se
+  connecter une fois dans l'application ainsi ajoutée.
 
 ## Lancer l'application
 
@@ -895,10 +920,10 @@ La barre d'outils verticale, à droite de la carte, permet de dessiner (de haut 
   segments en ajoutent un ; un clic droit sur un point le supprime.
 - **Supprimer** : bouton de la fiche, ou touche Suppr.
 - **Projet** : chaque station a son projet, **enregistré automatiquement** dans le
-  navigateur. « Enregistrer » le télécharge dans un fichier, « Ouvrir » le recharge
-  (pour changer d'ordinateur ou garder une copie). « Repartir de zéro » efface les
-  modifications.
-- **Retélécharger** met à jour les données OpenStreetMap **sans perdre le travail** :
+  navigateur. « Copie fichier » le télécharge dans un fichier, « Ouvrir » le recharge
+  (pour changer d'ordinateur ou garder une copie). « Tout recommencer… » puis « Repartir de
+  zéro » efface les modifications.
+- **Retélécharger** (dans « Mettre à jour ou exporter… ») met à jour les données OpenStreetMap **sans perdre le travail** :
   les objets dessinés ou modifiés sont gardés, les objets supprimés ne reviennent pas.
 
 ## Ce que fait la version actuelle (étape 1)
@@ -978,7 +1003,8 @@ endroit (étape 8).
 ```
 src/
   main.ts            point d'entrée : l'application (après connexion), un écran de diffusion ou le registre
-  app.ts             l'application et ses onglets
+  app.ts             l'application et ses onglets (la vue 3D, la Perspective et le Jeu sont chargés au premier besoin)
+  pwa/               ouverture sans réseau (sw.js, register.ts)
   stations.ts        stations préréglées (centre, zone à télécharger)
   auth/
     admin.ts         connexion (vérifiée par le script du tableur), déconnexion
@@ -1002,6 +1028,7 @@ src/
     ignElevation.ts  altitudes IGN pour le relief 3D
     reliefCache.ts   relief enregistré dans l'appareil (chargement plus rapide)
     trees3d.ts       arbres en 3D
+    layers3d.ts      regroupe les objets 3D, chargés à la première vue 3D
     lifts3d.ts       remontées et canons à neige en 3D (pylônes, gares, câbles, sièges)
     clearings.ts     forêt effacée
     threeShared.ts   outils communs aux objets 3D
@@ -1032,6 +1059,7 @@ src/
     schema.ts        ce qu'on peut dessiner (catégories, types, champs)
     editor.ts        outils de dessin et modification des formes
     toolbar.ts       barre d'outils
+    shortcuts.ts     raccourcis clavier et leur liste
     inspector.ts     fiche d'un objet
     project.ts       projets (enregistrement automatique, fichiers)
     importGeo.ts     lecture des fichiers KMZ, KML, GPX, GeoJSON
@@ -1071,6 +1099,12 @@ src/
     registerPage.ts  page du registre (tableau, filtres, CSV, impression)
   db.ts              mémoire locale du navigateur
   ui/dom.ts          petits outils pour créer la page
+  ui/home.ts         page d'accueil (une carte par partie)
+  ui/scenery.ts      paysage dessiné de l'accueil et de la connexion
+  ui/splash.ts       écran affiché pendant le chargement
+  ui/lazyTab.ts      onglet chargé la première fois qu'on l'ouvre
+  ui/planSearch.ts   recherche d'un objet du plan (calcul)
+  ui/searchBox.ts    champ de recherche sur la carte
   ui/panel.ts        panneau de gauche de l'éditeur (Projet, Calques)
   ui/subTabs.ts      sous-onglets du panneau de gauche
   ui/glyphs.ts       pictogrammes (dessins au trait Lucide, pour la page et la carte)

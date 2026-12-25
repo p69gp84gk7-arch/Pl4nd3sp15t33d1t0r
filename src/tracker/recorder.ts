@@ -14,6 +14,8 @@ export type RecState = 'idle' | 'recording' | 'paused';
 const CURRENT_KEY = 'plan-des-pistes:traqueur:en-cours';
 const AWAKE_KEY = 'plan-des-pistes:traqueur:ecran-allume';
 export const TRACK_PREFIX = 'sortie-';
+/** Une sortie commencée sur cet appareil n'est pas terminée (même après avoir rechargé la page). */
+export const trackUnderWay = (): boolean => !!localStorage.getItem(userKey(CURRENT_KEY));
 const SAVE_MS = 15_000;
 
 /** Résumé d'une sortie terminée (pour la liste des sorties). */

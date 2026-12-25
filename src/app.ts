@@ -9,9 +9,12 @@ import { Panel } from './ui/panel';
 import { loadArea } from './osm/fetch';
 import type { BBox } from './osm/query';
 import { ACTIVE_STATIONS, findStation, OPS_STATIONS, type Station } from './stations';
-import { PlanStore, withOsmIds } from './editor/store';
+import { type EditableFeature, PlanStore, withOsmIds } from './editor/store';
 import { Editor } from './editor/editor';
 import { Toolbar } from './editor/toolbar';
+import { SCHEMA } from './editor/schema';
+import { showShortcuts, toolForKey } from './editor/shortcuts';
+import { SearchBox } from './ui/searchBox';
 import { Inspector } from './editor/inspector';
 import { VertexPalette } from './editor/vertexPalette';
 import { ViewSection } from './ui/viewSection';
@@ -46,7 +49,7 @@ import { TrackerPanel } from './tracker/trackerPanel';
 import { TrackLayer } from './tracker/trackLayer';
 import { isClearing } from './map/clearings';
 import type { TrackPlan, TrackWay } from './tracker/track';
-import { bySector, EXTRA_MAX, extraSpot, type OpsTarget, sectorNames, sectorsOf, snapToLines, statusLabel, targetKey } from './ops/status';
+import { bySector, EXTRA_MAX, extraSpot, type OpsTarget, sectorNames, sectorsOf, snapToLines, openPercent, statusLabel, statusOf, targetKey } from './ops/status';
 import { shapeOf, statusImg } from './ops/bubbles';
 import { button, el } from './ui/dom';
 import { EQUIPMENT, POI_CATEGORIES } from './osm/categories';
@@ -55,9 +58,11 @@ import { OrientSection } from './orienteering/orientSection';
 import { adminSession, logOut } from './auth/admin';
 import { can, isAdmin, type Part } from './auth/space';
 import { openUsers } from './auth/usersDialog';
-import { PerspectiveView } from './panorama/perspectiveView';
-import { GameView } from './game/gameView';
 import type { GamePiste, GameSource } from './game/world';
+import { type HomeCard, HomeView, openingText, startsAtHome } from './ui/home';
+import { LazyTab } from './ui/lazyTab';
+import { hideSplash } from './ui/splash';
+import { listSessions, trackUnderWay } from './tracker/recorder';
 
 const STORAGE_KEY = 'plan-des-pistes:station';
 let station: Station = findStation(localStorage.getItem(STORAGE_KEY) ?? '') ?? ACTIVE_STATIONS[0];
@@ -69,6 +74,8 @@ const store = new PlanStore();
 // ---------- Enregistrement automatique du projet ----------
 let saveTimer: number | undefined;
 let loading = false;
+/** Dernier enregistrement du projet sur cet appareil (affiché sur l'accueil). */
+let lastSaved: number | undefined;
 
 /** Sans accès à l'Éditeur, on lit le plan du tableur mais on n'y envoie rien. */
 const mayEdit = can('editor');
@@ -86,6 +93,7 @@ async function saveNow(): Promise<void> {
     liveDirty = true;
     scheduleLive();
   }
+  if (ok) lastSaved = Date.now();
   panel.setProjectStatus(
     ok ? `Enregistré automatiquement à ${new Date().toLocaleTimeString('fr-FR')}` : 'Enregistrement automatique impossible',
   );
@@ -321,13 +329,31 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-/** Petit message en bas de l'écran, qui s'efface tout seul. */
-function showNotice(text: string, ms = 8000): void {
+/** Petit message en bas de l'écran, qui s'efface tout seul (avec un bouton, si on en donne un). */
+function showNotice(text: string, ms = 8000, action?: { label: string; run(): void }): HTMLElement {
   document.querySelector('.sync-notice')?.remove();
   const n = el('div', { class: 'sync-notice', role: 'status' }, icon('history', 16), el('span', {}, text));
+  if (action)
+    n.append(
+      button(action.label, action.label, () => {
+        n.remove();
+        action.run();
+      }),
+    );
   document.body.append(n);
   setTimeout(() => n.remove(), ms);
+  return n;
 }
+
+/** Après une suppression : « Annuler » à portée de main, tant qu'on n'a rien modifié d'autre. */
+let undoNotice: HTMLElement | undefined;
+function offerUndo(name: string): void {
+  undoNotice = showNotice(`« ${name} » supprimé du plan.`, 9000, { label: 'Annuler', run: () => store.undo() });
+}
+store.onEdit(() => {
+  undoNotice?.remove();
+  undoNotice = undefined;
+});
 
 
 /** Ouvre un projet complet (fichier ou sauvegarde du tableur). */
@@ -342,7 +368,7 @@ async function loadProject(project: ReturnType<typeof makeProject>): Promise<voi
   editor.select(undefined);
   store.reset(project.features, project.deletedOsm);
   viewSection.apply(project.settings);
-  perspective.apply(viewSection.perspective);
+  perspective.view?.apply(viewSection.perspective);
   styleSection.apply(project.style);
   await saveNow();
 }
@@ -383,8 +409,9 @@ async function openStation(s: Station): Promise<void> {
     await opsModel.open(s.id);
     const saved = await loadSavedProject(s.id);
     viewSection.apply(saved?.settings);
-    perspective.apply(viewSection.perspective);
+    perspective.view?.apply(viewSection.perspective);
     styleSection.apply(saved?.style);
+    lastSaved = saved?.savedAt;
     if (saved) {
       store.reset(saved.features, saved.deletedOsm);
       panel.setStatus(`${saved.features.length} objets`);
@@ -537,13 +564,14 @@ function coordsOf(g: Geometry | undefined): [number, number][] {
 }
 panel.tabs.add({ id: 'style', label: 'Style', title: 'Thème graphique, couleurs, taille des textes et des pictos', icon: 'palette' }, styleSection.root);
 panel.tabs.add({ id: 'vue', label: 'Vue', title: 'Vue 3D, ambiance, cadrages, composer et imprimer le plan', icon: 'camera' }, viewSection.root);
-planMap.trees.onStatus = (msg) => panel.setViewStatus(msg);
+planMap.onTreesStatus = (msg) => panel.setViewStatus(msg);
 planMap.onLegendChange(() => scheduleSave());
 
 const toolbar = new Toolbar(mapEl, {
   onTool: (id) => editor.setTool(id),
   onUndo: () => store.undo(),
   onRedo: () => store.redo(),
+  onHelp: showShortcuts,
 });
 
 const editor = new Editor(planMap, store, {
@@ -562,6 +590,10 @@ const editor = new Editor(planMap, store, {
   },
   onMessage: (msg) => toolbar.setHint(msg),
   onVertex: (info) => vertexPalette.render(info),
+  onDelete: (f) => {
+    const { name, layer, kind } = f.properties;
+    offerUndo(name || (SCHEMA[layer].kinds.find((k) => k.kind === kind)?.label ?? SCHEMA[layer].label));
+  },
 });
 const inspector = new Inspector(mapEl, store, editor);
 // Parcours d'orientation : numérotation des balises posées et rubrique du panneau.
@@ -575,7 +607,7 @@ toolbar.setTool(editor.tool);
 toolbar.setHistory(false, false);
 
 /** Cadre la carte sur des objets importés. */
-function fitTo(features: { geometry: import('geojson').Geometry }[]): void {
+function fitTo(features: { geometry: import('geojson').Geometry }[], maxZoom = 16): void {
   let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
   const visit = (c: unknown): void => {
     if (Array.isArray(c) && typeof c[0] === 'number') {
@@ -587,8 +619,35 @@ function fitTo(features: { geometry: import('geojson').Geometry }[]): void {
   };
   for (const f of features) if ('coordinates' in f.geometry) visit(f.geometry.coordinates);
   if (!Number.isFinite(w)) return;
-  planMap.map.fitBounds([w, s, e, n], { padding: 60, maxZoom: 16, freezeElevation: true });
+  planMap.map.fitBounds([w, s, e, n], { padding: 60, maxZoom, freezeElevation: true });
 }
+
+// ---------- Recherche sur la carte ----------
+const search = new SearchBox(
+  mapEl,
+  () => store.toCollection().features as EditableFeature[],
+  (hit) => {
+    const features = hit.ids.flatMap((id) => store.get(id) ?? []);
+    if (!features.length) return;
+    // Un objet dans un calque masqué : on le remontre, sinon la carte irait vers du vide.
+    const layer = hit.layer as CalqueId;
+    if (!planMap.isVisible(layer)) planMap.setVisible(layer, true);
+    if (!planMap.isKindVisible(layer, hit.kind)) planMap.setKindVisible(layer, hit.kind, true);
+    fitTo(features, features[0].geometry.type === 'Point' ? 17 : 16);
+    if (editor.active) {
+      if (editor.shapeEditId) return;
+      if (editor.tool.id !== 'select') editor.setTool('select');
+      editor.select(hit.ids[0]);
+      return;
+    }
+    const key = document.body.classList.contains('mode-ops') ? targetKey(features[0].properties) : undefined;
+    if (key && opsModel.isTracked(key)) opsPanel.showInList(key);
+    // Ailleurs, l'objet est surligné quelques secondes.
+    planMap.highlight(hit.ids[0]);
+    window.setTimeout(() => editor.selectedId === undefined && planMap.highlight(undefined), 5000);
+  },
+);
+store.onChange(() => search.invalidate());
 
 function download(name: string, content: string, type: string): void {
   const a = document.createElement('a');
@@ -601,8 +660,16 @@ function download(name: string, content: string, type: string): void {
 // ---------- Raccourcis clavier ----------
 document.addEventListener('keydown', (e) => {
   const target = e.target as HTMLElement;
-  if (target.closest('input, select, textarea')) return;
   const ctrl = e.ctrlKey || e.metaKey;
+  // Une fenêtre est ouverte par-dessus (mise en page, utilisateurs…) : elle a la main.
+  if (document.querySelector('dialog[open], .flat-dialog, .ops-full:not([hidden])')) return;
+  const onMap = ['mode-home', 'mode-perspective', 'mode-game'].every((m) => !document.body.classList.contains(m));
+  if (onMap && ((ctrl && e.key.toLowerCase() === 'k') || (e.key === '/' && !target.closest('input, select, textarea')))) {
+    search.focus();
+    e.preventDefault();
+    return;
+  }
+  if (target.closest('input, select, textarea') || !editor.active) return;
   if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) {
     if (!editor.shapeEditId && (!editor.tool.shape || editor.tool.keep)) store.undo();
     e.preventDefault();
@@ -616,6 +683,13 @@ document.addEventListener('keydown', (e) => {
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedId && !editor.shapeEditId) {
     editor.deleteSelected();
     e.preventDefault();
+  } else if (ctrl && e.key.toLowerCase() === 'd' && editor.selectedId) {
+    editor.duplicateSelected();
+    e.preventDefault();
+  } else if (e.key === '?') showShortcuts();
+  else if (!ctrl && !e.altKey && !editor.shapeEditId) {
+    const tool = toolForKey(e.key);
+    if (tool) editor.setTool(tool);
   }
 });
 window.addEventListener('beforeunload', () => {
@@ -630,6 +704,8 @@ const toggle = button('', 'Afficher / masquer le panneau de gauche', () => {
   planMap.map.resize();
 }, 'panel-toggle', 'panel-left');
 const logo = el('span', { class: 'logo' }, icon('mountain-snow', 22));
+const brand = el('button', { type: 'button', class: 'brand', title: 'Accueil', 'aria-label': 'Accueil' }, logo, el('strong', {}, 'Plan des Pistes'), el('span', {}, 'Editor'));
+brand.addEventListener('click', () => setMode('home'));
 const tabs = el('nav', { id: 'tabs', role: 'tablist', 'aria-label': 'Onglets' });
 const domainChip = el('span', { class: 'domain-chip', title: 'Domaine skiable géré' }, icon('map-pin', 15), el('span', {}, station.name));
 const session = adminSession();
@@ -646,7 +722,7 @@ const logout = button('', `Se déconnecter${session ? ` (${session.name ?? sessi
 }, 'logout-btn', 'log-out');
 topbar.append(
   toggle,
-  el('div', { class: 'brand' }, logo, el('strong', {}, 'Plan des Pistes'), el('span', {}, 'Editor')),
+  brand,
   tabs,
   el('div', { class: 'topbar-space' }),
   domainChip,
@@ -732,6 +808,7 @@ function deleteTarget(t: OpsTarget): void {
   if (!confirm(`Supprimer ${what} « ${t.name} » du plan${n > 1 ? ` (ses ${n} tronçons)` : ''} ? (« Annuler » la remet.)`)) return;
   if (editor.selectedId && t.featureIds.includes(editor.selectedId)) editor.select(undefined);
   store.batch(t.featureIds.map((id) => ({ id, after: null })));
+  offerUndo(t.name);
 }
 const bubbleSection: BubbleSection = new BubbleSection(opsModel, {
   planMap,
@@ -789,6 +866,12 @@ function revealBubble(key: string): void {
   const p = map.project(at);
   const box = inspector.root.getBoundingClientRect();
   const m = mapEl.getBoundingClientRect();
+  // Téléphone : la fiche est en bas, sur toute la largeur. Panneau replié, elle couvre le bas de la carte.
+  if (box.width > m.width - 20) {
+    const free = box.top - m.top;
+    if (p.y > free - 40) map.panBy([0, p.y - free / 2], { duration: 500 });
+    return;
+  }
   const left = box.left - m.left - 30;
   const right = box.right - m.left + 30;
   const bottom = box.bottom - m.top + 30;
@@ -985,16 +1068,26 @@ function sectorCenters(): { name: string; at: [number, number] }[] {
 }
 
 // ---------- Onglet Perspective ----------
-const perspective = new PerspectiveView(document.getElementById('perspective')!, {
-  source: () => viewSection.panoramaSource(),
-  onChange: (s) => (viewSection.perspective = s),
-  onCompose: (s) => {
-    viewSection.perspective = s;
-    void viewSection.openComposer(true);
+const perspective = new LazyTab(
+  document.getElementById('perspective')!,
+  async () => {
+    const { PerspectiveView } = await import('./panorama/perspectiveView');
+    return () => {
+      const view = new PerspectiveView(document.getElementById('perspective')!, {
+        source: () => viewSection.panoramaSource(),
+        onChange: (s) => (viewSection.perspective = s),
+        onCompose: (s) => {
+          viewSection.perspective = s;
+          void viewSection.openComposer(true);
+        },
+        fileName: () => `perspective-${station.id}`,
+      });
+      view.apply(viewSection.perspective);
+      return view;
+    };
   },
-  fileName: () => `perspective-${station.id}`,
-});
-perspective.apply(viewSection.perspective);
+  'La vue en perspective se prépare…',
+);
 store.onChange(() => perspective.invalidate());
 
 // ---------- Onglet Jeu ----------
@@ -1074,7 +1167,14 @@ function gameSource(): GameSource | undefined {
       }),
   };
 }
-const game = new GameView(document.getElementById('game')!, { source: gameSource, stationId: () => station.id });
+const game = new LazyTab(
+  document.getElementById('game')!,
+  async () => {
+    const { GameView } = await import('./game/gameView');
+    return () => new GameView(document.getElementById('game')!, { source: gameSource, stationId: () => station.id });
+  },
+  'Le jeu se prépare…',
+);
 let gameTimer: number | undefined;
 store.onChange(() => {
   window.clearTimeout(gameTimer);
@@ -1145,40 +1245,99 @@ store.onChange(() => {
 });
 store.onEdit((changes) => opsModel.logEdits(changes));
 
-type Mode = 'editor' | 'perspective' | 'ops' | 'tracker' | 'game';
+// ---------- Page d'accueil ----------
+const homeCards: Record<Exclude<Mode, 'home'>, Omit<HomeCard, 'id' | 'icon' | 'title'>> = {
+  editor: {
+    text: 'Dessiner les pistes, les remontées, les canons, les filets et les bâtiments du plan.',
+    info: () => (lastSaved ? { text: `Plan enregistré ${whenText(lastSaved)}` } : undefined),
+  },
+  perspective: { text: 'La grande vue peinte de toute la station, à régler puis à imprimer.' },
+  ops: {
+    text: 'Ouvrir et fermer les pistes, tenir le registre et animer les écrans de la station.',
+    action: { label: 'Liste en plein écran', icon: 'expand', run: () => opsPanel.openFull() },
+    info: () => {
+      const tracked = opsModel.tracked;
+      const count = (list: OpsTarget[]) => ({ all: list.length, open: list.filter((t) => ['open', 'partial'].includes(statusOf(opsModel.state, t.key))).length });
+      const text = openingText(count(tracked.filter((t) => t.family !== 'remontee')), count(tracked.filter((t) => t.family === 'remontee')));
+      return text ? { text, percent: openPercent(opsModel.state, tracked) } : undefined;
+    },
+  },
+  tracker: {
+    text: 'Enregistrer une sortie avec le GPS du téléphone, la revoir et suivre ses statistiques.',
+    action: {
+      label: 'Démarrer une sortie',
+      icon: 'play',
+      run: () => {
+        setMode('tracker');
+        tracker.startNow();
+      },
+    },
+    info: async () => {
+      if (trackUnderWay()) return { text: 'Une sortie est en cours sur cet appareil', live: true };
+      const last = (await listSessions())[0];
+      if (!last) return undefined;
+      const km = last.summary ? ` · ${(last.summary.distanceSki / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km skiés` : '';
+      return { text: `Dernière sortie ${whenText(last.start, false)}${km}` };
+    },
+  },
+  game: { text: 'Skier ou surfer en 3D sur tout le domaine, avec ses remontées et ses défis.' },
+};
+
+/** « aujourd'hui à 14:32 », « hier », « le 24 décembre ». */
+function whenText(t: number, hour = true): string {
+  const d = new Date(t);
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const ago = Math.round((day(new Date()) - day(d)) / 86_400_000);
+  const at = hour ? ` à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : '';
+  if (ago === 0) return `aujourd’hui${at}`;
+  if (ago === 1) return `hier${at}`;
+  return `le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', ...(ago > 300 ? { year: 'numeric' } : {}) })}${at}`;
+}
+
+type Mode = 'home' | 'editor' | 'perspective' | 'ops' | 'tracker' | 'game';
 const MODE_KEY = 'plan-des-pistes:onglet';
 const tabButtons = new Map<Mode, HTMLButtonElement>();
 /** La partie de l'application dont dépend chaque onglet (droits de l'utilisateur). */
-const MODE_PART: Record<Mode, Part> = { editor: 'editor', perspective: 'editor', ops: 'ops', tracker: 'tracker', game: 'game' };
-for (const [mode, label, glyph] of [
-  ['editor', 'Éditeur', 'pencil'],
-  ['perspective', 'Perspective', 'mountain-snow'],
-  ['ops', 'Ouverture des pistes', 'circle-check'],
-  ['tracker', 'Traqueur', 'locate'],
-  ['game', 'Jeu', 'gamepad'],
-] as const) {
-  if (!can(MODE_PART[mode])) continue;
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.role = 'tab';
-  b.append(icon(glyph, 17), el('span', {}, label));
+const MODE_PART: Record<Exclude<Mode, 'home'>, Part> = { editor: 'editor', perspective: 'editor', ops: 'ops', tracker: 'tracker', game: 'game' };
+const MODES = [
+  // [onglet, nom, nom court (téléphone), pictogramme]
+  ['editor', 'Éditeur', 'Éditeur', 'pencil'],
+  ['perspective', 'Perspective', 'Vue', 'mountain-snow'],
+  ['ops', 'Ouverture des pistes', 'Pistes', 'circle-check'],
+  ['tracker', 'Traqueur', 'Traqueur', 'locate'],
+  ['game', 'Jeu', 'Jeu', 'gamepad'],
+] as const;
+const myModes = MODES.filter(([mode]) => can(MODE_PART[mode]));
+/** L'accueil n'a de sens que s'il y a au moins deux parties entre lesquelles choisir. */
+const hasHome = myModes.length > 1;
+for (const [mode, label, short, glyph] of [...(hasHome ? [['home', 'Accueil', 'Accueil', 'house'] as const] : []), ...myModes]) {
+  const b = el('button', { type: 'button', role: 'tab', 'aria-label': label, title: label, 'data-mode': mode });
+  b.append(icon(glyph, 17), el('span', { class: 'tab-long' }, label), el('span', { class: 'tab-short' }, short));
   b.addEventListener('click', () => setMode(mode));
   tabs.append(b);
   tabButtons.set(mode, b);
 }
+const home = new HomeView(document.getElementById('home')!, {
+  name: () => session?.name ?? '',
+  place: station.name,
+  open: (id) => setMode(id as Mode),
+  cards: myModes.map(([id, title, , glyph]) => ({ id, title, icon: glyph, ...homeCards[id] })),
+});
+opsModel.onChange(() => home.refresh());
 
 function setMode(mode: Mode): void {
-  if (!can(MODE_PART[mode])) return;
+  if (!tabButtons.has(mode)) return;
   localStorage.setItem(MODE_KEY, mode);
   const ops = mode === 'ops';
   const tracking = mode === 'tracker';
   const persp = mode === 'perspective';
   const playing = mode === 'game';
+  const atHome = mode === 'home';
   for (const [m, b] of tabButtons) {
     b.classList.toggle('on', m === mode);
     b.setAttribute('aria-selected', String(m === mode));
   }
-  if (ops || tracking || persp || playing) {
+  if (mode !== 'editor') {
     // L'ouverture des pistes ne concerne que les domaines prévus (pour l'instant Superbagnères).
     if (ops && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
     if (editor.shapeEditId) editor.cancelShapeEdit();
@@ -1193,31 +1352,53 @@ function setMode(mode: Mode): void {
   document.body.classList.toggle('mode-tracker', tracking);
   document.body.classList.toggle('mode-perspective', persp);
   document.body.classList.toggle('mode-game', playing);
+  document.body.classList.toggle('mode-home', atHome);
   document.getElementById('panel')!.hidden = mode !== 'editor';
   document.getElementById('ops-panel')!.hidden = !ops;
   document.getElementById('tracker-panel')!.hidden = !tracking;
   tracker.setActive(tracking);
   perspective.setActive(persp);
   game.setActive(playing);
+  home.setActive(atHome);
   syncBubbles();
   planMap.map.resize();
 }
-const savedMode = localStorage.getItem(MODE_KEY);
-// L'onglet de la dernière fois, s'il est ouvert à cette personne ; sinon son premier onglet.
-const startMode: Mode | undefined = tabButtons.has(savedMode as Mode) ? (savedMode as Mode) : [...tabButtons.keys()][0];
+const savedMode = localStorage.getItem(MODE_KEY) as Mode | null;
+// À l'ouverture : l'accueil (ou le dernier onglet utilisé, au choix) ; en rechargeant la page, on reste où l'on était.
+const VISIT_KEY = 'plan-des-pistes:visite';
+const firstVisit = !sessionStorage.getItem(VISIT_KEY);
+sessionStorage.setItem(VISIT_KEY, '1');
+const startMode: Mode | undefined =
+  // Une sortie en cours : droit au traqueur.
+  firstVisit && trackUnderWay() && tabButtons.has('tracker')
+    ? 'tracker'
+    : firstVisit && startsAtHome() && hasHome
+      ? 'home'
+      : savedMode && tabButtons.has(savedMode)
+        ? savedMode
+        : [...tabButtons.keys()][0];
+// Une seule partie ouverte : pas besoin d'onglets ni de choix du domaine (à faire avant que la carte ne prenne sa taille).
+document.body.classList.toggle('one-part', tabButtons.size <= 1);
 const startOps = startMode === 'ops';
 // Ouvert directement sur l'onglet Ouverture : on va tout de suite sur un domaine géré.
 if (startOps && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
-else void openStation(station);
+else void openStation(station).finally(hideSplash);
 if (startMode) setMode(startMode);
-else {
+// L'accueil est prêt tout de suite ; une carte, quand le plan est chargé (6 secondes au plus).
+if (startMode === 'home' || !startMode) hideSplash();
+else setTimeout(hideSplash, 6000);
+if (!startMode) {
   // Compte sans aucune partie ouverte : un mot d'explication, et rien d'autre.
   document.getElementById('side')!.hidden = true;
   showNotice('Votre compte n’a accès à aucune partie pour l’instant : demandez à la personne qui gère l’application.', 3_600_000);
 }
-// Une seule partie ouverte : pas besoin d'onglets ni de choix du domaine.
-document.body.classList.toggle('one-part', tabButtons.size <= 1);
-
 // Pour les essais automatiques : « ?debug » dans l'adresse donne accès aux objets de l'app.
 if (new URLSearchParams(location.search).has('debug'))
-  Object.assign(window, { __plan: { planMap, store, editor, opsModel, bubbles, tracker, viewSection, game } });
+  Object.assign(window, {
+    __plan: {
+      planMap, store, editor, opsModel, bubbles, tracker, viewSection,
+      get game() {
+        return game.view;
+      },
+    },
+  });

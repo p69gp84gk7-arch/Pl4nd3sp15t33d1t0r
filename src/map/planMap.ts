@@ -32,9 +32,9 @@ import { DEFAULT_SHADING, hillshadePaint, type ShadingSettings } from './shading
 import { DEFAULT_THEME_ID, findTheme } from './themes';
 import { registerLidarProtocol } from './lidar';
 import { DEM_TILES, registerDemProtocol } from './ignElevation';
-import { Trees3DLayer } from './trees3d';
+import type { Trees3DLayer } from './trees3d';
 import { EMPTY_LEGEND, labelField, legendKey, normalizeLegend, scaleBy, sizeFactor, SIZE_MAX, SIZE_MIN, type LegendSettings } from './legend';
-import { Lifts3DLayer, type CannonInput, type LiftInput, type PylonInput } from './lifts3d';
+import type { CannonInput, LiftInput, Lifts3DLayer, PylonInput } from './lifts3d';
 import { applyClearings, clearingGeometries } from './clearings';
 import { AMBIANCES, type AmbianceId } from './ambiance';
 import { registerIcons } from './icons';
@@ -187,8 +187,12 @@ export class PlanMap {
   private basemapOpacity = 1;
   private ready: Promise<void>;
   private visibilityListeners = new Set<(id: CalqueId, on: boolean) => void>();
-  readonly trees = new Trees3DLayer();
-  readonly lifts3d = new Lifts3DLayer();
+  /** Couches 3D (arbres, remontées) : absentes tant qu'on n'est jamais passé en vue 3D. */
+  private trees?: Trees3DLayer;
+  private lifts3d?: Lifts3DLayer;
+  private loading3d?: Promise<void>;
+  /** Message pendant le chargement des arbres 3D. */
+  onTreesStatus?: (msg: string) => void;
   private data: PlanCollection = EMPTY;
   private view3d = false;
   private exaggeration = 1.3;
@@ -222,13 +226,35 @@ export class PlanMap {
     this.ready = new Promise((resolve) => this.map.once('style.load', () => resolve()));
     void this.ready.then(() => {
       registerIcons(this.map);
-      // Les arbres 3D se dessinent sous les noms et pictogrammes.
-      this.map.addLayer(this.trees, 'labels:pistes');
-      this.map.addLayer(this.lifts3d, 'labels:pistes');
-      this.trees.setExaggeration(this.exaggeration);
-      this.lifts3d.setExaggeration(this.exaggeration);
       this.refreshVisibility();
     });
+  }
+
+  /** Télécharge et ajoute les couches 3D, à la première vue en relief. */
+  private load3d(): Promise<void> {
+    this.loading3d ??= (async () => {
+      try {
+        const [{ Trees3DLayer, Lifts3DLayer }] = await Promise.all([import('./layers3d'), this.ready]);
+        const trees = (this.trees = new Trees3DLayer());
+        const lifts = (this.lifts3d = new Lifts3DLayer());
+        trees.onStatus = (msg) => this.onTreesStatus?.(msg);
+        // Les arbres 3D se dessinent sous les noms et pictogrammes.
+        this.map.addLayer(trees, 'labels:pistes');
+        this.map.addLayer(lifts, 'labels:pistes');
+        for (const l of [trees, lifts]) {
+          l.setExaggeration(this.exaggeration);
+          l.setSeason(this.ambiance);
+        }
+        this.refreshBuildings3d();
+        this.refreshLifts3d();
+        this.refreshVisibility();
+      } catch {
+        // Pas de réseau : nouvel essai à la prochaine vue 3D.
+        this.loading3d = undefined;
+        this.onTreesStatus?.('Arbres et remontées en 3D : pas de réseau pour les charger.');
+      }
+    })();
+    return this.loading3d;
   }
 
   /** Résolu dès que la carte est prête à recevoir des données. */
@@ -245,17 +271,22 @@ export class PlanMap {
     // on peut n'en montrer qu'un seul (filtre posé par la rubrique « Orientation »).
     const shown = this.dataFilter ? this.dataFilter(data) : data;
     (this.map.getSource(SOURCE_ID) as GeoJSONSource | undefined)?.setData(withGhosts(applyClearings(withCourseLegs(shown))));
-    // Pas d'arbres 3D sur les bâtiments ni dans la forêt effacée.
-    this.trees.setBuildings([
-      ...data.features.filter((f) => f.properties.layer === 'buildings').map((f) => f.geometry),
-      ...clearingGeometries(data),
-    ]);
     this.data = data;
+    this.refreshBuildings3d();
     this.refreshLifts3d();
+  }
+
+  /** Pas d'arbres 3D sur les bâtiments ni dans la forêt effacée. */
+  private refreshBuildings3d(): void {
+    this.trees?.setBuildings([
+      ...this.data.features.filter((f) => f.properties.layer === 'buildings').map((f) => f.geometry),
+      ...clearingGeometries(this.data),
+    ]);
   }
 
   /** Remontées et pylônes affichés, transmis à la couche 3D. */
   private refreshLifts3d(): void {
+    if (!this.lifts3d) return;
     const lifts: LiftInput[] = [];
     const pylons: PylonInput[] = [];
     const cannons: CannonInput[] = [];
@@ -424,6 +455,7 @@ export class PlanMap {
     const cssW = canvas.clientWidth || canvas.width / old;
     const cssH = canvas.clientHeight || canvas.height / old;
     const ratio = Math.max(1, Math.min(scale, maxSize / Math.max(cssW, cssH)));
+    if (this.view3d) await this.load3d();
     // Les fantômes de l'éditeur ne vont pas sur l'image.
     if (this.ghosts) this.applyGhosts(false);
     try {
@@ -503,6 +535,7 @@ export class PlanMap {
   /** Active ou coupe le relief 3D. En 3D, la carte s'incline pour montrer les montagnes. */
   setView3D(on: boolean, animate = true): void {
     this.view3d = on;
+    if (on) void this.load3d();
     this.map.setTerrain(on ? { source: DEM_SOURCE_ID, exaggeration: this.exaggeration } : null);
     const pitch = this.map.getPitch();
     if (animate && on && pitch < 20) this.map.easeTo({ pitch: 60, duration: 800, freezeElevation: true });
@@ -523,8 +556,8 @@ export class PlanMap {
   setExaggeration(value: number): void {
     this.exaggeration = value;
     if (this.view3d) this.map.setTerrain({ source: DEM_SOURCE_ID, exaggeration: value });
-    this.trees.setExaggeration(value);
-    this.lifts3d.setExaggeration(value);
+    this.trees?.setExaggeration(value);
+    this.lifts3d?.setExaggeration(value);
   }
 
   get currentAmbiance(): AmbianceId {
@@ -711,13 +744,13 @@ export class PlanMap {
       if (l.type === 'symbol') set(l.id, 'text-halo-color', t.labelHalo);
     }
     this.map.setSky(a.sky);
-    this.trees.setSeason(this.ambiance);
-    this.lifts3d.setSeason(this.ambiance);
+    this.trees?.setSeason(this.ambiance);
+    this.lifts3d?.setSeason(this.ambiance);
   }
 
   private refreshVisibility(): void {
-    this.trees.setEnabled(this.isVisible('trees3d') && this.view3d);
-    this.lifts3d.setEnabled((this.isVisible('lifts') || this.isVisible('equipment')) && this.view3d);
+    this.trees?.setEnabled(this.isVisible('trees3d') && this.view3d);
+    this.lifts3d?.setEnabled((this.isVisible('lifts') || this.isVisible('equipment')) && this.view3d);
     const labelsOn = this.isVisible('labels');
     for (const c of CALQUES) {
       for (const l of c.layers) {

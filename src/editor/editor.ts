@@ -49,6 +49,10 @@ export interface Tool {
   keep?: boolean;
   /** Outil sans bouton propre : c'est le bouton de cet outil-là qui s'allume. */
   parent?: string;
+  /** Touche du clavier qui choisit cet outil. */
+  key?: string;
+  /** Commence un nouveau groupe dans la barre (petit trait au-dessus). */
+  group?: boolean;
   hint: string;
 }
 
@@ -56,10 +60,11 @@ const LINE_HINT =
   'Touchez la carte pour poser les points. Touchez à nouveau le dernier point (ou Entrée) pour terminer. Échap pour annuler.';
 
 export const TOOLS: Tool[] = [
-  { id: 'select', label: 'Sélection', icon: 'pointer', hint: 'Touchez un objet pour voir et modifier sa fiche.' },
-  { id: 'piste', label: 'Piste', icon: 'spline', layer: 'pistes', shape: 'line', defaultKind: 'bleue', hint: LINE_HINT },
+  { id: 'select', key: 'S', label: 'Sélection', icon: 'pointer', hint: 'Touchez un objet pour voir et modifier sa fiche.' },
+  { id: 'piste', key: 'P', group: true, label: 'Piste', icon: 'spline', layer: 'pistes', shape: 'line', defaultKind: 'bleue', hint: LINE_HINT },
   {
     id: 'lift',
+    key: 'R',
     label: 'Remontée',
     icon: 'cable-car',
     layer: 'lifts',
@@ -70,6 +75,7 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'beginner',
+    key: 'D',
     label: 'Espace débutant',
     icon: 'sprout',
     layer: 'pistes',
@@ -79,6 +85,7 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'rando',
+    key: 'K',
     label: 'Ski de rando',
     icon: 'mountain-snow',
     layer: 'pistes',
@@ -86,10 +93,11 @@ export const TOOLS: Tool[] = [
     fixedKind: 'rando',
     hint: `Itinéraire de ski de randonnée (tracé en tirets). ${LINE_HINT}`,
   },
-  { id: 'path', label: 'Chemin', icon: 'footprints', layer: 'paths', shape: 'line', hint: LINE_HINT },
-  { id: 'poi', label: 'Service', icon: 'map-pin', layer: 'pois', shape: 'point', defaultKind: 'restaurant', hint: 'Touchez la carte pour placer le service.' },
+  { id: 'path', key: 'C', label: 'Chemin', icon: 'footprints', layer: 'paths', shape: 'line', hint: LINE_HINT },
+  { id: 'poi', key: 'V', group: true, label: 'Service', icon: 'map-pin', layer: 'pois', shape: 'point', defaultKind: 'restaurant', hint: 'Touchez la carte pour placer le service.' },
   {
     id: 'info',
+    key: 'I',
     label: 'Point info',
     icon: 'info',
     layer: 'pois',
@@ -99,15 +107,19 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'equip',
+    key: 'N',
+    group: true,
     label: 'Canon, pylône',
     icon: 'snowflake',
     layer: 'equipment',
     shape: 'point',
     hint: "Touchez la carte pour placer l'équipement.",
   },
-  { id: 'net', label: 'Filet, barrière', icon: 'fence', layer: 'equipment', shape: 'line', defaultKind: 'net', hint: LINE_HINT },
+  { id: 'net', key: 'F', label: 'Filet, barrière', icon: 'fence', layer: 'equipment', shape: 'line', defaultKind: 'net', hint: LINE_HINT },
   {
     id: 'fun',
+    key: 'L',
+    group: true,
     label: 'Espace ludique',
     icon: 'sparkles',
     layer: 'fun',
@@ -117,6 +129,7 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'badge',
+    key: 'T',
     label: 'Pastille',
     icon: 'circle-dot',
     layer: 'fun',
@@ -126,6 +139,7 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'orient',
+    key: 'B',
     label: 'Balise numérotée',
     icon: 'compass',
     layer: 'orienteering',
@@ -156,6 +170,8 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'clearing',
+    key: 'X',
+    group: true,
     label: 'Effacer forêt',
     icon: 'axe',
     layer: 'forest',
@@ -165,6 +181,7 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'sector',
+    key: 'E',
     label: 'Secteur',
     icon: 'pentagon',
     layer: 'skiArea',
@@ -174,6 +191,7 @@ export const TOOLS: Tool[] = [
   },
   {
     id: 'area',
+    key: 'Z',
     label: 'Zone (forêt…)',
     icon: 'trees',
     layer: 'forest',
@@ -195,6 +213,8 @@ export interface EditorEvents {
   onMessage(msg: string): void;
   /** Point touché pendant la modification d'une forme (undefined = aucun). */
   onVertex?(info: VertexInfo | undefined): void;
+  /** Un objet vient d'être supprimé (pour proposer de le remettre). */
+  onDelete?(feature: EditableFeature): void;
 }
 
 /** Le point d'un tracé touché pendant la modification de sa forme, et ce qu'on peut en faire. */
@@ -211,6 +231,16 @@ export interface VertexInfo {
   end?: 'start' | 'end';
   /** En train de prolonger la ligne : chaque toucher ajoute un point. */
   extending: boolean;
+}
+
+/** Une copie de l'objet, décalée d'une quinzaine de mètres vers le sud-est. */
+export function duplicate(f: EditableFeature, id: string): EditableFeature {
+  const { osmId: _osm, edited: _edited, ref: _ref, ...rest } = f.properties;
+  const shift = (c: unknown): unknown =>
+    Array.isArray(c) ? (typeof c[0] === 'number' ? [c[0] + 0.00014, (c[1] as number) - 0.0001, ...c.slice(2)] : c.map(shift)) : c;
+  const g = structuredClone(f.geometry);
+  if ('coordinates' in g) (g as { coordinates: unknown }).coordinates = shift(g.coordinates);
+  return { ...f, geometry: g, properties: { ...rest, id, source: 'user' } };
 }
 
 export class Editor {
@@ -287,11 +317,17 @@ export class Editor {
     planMap.map.on('move', () => {
       if (this.activeVertex !== undefined) this.emitVertex();
     });
+    // La souris bouge plus souvent que l'écran ne se redessine : une recherche par image suffit.
+    let hover: { x: number; y: number } | undefined;
     planMap.map.on('mousemove', (e) => {
       if (this.drag) return this.dragMove(e);
-      if (!this.active || this.tool.id !== 'select' || this.shapeEditId) return;
-      const canvas = planMap.map.getCanvas();
-      canvas.style.cursor = this.nearSelectedPoint(e.point) ? 'move' : planMap.featuresAt(e.point).length ? 'pointer' : '';
+      if (!hover) requestAnimationFrame(() => {
+        const p = hover;
+        hover = undefined;
+        if (!p || this.drag || !this.active || this.tool.id !== 'select' || this.shapeEditId || planMap.map.isMoving()) return;
+        planMap.map.getCanvas().style.cursor = this.nearSelectedPoint(p) ? 'move' : planMap.featuresAt(p).length ? 'pointer' : '';
+      });
+      hover = e.point;
     });
     // Déplacer un point sélectionné (canon, pylône, service…) en le faisant glisser.
     planMap.map.on('mousedown', (e) => this.dragStart(e));
@@ -437,8 +473,25 @@ export class Editor {
   deleteSelected(): void {
     if (!this.selectedId) return;
     const id = this.selectedId;
+    const f = this.store.get(id);
     this.select(undefined);
     this.store.remove(id);
+    if (f) this.events.onDelete?.(f);
+  }
+
+  /** Peut-on copier cet objet ? (Une piste ou une remontée en double fausserait les listes d'ouverture.) */
+  canDuplicate(id: string): boolean {
+    const f = this.store.get(id);
+    return !!f && !['pistes', 'lifts', 'orienteering'].includes(f.properties.layer);
+  }
+
+  /** Copie l'objet sélectionné juste à côté (même type, même hauteur…), prêt à être déplacé. */
+  duplicateSelected(): void {
+    const f = this.selectedId && !this.shapeEditId && this.canDuplicate(this.selectedId) ? this.store.get(this.selectedId) : undefined;
+    if (!f) return;
+    const copy = duplicate(f, newUserId());
+    this.store.add(copy);
+    this.select(copy.properties.id);
   }
 
   /** Vrai si la forme de cet objet peut être modifiée point par point. */

@@ -4,6 +4,8 @@
   --muted: #677585;
   --line: #dfe5ec;
   --accent: #1f6fd1;
+  /* Hauteur de la rangée d'onglets en bas de l'écran (téléphone tenu droit). */
+  --nav-h: 0px;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--ink);
 }
@@ -23,6 +25,38 @@ body {
 body {
   display: flex;
   flex-direction: column;
+  padding-bottom: var(--nav-h);
+}
+
+/* Boutons et champs des panneaux : la même allure partout, même sans classe particulière. */
+:where(#side, .persp, .home, .tab-wait) button {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+}
+:where(#side, .persp, .home, .tab-wait) button:hover {
+  border-color: var(--accent);
+}
+:where(#side, .persp, .tab-wait) button.primary.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+:where(#side) :is(input[type='text'], input[type='search'], input[type='url'], input[type='password'], input[type='number'], textarea) {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+:is(button, select, input, textarea, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* ---------- Barre du haut ---------- */
@@ -58,8 +92,16 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
   white-space: nowrap;
   font-size: 16px;
+  cursor: pointer;
+}
+body.one-part .brand {
+  pointer-events: none;
 }
 
 .brand span {
@@ -300,6 +342,11 @@ select {
   display: grid;
   gap: 4px;
 }
+.radio-list label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 
 .slider {
   display: flex;
@@ -472,13 +519,13 @@ body.panel-hidden #side {
 
 @media (max-width: 1000px) {
   .brand strong,
-  .brand span {
+  .brand > span:not(.logo) {
     display: none;
   }
 }
 
 @media (max-width: 640px) {
-  #tabs button span,
+  #tabs button .tab-long,
   #topbar .domain-chip {
     display: none;
   }
@@ -503,10 +550,6 @@ body.panel-hidden #side {
   }
   .domain-chip span {
     display: none;
-  }
-  .toolbar-hint {
-    left: 60px;
-    bottom: calc(45% + 30px);
   }
 }
 
@@ -607,8 +650,12 @@ body.tool-names .toolbar-buttons .tool-label {
   opacity: 1;
   font-size: 12.5px;
 }
-body.tool-names .toolbar-names .tool-label {
-  display: none;
+/* Les deux boutons de réglage de la barre restent discrets. */
+.toolbar-buttons button.toolbar-names,
+.toolbar-buttons button.toolbar-help,
+.toolbar-buttons button.toolbar-names.active {
+  background: none;
+  color: var(--muted);
 }
 body.tool-names .inspector {
   right: 175px;
@@ -641,6 +688,216 @@ body.tool-names .inspector {
 body.panel-hidden .toolbar-hint {
   left: 60px;
 }
+@media (max-width: 700px) {
+  /* La carte est en haut, le panneau en dessous : l'aide reste sur la carte, à gauche des outils. */
+  .toolbar-hint {
+    --map-bottom: calc((100dvh - 48px - var(--nav-h)) * 0.45 + var(--nav-h));
+    left: 54px;
+    right: 64px;
+    bottom: calc(var(--map-bottom) + 30px);
+  }
+  body.panel-hidden .toolbar-hint {
+    --map-bottom: var(--nav-h);
+    left: 54px;
+  }
+}
+.toolbar-buttons.more::after {
+  content: '';
+  flex: none;
+  position: sticky;
+  bottom: -4px;
+  height: 30px;
+  margin-top: -30px;
+  background: linear-gradient(rgb(255 255 255 / 0), #fff 85%);
+  pointer-events: none;
+}
+/* Les raccourcis clavier ne servent qu'avec un clavier. */
+@media (pointer: coarse) {
+  .toolbar-buttons .toolbar-help {
+    display: none;
+  }
+}
+
+/* Un message est affiché au même endroit, ou la fiche a besoin de la place : l'aide s'efface. */
+body:has(.sync-notice) .toolbar-hint {
+  visibility: hidden;
+}
+@media (max-width: 700px), (max-height: 480px) {
+  body:has(.inspector:not([hidden])) .toolbar-hint {
+    display: none;
+  }
+}
+
+/* ---------- Recherche sur la carte ---------- */
+.plan-search {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  width: 270px;
+  display: flex;
+  flex-wrap: wrap;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.2);
+}
+.plan-search input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px 0 0;
+  border: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+.plan-search input:focus {
+  outline: none;
+}
+.plan-search:focus-within {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 4px 18px rgba(13, 39, 66, 0.25);
+}
+.search-open {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.search-list {
+  flex: 0 0 100%;
+  max-height: min(46vh, 380px);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.search-list li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.search-list li[aria-selected='true'],
+.search-list li[role='option']:hover {
+  background: #e9f1fc;
+}
+.search-list li.search-none {
+  color: var(--muted);
+  cursor: default;
+}
+.search-mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0 5px;
+  border-radius: 50%;
+}
+.search-mark.glyph {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  color: #fff;
+}
+.search-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.search-list small {
+  max-width: 45%;
+  color: var(--muted);
+  text-align: right;
+}
+@media (max-width: 700px) {
+  .plan-search:not(.open) {
+    width: 38px;
+  }
+  .plan-search:not(.open) input {
+    display: none;
+  }
+  .plan-search.open {
+    right: 10px;
+    width: auto;
+    z-index: 6;
+  }
+  .plan-search input {
+    /* Safari agrandit la page si le texte du champ est plus petit. */
+    font-size: 16px;
+  }
+  .search-list {
+    max-height: 210px;
+  }
+}
+
+/* ---------- Raccourcis clavier ---------- */
+.keys-dialog {
+  width: min(620px, calc(100vw - 24px));
+  max-height: calc(100dvh - 40px);
+  padding: 20px 22px;
+  border: none;
+  border-radius: 14px;
+  box-shadow: 0 12px 48px rgb(13 39 66 / 0.4);
+  color: var(--ink);
+}
+.keys-dialog::backdrop {
+  background: rgb(13 39 66 / 0.5);
+}
+.keys-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+.keys-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0 26px;
+  margin-bottom: 14px;
+}
+.keys-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 14px;
+}
+.keys-row kbd {
+  min-width: 28px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: #f4f7fa;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+.keys-dialog button.primary {
+  padding: 9px 18px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
 
 /* ---------- Éditeur : fiche d'un objet ---------- */
 .inspector {
@@ -652,10 +909,42 @@ body.panel-hidden .toolbar-hint {
   max-height: calc(100% - 170px);
   overflow-y: auto;
   padding: 12px 14px;
-  background: #fff;
+  /* À peine transparent : avec un fond plein, certains navigateurs peignent aussi du blanc sous la fiche. */
+  background: rgb(255 255 255 / 0.985);
   border-radius: 10px;
   box-shadow: 0 1px 8px rgba(0, 0, 0, 0.25);
   font-size: 13px;
+}
+@media (max-width: 700px) {
+  /* La fiche d'un objet prend la place du panneau, sous la carte : on voit l'objet et sa fiche. */
+  .inspector,
+  body.tool-names .inspector {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: var(--nav-h);
+    width: auto;
+    height: calc((100dvh - 48px - var(--nav-h)) * 0.45);
+    max-height: none;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -4px 18px rgb(13 39 66 / 0.18);
+  }
+}
+@media (max-height: 480px) and (min-width: 701px) {
+  /* Téléphone couché : la fiche prend toute la hauteur de la carte. */
+  .inspector {
+    max-height: calc(100% - 20px);
+  }
+}
+@media (max-width: 1000px) {
+  /* La recherche se replie pour laisser la place à la fiche. */
+  body:has(.inspector:not([hidden])) .plan-search:not(.open) {
+    width: 38px;
+  }
+  body:has(.inspector:not([hidden])) .plan-search:not(.open) input {
+    display: none;
+  }
 }
 
 .inspector h2 {
@@ -1292,6 +1581,88 @@ button.mini {
   color: #fff;
   border-bottom-color: #4fc3f7;
   background: rgba(255, 255, 255, 0.08);
+}
+#tabs button .tab-short {
+  display: none;
+}
+/* Ordinateur : l'accueil se reconnaît à son pictogramme. */
+@media (min-width: 641px) {
+  #tabs button[data-mode='home'] .tab-long {
+    display: none;
+  }
+}
+@media (max-width: 1180px) {
+  #topbar .domain-chip {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  #tabs {
+    margin-left: 0;
+  }
+  #tabs button {
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 13px;
+  }
+}
+/* Tablette tenue droite : le nom de l'onglet ouvert seulement… sauf s'il y a la place. */
+@media (min-width: 641px) and (max-width: 800px) {
+  #tabs button .tab-long {
+    display: none;
+  }
+  #tabs button .tab-short {
+    display: inline;
+  }
+}
+/* Téléphone tenu droit : les onglets descendent sous le pouce, avec leur nom. Pas dans le jeu,
+   où cette place sert aux commandes : ils restent en haut, en pictogrammes. */
+@media (max-width: 640px) and (orientation: portrait) {
+  body:not(.mode-game, .one-part):has(#tabs) {
+    --nav-h: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
+  body:not(.mode-game, .one-part) #tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    height: var(--nav-h);
+    margin: 0;
+    padding: 0 4px env(safe-area-inset-bottom, 0px);
+    gap: 0;
+    background: #fff;
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -2px 12px rgb(13 39 66 / 0.08);
+  }
+  body:not(.mode-game, .one-part) #tabs button {
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 0;
+    border: none;
+    border-top: 3px solid transparent;
+    background: none;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  body:not(.mode-game, .one-part) #tabs button .ico {
+    width: 21px;
+    height: 21px;
+  }
+  body:not(.mode-game, .one-part) #tabs button.on {
+    border-top-color: var(--accent);
+    color: var(--accent);
+  }
+  body:not(.mode-game, .one-part) #tabs button .tab-short {
+    display: inline;
+  }
+  /* Le nom de l'application reprend sa place dans la barre du haut. */
+  body:not(.mode-game) .brand strong {
+    display: inline;
+  }
 }
 
 /* Dans l'onglet « Ouverture des pistes », les outils de l'éditeur disparaissent. */
@@ -3267,6 +3638,22 @@ button.rpl-seg.on {
   display: block;
   padding: 2px 0;
 }
+/* Une case par ligne, le texte bien aligné à côté. */
+.pano-side details .flat-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 3px 0;
+}
+.pano-side details .flat-check input {
+  flex: none;
+  margin: 1px 0 0;
+}
+@media (pointer: coarse) {
+  .pano-side details .flat-check {
+    padding: 7px 0;
+  }
+}
 .pano-stage.over-label {
   cursor: move;
 }
@@ -3551,7 +3938,7 @@ body.mode-perspective #map {
 .sync-notice {
   position: fixed;
   left: 50%;
-  bottom: 18px;
+  bottom: calc(18px + var(--nav-h));
   transform: translateX(-50%);
   z-index: 60;
   display: flex;
@@ -3566,6 +3953,17 @@ body.mode-perspective #map {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
   pointer-events: none;
 }
+.sync-notice button {
+  flex: none;
+  padding: 7px 14px;
+  border: none;
+  border-radius: 7px;
+  background: #fff;
+  color: #12355b;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+}
 /* ---------- Connexion admin ---------- */
 .login-page {
   position: fixed;
@@ -3575,9 +3973,48 @@ body.mode-perspective #map {
   place-items: center;
   padding: 16px;
   overflow: auto;
-  background: linear-gradient(160deg, #12355b 0%, #1f6fd1 60%, #8fb8ec 100%);
+  background: linear-gradient(180deg, #12355b 0%, #1f6fd1 52%, #a9cbf1 100%);
+  transition: opacity 0.3s;
+}
+.login-page.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+.login-scene {
+  position: fixed;
+  inset: auto 0 0;
+  height: min(52vh, 460px);
+}
+.login-lead {
+  margin: 0;
+  color: var(--muted);
+}
+.login-pw {
+  position: relative;
+  display: flex;
+}
+.login-pw input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 70px !important;
+}
+.login-eye {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  bottom: 4px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: #eef3fa;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
 }
 .login-card {
+  position: relative;
   width: min(100%, 380px);
   display: flex;
   flex-direction: column;
@@ -3671,6 +4108,320 @@ body.mode-perspective #map {
 /* Un utilisateur qui n'a qu'une partie : pas de rangée d'onglets. */
 body.one-part #tabs {
   visibility: hidden;
+}
+
+/* ---------- Écran d'ouverture ---------- */
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  background: linear-gradient(180deg, #12355b, #1f6fd1);
+  color: #fff;
+  text-align: center;
+  transition: opacity 0.3s;
+}
+#splash.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+#splash strong {
+  font-size: 24px;
+}
+#splash p {
+  max-width: 340px;
+  margin: 0;
+  opacity: 0.85;
+}
+#splash.stuck .spinner {
+  display: none;
+}
+#splash button {
+  padding: 10px 20px;
+  border: none;
+  border-radius: 8px;
+  background: #fff;
+  color: #12355b;
+  font-weight: 600;
+  cursor: pointer;
+}
+.spinner {
+  width: 26px;
+  height: 26px;
+  border: 3px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.7;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+/* Un onglet dont le code se télécharge (jeu, perspective). */
+.tab-wait {
+  margin: auto;
+  max-width: 380px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--muted);
+}
+.game > .tab-wait {
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+}
+
+/* ---------- Page d'accueil ---------- */
+body.mode-home #side,
+body.mode-home #map,
+body:is(.mode-home, .mode-game, .mode-perspective) .panel-toggle {
+  display: none !important;
+}
+.home {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 0 0 24px;
+  border: none;
+  background: #f1f5fa;
+}
+.home-hero {
+  position: relative;
+  height: clamp(190px, 34vh, 300px);
+  overflow: hidden;
+  background: linear-gradient(180deg, #1d5fb0, #79adea 78%);
+  color: #fff;
+}
+.scenery {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.home-scene {
+  position: absolute;
+  inset: 0;
+}
+/* La cabine monte puis redescend le long de son câble. */
+.scenery-cabin {
+  transform: translate(330px, 239px);
+  animation: cabin 46s ease-in-out infinite alternate;
+}
+@keyframes cabin {
+  from {
+    transform: translate(80px, 283px);
+  }
+  to {
+    transform: translate(1080px, 111px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scenery-cabin,
+  .spinner {
+    animation: none;
+  }
+}
+.home-hello {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  padding: clamp(18px, 4vh, 34px) max(24px, calc((100% - 1080px) / 2)) 40px;
+  background: linear-gradient(180deg, rgb(18 53 91 / 0.45), transparent);
+}
+.home-hello h1 {
+  margin: 0;
+  font-size: clamp(26px, 4vw, 38px);
+  line-height: 1.15;
+  text-shadow: 0 1px 10px rgb(13 39 66 / 0.35);
+}
+.home-hello p {
+  margin: 4px 0 0;
+  font-size: 15px;
+  text-shadow: 0 1px 6px rgb(13 39 66 / 0.5);
+}
+.home-cards {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 14px;
+  max-width: 1120px;
+  margin: -34px auto 0;
+  padding: 0 20px;
+}
+.home-card {
+  --c: var(--accent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgb(13 39 66 / 0.1);
+  transition:
+    box-shadow 0.15s,
+    transform 0.15s;
+}
+.home-card:hover {
+  box-shadow: 0 6px 22px rgb(13 39 66 / 0.18);
+  transform: translateY(-2px);
+}
+.home-perspective {
+  --c: #6a4fb3;
+}
+.home-ops {
+  --c: #23803a;
+}
+.home-tracker {
+  --c: #c8521b;
+}
+.home-game {
+  --c: #c2303a;
+}
+.home button.home-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+}
+/* Toute la carte se touche. */
+.home-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+}
+.home-open:focus-visible {
+  outline: none;
+}
+.home-open:focus-visible::after {
+  outline: 3px solid var(--c);
+}
+.home-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--c) 13%, #fff);
+  color: var(--c);
+}
+.home-title {
+  flex: 1;
+  font-size: 18px;
+  font-weight: 700;
+}
+.home-go {
+  color: var(--muted);
+}
+.home-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.home-info {
+  margin: auto 0 0;
+  padding-top: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.home-info.live {
+  color: #b3261e;
+}
+.home-info.live::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.home-bar {
+  display: block;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #e2e8ef;
+}
+.home-bar span {
+  display: block;
+  height: 100%;
+  background: #2e9e44;
+}
+.home button.home-action {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  min-height: 38px;
+  border-color: color-mix(in srgb, var(--c) 35%, #fff);
+  color: var(--c);
+  font-size: 14px;
+  font-weight: 600;
+}
+.home-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 22px 20px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.home-start select {
+  width: auto;
+}
+@media (max-width: 640px) {
+  .home-cards {
+    gap: 10px;
+    padding: 0 12px;
+  }
+  .home-card {
+    padding: 13px 14px;
+  }
+  .home-hello {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  /* Sur téléphone, on vient surtout pour skier ou ouvrir une piste : ces cartes passent devant. */
+  .home-tracker {
+    order: -3;
+  }
+  .home-ops {
+    order: -2;
+  }
+  .home-game {
+    order: -1;
+  }
+}
+
+/* Actions rares, repliées. */
+details.more {
+  margin-top: 10px;
+}
+details.more summary {
+  margin-left: 0;
+}
+.status.saved {
+  margin: 0;
 }
 
 /* ---------- Utilisateurs (admin) ---------- */

@@ -10,9 +10,22 @@ export interface ToolbarCallbacks {
   onTool(id: string): void;
   onUndo(): void;
   onRedo(): void;
+  onHelp(): void;
 }
 
 const NAMES_KEY = 'plan-des-pistes:noms-outils';
+/** Le choix de la personne ; sinon, les noms sont affichés quand l'écran est assez grand. */
+const namesOn = (): boolean => {
+  const v = localStorage.getItem(NAMES_KEY);
+  // « 0 » a longtemps été écrit d'office, sans que personne ne l'ait choisi : seuls « 1 » et « non » comptent.
+  return v === '1' || (v !== 'non' && matchMedia('(min-width: 1200px) and (min-height: 700px) and (pointer: fine)').matches);
+};
+
+function sepLine(): HTMLElement {
+  const sep = document.createElement('span');
+  sep.className = 'toolbar-sep';
+  return sep;
+}
 
 export class Toolbar {
   readonly root: HTMLElement;
@@ -32,28 +45,32 @@ export class Toolbar {
 
     for (const t of TOOLS) {
       if (t.parent) continue;
-      const b = this.button(t.icon, t.label, () => cb.onTool(t.id));
+      if (t.group) bar.append(sepLine());
+      const b = this.button(t.icon, t.label, () => cb.onTool(t.id), t.key);
       b.dataset.tool = t.id;
       this.buttons.set(t.id, b);
       bar.append(b);
     }
-    const sep = document.createElement('span');
-    sep.className = 'toolbar-sep';
     this.undoBtn = this.button('undo', 'Annuler', cb.onUndo);
     this.redoBtn = this.button('redo', 'Rétablir', cb.onRedo);
     // Afficher le nom des outils à côté des pictogrammes (réglage mémorisé).
     const names = this.button('type', 'Afficher le nom des outils', () => setNames(!document.body.classList.contains('tool-names')));
     names.classList.add('toolbar-names');
-    const setNames = (on: boolean) => {
+    const setNames = (on: boolean, chosen = true) => {
       document.body.classList.toggle('tool-names', on);
       names.classList.toggle('active', on);
       names.title = on ? 'Cacher le nom des outils' : 'Afficher le nom des outils';
-      localStorage.setItem(NAMES_KEY, on ? '1' : '0');
+      names.querySelector('.tool-label')!.textContent = on ? 'Cacher les noms' : 'Nom des outils';
+      if (chosen) localStorage.setItem(NAMES_KEY, on ? '1' : 'non');
     };
-    setNames(localStorage.getItem(NAMES_KEY) === '1');
-    const sep2 = document.createElement('span');
-    sep2.className = 'toolbar-sep';
-    bar.append(sep, this.undoBtn, this.redoBtn, sep2, names);
+    setNames(namesOn(), false);
+    const help = this.button('keyboard', 'Raccourcis', cb.onHelp, '?');
+    help.classList.add('toolbar-help');
+    bar.append(sepLine(), this.undoBtn, this.redoBtn, sepLine(), names, help);
+    // Petit écran : un dégradé en bas de la barre dit qu'il reste des outils en dessous.
+    const more = () => bar.classList.toggle('more', bar.scrollTop + bar.clientHeight < bar.scrollHeight - 6);
+    bar.addEventListener('scroll', more, { passive: true });
+    new ResizeObserver(more).observe(bar);
 
     this.hint = document.createElement('div');
     this.hint.className = 'toolbar-hint';
@@ -61,10 +78,10 @@ export class Toolbar {
     parent.append(this.root);
   }
 
-  private button(glyph: IconName, label: string, onClick: () => void): HTMLButtonElement {
+  private button(glyph: IconName, label: string, onClick: () => void, key?: string): HTMLButtonElement {
     const b = document.createElement('button');
     b.type = 'button';
-    b.title = label;
+    b.title = key ? `${label} (touche ${key})` : label;
     b.setAttribute('aria-label', label);
     const l = document.createElement('span');
     l.className = 'tool-label';

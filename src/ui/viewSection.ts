@@ -5,7 +5,6 @@
 import { icon } from './glyphs';
 import { AMBIANCES, type AmbianceId } from '../map/ambiance';
 import type { PlanMap } from '../map/planMap';
-import { openFlatDialog } from '../flatten/flatDialog';
 import type { ComposeSettings } from '../flatten/page';
 import type { LegendEntry } from '../flatten/compose';
 import type { SectorBox } from '../flatten/sectorsPreset';
@@ -213,6 +212,8 @@ export class ViewSection {
 
   /** Ouvre « Composer le plan » ; avec `addPerspective`, la vue de l'onglet Perspective y est posée tout de suite. */
   async openComposer(addPerspective = false): Promise<void> {
+    // La mise en page n'est téléchargée qu'au moment de s'en servir.
+    const { openFlatDialog } = await import('../flatten/flatDialog');
     this.beforeCapture?.();
     const result = await openFlatDialog(this.planMap, this.settings.flat, {
       storeKey: this.storeKey(),

@@ -207,6 +207,7 @@ export class Inspector {
     const editBtn: Action = ['Modifier la forme', '', () => this.editor.startShapeEdit(), 'pencil'];
     const actions = this.actions([
       editBtn,
+      ...(this.editor.canDuplicate(id) ? ([['Dupliquer', '', () => this.editor.duplicateSelected(), 'copy']] as Action[]) : []),
       ['Supprimer', 'danger', () => this.editor.deleteSelected(), 'trash'],
       ['Fermer', '', () => this.editor.select(undefined), 'x'],
     ]);

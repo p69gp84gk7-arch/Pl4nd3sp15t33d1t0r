@@ -8,6 +8,8 @@
  * Les écrans de diffusion et la page du registre restent ouverts sans connexion.
  */
 import { DEFAULT_SHEET_URL } from '../stations';
+import { greeting } from '../ui/home';
+import { scenerySvg } from '../ui/scenery';
 import { adminLogin, canWrite, loadSheetConfig, type LoginReply, LoginRefused, saveSheetConfig, type SheetConfig } from '../ops/sheet';
 import { PART_IDS, readSession, type Session, SESSION_KEY, userKey } from './space';
 
@@ -67,30 +69,43 @@ export async function stillValid(fetchFn: typeof fetch = fetch): Promise<boolean
   }
 }
 
-/** Écran de connexion. `done` est appelé une fois connecté. */
-export function showLogin(done: () => void): void {
+/** Écran de connexion. `done` ouvre l'application une fois connecté (l'écran reste le temps qu'elle arrive). */
+export function showLogin(done: () => Promise<unknown>): void {
   const page = document.createElement('div');
   page.className = 'login-page';
   page.innerHTML = `
+    <div class="login-scene">${scenerySvg()}</div>
     <form class="login-card" autocomplete="on">
       <div class="login-brand">
         <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M3 19 9.5 8l3.5 5.5 2-3L21 19z" fill="currentColor"/></svg></span>
         <div><strong>Plan des Pistes</strong> <span>Editor</span></div>
       </div>
-      <h1>Connexion</h1>
-      <label>Identifiant<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
-      <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
+      <h1>${greeting('')} !</h1>
+      <p class="login-lead">Connectez-vous pour retrouver le plan, l’ouverture des pistes, vos sorties et le jeu.</p>
+      <label>Identifiant<input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" required></label>
+      <label>Mot de passe
+        <span class="login-pw"><input name="password" type="password" autocomplete="current-password" enterkeyhint="go" required><button type="button" class="login-eye" aria-pressed="false">Voir</button></span>
+      </label>
       <p class="login-msg" role="alert"></p>
       <button type="submit" class="primary">Se connecter</button>
-      <p class="login-hint">Pas encore d’accès ? Demandez un identifiant à la personne qui gère l’application.</p>
+      <p class="login-hint">L’appareil reste connecté, même sans réseau. Pas encore d’accès ? Demandez un identifiant à la personne qui gère l’application.</p>
     </form>`;
   document.body.append(page);
   const form = page.querySelector('form')!;
   const id = form.querySelector<HTMLInputElement>('input[name=username]')!;
   const pw = form.querySelector<HTMLInputElement>('input[name=password]')!;
   const msg = form.querySelector<HTMLElement>('.login-msg')!;
-  const btn = form.querySelector<HTMLButtonElement>('button')!;
-  id.focus();
+  const btn = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  const eye = form.querySelector<HTMLButtonElement>('.login-eye')!;
+  eye.addEventListener('click', () => {
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    eye.textContent = show ? 'Cacher' : 'Voir';
+    eye.setAttribute('aria-pressed', String(show));
+    pw.focus();
+  });
+  // Sur téléphone, le clavier ne s'ouvre pas tout seul par-dessus la page.
+  if (matchMedia('(pointer: fine)').matches) id.focus();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!navigator.onLine) {
@@ -102,15 +117,22 @@ export function showLogin(done: () => void): void {
     msg.textContent = 'Vérification…';
     try {
       await logIn(id.value, pw.value);
-      page.remove();
-      done();
     } catch (err) {
       msg.textContent =
         err instanceof LoginRefused ? err.message : `Tableur injoignable pour l’instant (${err instanceof Error ? err.message : String(err)}). Réessayez.`;
       pw.select();
-    } finally {
       msg.classList.remove('wait');
       btn.disabled = false;
+      return;
+    }
+    msg.textContent = 'Bienvenue ! L’application s’ouvre…';
+    try {
+      await done();
+      page.classList.add('leaving');
+      setTimeout(() => page.remove(), 350);
+    } catch {
+      msg.classList.remove('wait');
+      msg.textContent = 'Connecté, mais l’application n’a pas pu être téléchargée. Vérifiez le réseau, puis rechargez la page.';
     }
   });
 }
