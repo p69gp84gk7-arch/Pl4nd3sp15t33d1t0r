@@ -8,15 +8,18 @@
 import * as THREE from 'three';
 import { el } from '../panorama/panoramaEditor';
 import { icon } from '../ui/glyphs';
-import { downhill, FALL_TIME, SKI, SNOWBOARD, startSkier, step, wrap, type Input, type Landing, type Skier } from './physics';
+import { downhill, FALL_TIME, GRABS, SKI, SNOWBOARD, startSkier, step, wrap, type Grab, type Input, type Landing, type Skier } from './physics';
 import {
   ACHIEVEMENTS,
   challenges,
+  COMBO_TIME,
+  comboFactor,
   Discovery,
   discoverable,
   FINISH_RADIUS,
   formatDistance,
   formatTime,
+  grabName,
   medalFor,
   newAchievements,
   parseProgress,
@@ -28,26 +31,25 @@ import {
   type Progress,
 } from './progress';
 import { LIFT_TYPES } from '../osm/categories';
-import { advanceRide, boardable, cableAt, liftLines, RIDE_FAST, type LiftLine, type Ride } from './lifts';
+import { advanceRide, boardable, cableAt, liftLines, rideFast, type LiftLine, type Ride } from './lifts';
 import {
-  buildLifts,
-  buildBuildings,
   buildPoles,
   SkiTracks,
   buildCannons,
+  buildKickers,
   buildTerrain,
   buildTrees,
-  DEFAULT_LOOK,
+  drawnHeight,
   groundTexture,
-  LiftCarriers,
   normalAt,
   pisteColor,
   pisteLabel,
-  SEAT_DROP,
-  SkierModel,
   SnowSpray,
-  type SkierLook,
 } from './scene';
+import { DEFAULT_LOOK, SkierModel, type SkierLook } from './skierModel';
+import { buildBuildings } from './buildings';
+import { buildLifts, LiftCarriers, SEAT_DROP } from './liftModels';
+import { HAZE, makeSky, SUN_DIR } from './sky';
 import { loadWorldTerrain } from './terrainLoad';
 import {
   borderPieces,
@@ -60,7 +62,9 @@ import {
   Frame,
   groundOf,
   heightAt,
+  kickerHeight,
   landingSpot,
+  makeKicker,
   outsideRing,
   paintWorld,
   pisteAt,
@@ -120,7 +124,16 @@ const KEYS = {
   brake: ['ArrowDown', 'KeyS'],
   push: ['ArrowUp', 'KeyW', 'KeyZ'],
   jump: ['Space'],
+  grab: ['KeyG'],
 };
+/** Touches directes des grabs (1 à 5, dans l'ordre de GRABS). */
+const GRAB_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'];
+/** Pas du relief dessiné (cases) : plus large sur tablette et téléphone. */
+const meshStep = () => (coarse() ? 3 : 2);
+/** Enfoncement des skis dans la neige non damée (m). */
+const POWDER_SINK = 0.09;
+/** Tremplins posés par le joueur gardés à la fois. */
+const MY_KICKERS = 6;
 
 /** Un grand drapeau d'arrivée (mât et banderole), visible de loin. */
 function makeFlag(): THREE.Group {
@@ -139,9 +152,6 @@ function makeFlag(): THREE.Group {
   return g;
 }
 
-/** Direction du soleil (vers le soleil), repère three.js. */
-const SUN_DIR = new THREE.Vector3(-0.55, 0.62, 0.55).normalize();
-
 export class GameView {
   private active = false;
   private stale = true;
@@ -155,7 +165,7 @@ export class GameView {
   private renderer?: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(60, 1, 0.5, 14000);
-  private sun = new THREE.DirectionalLight('#fff3e2', 2.4);
+  private sun = new THREE.DirectionalLight('#fff2e0', 2.6);
   private tracks = new SkiTracks();
   private poles?: THREE.Group;
   /** Nombre de pistes du plan qui ont leur zone (leurs vraies bordures). */
@@ -202,6 +212,15 @@ export class GameView {
   private steer = 0;
   private keys = new Set<string>();
   private touch = { left: false, right: false, brake: false, push: false, jump: false };
+  /** Grab en cours (choisi au moment où l'on appuie) et bouton de saut déjà tenu au décollage. */
+  private grab?: Grab;
+  private jumpHeld = false;
+  /** Série de figures enchaînées : nombre, et temps restant pour continuer (s). */
+  private combo = { n: 0, left: 0 };
+  /** Les tremplins du plan (snowparks) viennent en premier, puis ceux du joueur. */
+  private parkKickers = 0;
+  private kickerGroup = new THREE.Group();
+  private trickEl = el('div', { class: 'game-trick' });
   private raf = 0;
   private last = 0;
   private orbit = 0;
@@ -223,7 +242,7 @@ export class GameView {
     private root: HTMLElement,
     private opts: GameOptions,
   ) {
-    this.scene.add(this.decor, this.model.root, this.model.ground, this.flag, this.spray.points, this.tracks.mesh);
+    this.scene.add(this.decor, this.model.root, this.model.ground, this.flag, this.spray.points, this.tracks.mesh, this.kickerGroup);
     this.flag.visible = false;
     this.root.replaceChildren(this.stage, this.hud, this.mini, this.pads, el('div', { class: 'game-board-row' }, this.boardBtn, this.skipBtn), this.toastEl, this.menu);
     this.toastEl.hidden = true;
@@ -234,9 +253,10 @@ export class GameView {
     this.skipBtn.addEventListener('click', () => this.ride && this.arrive());
     this.hud.append(
       el('div', { class: 'game-speed' }, this.speedEl, el('small', {}, ' km/h'), el('br'), this.altEl),
-      el('div', { class: 'game-hud-mid' }, this.whereEl, this.chronoEl),
+      el('div', { class: 'game-hud-mid' }, this.whereEl, this.chronoEl, this.trickEl),
       this.hudButtons(),
     );
+    this.trickEl.hidden = true;
     this.buildPads();
     this.mini.addEventListener('click', () => {
       this.miniBig = !this.miniBig;
@@ -335,7 +355,7 @@ export class GameView {
       r.outputColorSpace = THREE.SRGBColorSpace;
       // Rendu plus naturel : neige blanche sans être brûlée, ombres douces portées par le soleil.
       r.toneMapping = THREE.NeutralToneMapping;
-      r.toneMappingExposure = 1.0;
+      r.toneMappingExposure = 1.12;
       r.shadowMap.enabled = true;
       r.shadowMap.type = coarse() ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
       this.stage.append(r.domElement);
@@ -367,36 +387,25 @@ export class GameView {
       ...this.lines.flatMap((l) => l.pylons.map((i): [number, number, number] => [l.pts[i][0], l.pts[i][1], l.type === 'tbar' ? 0.35 : 0.6])),
     ];
     this.decor.add(
-      buildTerrain(w, tex, coarse() ? 3 : 2),
+      buildTerrain(w, tex, meshStep()),
       buildTrees(w, coarse() ? 18000 : 50000, !coarse()),
       buildLifts(w, this.lines),
       buildBuildings(w),
-      (this.poles = buildPoles(w, coarse() ? 3 : 2, coarse() ? 4000 : 9000)),
+      (this.poles = buildPoles(w, meshStep(), coarse() ? 4000 : 9000)),
       cannons,
       this.carriers.group,
     );
+    this.parkKickers = w.kickers.length;
+    this.drawKickers(w);
     this.resize();
   }
 
   private setupSky(): void {
-    const top = new THREE.Color('#5d9bd8');
-    const horizon = new THREE.Color('#dbe8f4');
-    const geo = new THREE.SphereGeometry(12000, 24, 16);
-    const pos = geo.getAttribute('position');
-    const cols = new Float32Array(pos.count * 3);
-    const c = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const t = Math.max(0, pos.getY(i) / 12000);
-      c.copy(horizon).lerp(top, Math.pow(t, 0.6));
-      cols.set([c.r, c.g, c.b], i * 3);
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    this.sky = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
-    this.sky.renderOrder = -1;
+    this.sky = makeSky();
     this.scene.add(this.sky);
-    this.scene.fog = new THREE.Fog('#dbe8f4', 1500, 7500);
+    this.scene.fog = new THREE.Fog(HAZE, 1000, 9500);
     // Ciel bleu au-dessus, reflet bleuté de la neige dans les ombres.
-    this.scene.add(new THREE.HemisphereLight('#e6f0ff', '#8796b0', 1.5));
+    this.scene.add(new THREE.HemisphereLight('#e2eeff', '#a3b3cf', 1.6));
     const sun = this.sun;
     // Soleil d'hiver, au sud-ouest, assez bas : les reliefs se lisent bien.
     sun.position.copy(SUN_DIR);
@@ -502,8 +511,8 @@ export class GameView {
     const lifts = list('lift');
     const pistes = list('piste');
     const help = coarse()
-      ? 'À gauche : tourner. À droite : accélérer, freiner, et sauter (tenir pour s’élancer, lâcher pour sauter). En l’air, Gauche / Droite font tourner sur soi, Accélérer et Freiner font des saltos. Au départ d’une remontée, touchez « Monter ».'
-      : 'Flèches ← → (ou Q / D) pour tourner, ↑ (ou Z) pour accélérer (pousser, puis se mettre en boule), ↓ (ou S) pour freiner, Espace pour sauter (tenir pour s’élancer, lâcher pour sauter). En l’air : ← → pour tourner sur soi, ↑ ↓ pour les saltos. E pour prendre une remontée, Échap pour ce menu. Une manette marche aussi.';
+      ? 'À gauche : tourner. À droite : accélérer, freiner, et sauter (tenir pour s’élancer, lâcher pour sauter). « Tremplin » en pose un devant vous. En l’air : Gauche / Droite pour tourner sur soi, Accélérer / Freiner pour les saltos (les deux ensemble : un cork), et Sauter pour attraper ses skis (avec une direction pour changer de grab). Au départ d’une remontée, touchez « Monter ».'
+      : 'Flèches ← → (ou Q / D) pour tourner, ↑ (ou Z) pour accélérer (pousser, puis se mettre en boule), ↓ (ou S) pour freiner, Espace pour sauter (tenir pour s’élancer, lâcher pour sauter). T pose un tremplin devant vous. E pour prendre une remontée, Échap pour ce menu. Une manette marche aussi.';
     return el(
       'div',
       {},
@@ -528,6 +537,31 @@ export class GameView {
       pistes.length ? el('div', { class: 'game-deps' }, ...pistes) : '',
       !lifts.length && !pistes.length ? el('p', { class: 'hint' }, 'Aucune piste ni remontée sur le plan : ajoutez-en dans l’Éditeur.') : '',
       el('p', { class: 'hint game-help' }, help),
+      this.trickHelp(),
+    );
+  }
+
+  /** Le petit guide du freestyle. */
+  private trickHelp(): HTMLElement {
+    const t = coarse();
+    const board = this.look.board;
+    const row = (what: string, how: string) => el('li', {}, el('b', {}, what), el('span', {}, how));
+    const dirs = t ? ['seul', '+ Gauche', '+ Droite', '+ Freiner', '+ Accélérer'] : ['Espace', 'Espace + ←', 'Espace + →', 'Espace + ↓', 'Espace + ↑'];
+    return el(
+      'details',
+      { class: 'game-tricks' },
+      el('summary', {}, 'Freestyle : toutes les figures'),
+      el(
+        'ul',
+        {},
+        row('180, 360, 540…', t ? 'Gauche ou Droite en l’air' : '← ou → en l’air'),
+        row('Salto avant / arrière', t ? 'Accélérer / Freiner en l’air' : '↑ / ↓ en l’air'),
+        row('Cork', 'vrille et salto en même temps'),
+        ...GRABS.map((g, i) => row(`Grab ${grabName(g, board).replace(/ grab$/, '')}`, t ? `Sauter en l’air ${dirs[i]}` : `${dirs[i]} en l’air, ou touche ${i + 1}`)),
+        row('Switch', 'un 180 (ou 540) fait continuer en marche arrière ; repartir d’un saut ainsi rapporte plus'),
+        row('Série', `une nouvelle figure dans les ${COMBO_TIME} secondes multiplie les points (jusqu’à 4 fois)`),
+      ),
+      el('p', { class: 'hint' }, 'Lâchez tout avant la réception : le skieur finit de s’aligner. Les snowparks du plan ont leurs tremplins.'),
     );
   }
 
@@ -852,6 +886,8 @@ export class GameView {
     this.root.classList.remove('riding');
     this.skipBtn.hidden = true;
     this.model.setSeated(false);
+    this.model.reset();
+    this.endCombo();
     this.skier = startSkier(d.x, d.y, downhill(ground, d.x, d.y, 8), ground);
     this.playing = true;
     this.steer = 0;
@@ -893,6 +929,12 @@ export class GameView {
       b.addEventListener('contextmenu', (e) => e.preventDefault());
       return b;
     };
+    const kicker = el('button', { type: 'button', class: 'game-pad kicker', 'aria-label': 'Poser un tremplin' }, icon('trending-up', 24), el('span', {}, 'Tremplin'));
+    kicker.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.placeKicker();
+    });
+    kicker.addEventListener('contextmenu', (e) => e.preventDefault());
     // Pouce gauche : tourner ; pouce droit : accélérer, freiner, sauter.
     this.pads.append(
       el('div', { class: 'game-pad-group' }, pad('left', 'Gauche', 'chevron-left', 'left'), pad('right', 'Droite', 'chevron-right', 'right')),
@@ -900,7 +942,7 @@ export class GameView {
         'div',
         { class: 'game-pad-group' },
         el('div', { class: 'game-pad-mid' }, pad('push', 'Accélérer', 'chevrons-up', 'push'), pad('brake', 'Freiner', 'chevron-down', 'brake')),
-        pad('jump', 'Sauter', 'arrow-big-up', 'jump'),
+        el('div', { class: 'game-pad-mid' }, kicker, pad('jump', 'Sauter', 'arrow-big-up', 'jump')),
       ),
     );
   }
@@ -924,7 +966,12 @@ export class GameView {
       else this.board();
       return;
     }
-    const known = Object.values(KEYS).some((k) => k.includes(e.code));
+    if (down && !e.repeat && e.code === 'KeyT' && !this.paused) {
+      e.preventDefault();
+      this.placeKicker();
+      return;
+    }
+    const known = GRAB_KEYS.includes(e.code) || Object.values(KEYS).some((k) => k.includes(e.code));
     if (e.code === 'Space' && down && e.repeat) {
       e.preventDefault();
       return;
@@ -941,33 +988,91 @@ export class GameView {
     let target = (has(KEYS.right) || this.touch.right ? 1 : 0) - (has(KEYS.left) || this.touch.left ? 1 : 0);
     if (pad && Math.abs(pad.steer) > Math.abs(target)) target = pad.steer;
     // Le virage s'engage progressivement (plus doux au clavier) ; en l'air, tout de suite (vrilles).
-    const rate = this.skier?.air ? 20 : 5;
+    const air = !!this.skier?.air;
+    const rate = air ? 20 : 5;
     this.steer += Math.max(-rate * dt, Math.min(rate * dt, target - this.steer));
-    return {
-      steer: this.steer,
-      brake: has(KEYS.brake) || this.touch.brake || !!pad?.brake,
-      push: has(KEYS.push) || this.touch.push || !!pad?.push,
-      jump: has(KEYS.jump) || this.touch.jump || !!pad?.jump,
-    };
+    const brake = has(KEYS.brake) || this.touch.brake || !!pad?.brake;
+    const push = has(KEYS.push) || this.touch.push || !!pad?.push;
+    const jump = has(KEYS.jump) || this.touch.jump || !!pad?.jump;
+    // Grab : en l'air, la touche de saut (appuyée de nouveau) ou G, avec une direction ; ou 1 à 5.
+    if (!air || !jump) this.jumpHeld = jump;
+    const direct = GRAB_KEYS.findIndex((k) => this.keys.has(k));
+    const hold = air && ((jump && !this.jumpHeld) || has(KEYS.grab) || !!pad?.grab);
+    if (!air || (!hold && direct < 0)) this.grab = undefined;
+    else if (direct >= 0) this.grab = GRABS[direct];
+    else if (!this.grab) this.grab = target < -0.4 ? 'mute' : target > 0.4 ? 'japan' : brake ? 'tail' : push ? 'nose' : 'safety';
+    return { steer: this.steer, brake, push, jump: jump && !air, grab: this.grab };
   }
 
-  /** Manette (si branchée) : stick gauche pour tourner, A sauter, gâchettes accélérer / freiner. */
-  private padWas = { board: false, menu: false };
-  private gamepad(): { steer: number; push: boolean; brake: boolean; jump: boolean } | undefined {
+  /** Pose un tremplin devant le skieur, dans le sens de sa trace. */
+  private placeKicker(): void {
+    const w = this.world;
+    const s = this.skier;
+    if (!w || !s || this.paused || this.ride || s.air || s.fallen) return;
+    if (this.chrono) {
+      this.toast('Pas de tremplin pendant un défi.');
+      return;
+    }
+    const [dx, dy] = [Math.sin(s.heading), Math.cos(s.heading)];
+    // Libre : ni forêt ni bâtiment, et aucun canon ou pylône dans l'élan ni à la réception.
+    const free = ([x, y]: [number, number], run: number) => {
+      const i = cellIndex(w, x, y);
+      if (!groundOf(w).inside(x, y) || i < 0 || w.surf[i] === FOREST || buildingAt(w, x, y)) return false;
+      return !this.obstacles.some(([ox, oy]) => {
+        const along = (ox - x) * dx + (oy - y) * dy;
+        return along > -run && along < 24 && Math.abs((ox - x) * dy - (oy - y) * dx) < 2;
+      });
+    };
+    // Tout droit si possible, sinon un peu sur le côté ou plus loin.
+    const ahead = 16 + s.speed * 1.1;
+    let spot: [number, number] | undefined;
+    for (const side of [0, 1.5, -1.5, 5, -5, 8, -8])
+      for (const far of [0, 6, 12, 18]) {
+        const p: [number, number] = [s.x + dx * (ahead + far) + dy * side, s.y + dy * (ahead + far) - dx * side];
+        if (spot || !free(p, ahead + far)) continue;
+        spot = p;
+        if (Math.abs(side) > 2) this.toast(`Tremplin posé un peu à ${side > 0 ? 'droite' : 'gauche'} : visez-le.`);
+      }
+    if (!spot) {
+      this.toast('Pas la place pour un tremplin ici.');
+      return;
+    }
+    w.kickers.push(makeKicker(w, spot[0], spot[1], s.heading));
+    if (w.kickers.length > this.parkKickers + MY_KICKERS) w.kickers.splice(this.parkKickers, 1);
+    this.drawKickers(w);
+  }
+
+  private drawKickers(w: World): void {
+    this.scene.remove(this.kickerGroup);
+    this.kickerGroup.traverse((m) => {
+      if (m instanceof THREE.Mesh) {
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+      }
+    });
+    this.kickerGroup = buildKickers(w, meshStep());
+    this.scene.add(this.kickerGroup);
+  }
+
+  /** Manette (si branchée) : stick gauche pour tourner, A sauter, gâchettes accélérer / freiner, X ou LB grab, B tremplin. */
+  private padWas = { board: false, menu: false, kicker: false };
+  private gamepad(): { steer: number; push: boolean; brake: boolean; jump: boolean; grab: boolean } | undefined {
     const pads = navigator.getGamepads?.() ?? [];
     const g = [...pads].find((x) => x && x.connected);
     if (!g) return undefined;
     const b = (i: number) => !!g.buttons[i]?.pressed || (g.buttons[i]?.value ?? 0) > 0.4;
     const x = g.axes[0] ?? 0;
-    const board = b(2) || b(3);
+    const board = b(3);
+    const kicker = b(1);
     const menu = b(9);
     if (board && !this.padWas.board) {
       if (this.ride) this.arrive();
       else this.board();
     }
     if (menu && !this.padWas.menu) this.openMenu();
-    this.padWas = { board, menu };
-    return { steer: Math.abs(x) > 0.15 ? x : b(14) ? -1 : b(15) ? 1 : 0, push: b(7) || b(12), brake: b(6) || b(13), jump: b(0) };
+    if (kicker && !this.padWas.kicker) this.placeKicker();
+    this.padWas = { board, menu, kicker };
+    return { steer: Math.abs(x) > 0.15 ? x : b(14) ? -1 : b(15) ? 1 : 0, push: b(7) || b(12), brake: b(6) || b(13), jump: b(0), grab: b(2) || b(4) || b(5) };
   }
 
   // ---------- Boucle de jeu ----------
@@ -977,10 +1082,10 @@ export class GameView {
     this.raf = requestAnimationFrame(this.loop);
     const dt = Math.min(0.05, Math.max(0, (t - this.last) / 1000));
     this.last = t;
+    if (!this.paused) this.lastDt = dt;
     const w = this.world;
     if (!w || !this.renderer) return;
-    const riding = !!this.ride && !this.paused;
-    this.liftClock += dt * (riding ? RIDE_FAST : 1);
+    this.liftClock += dt * (this.ride && !this.paused ? rideFast(this.lines[this.ride.lift]) : 1);
     if (this.playing && this.skier && this.ride) {
       const l = this.lines[this.ride.lift];
       if (!this.paused && advanceRide(this.ride, l, dt)) this.arrive();
@@ -1004,11 +1109,12 @@ export class GameView {
       this.drawSkier(w, this.skier, inp);
       const sk = this.skier;
       if (sk.air || sk.fallen || sk.speed < 0.8) this.tracks.lift();
-      else this.tracks.add(w, coarse() ? 3 : 2, sk.x, sk.y, sk.heading, this.look.board);
+      else this.tracks.add(w, meshStep(), sk.x, sk.y, sk.heading, this.look.board, this.sinkAt(w, sk) > 0.02);
       if (!this.paused) this.placeCamera(false, dt);
       this.updateHud(w, this.skier);
       this.drawMinimap(w, this.skier, dt);
       this.updateBoard(this.skier);
+      this.updateTrick(this.skier, this.paused ? 0 : dt);
     } else this.orbitCamera(w, dt);
     this.carriers?.update(this.liftClock, this.ride);
     this.spray.update(dt);
@@ -1032,40 +1138,86 @@ export class GameView {
     this.sun.target.updateMatrixWorld();
   }
 
-  private drawSkier(w: World, s: Skier, inp: Input): void {
-    const gz = heightAt(w, s.x, s.y);
-    normalAt(w, s.x, s.y, this.normal);
-    // Inclinaison d'après la force du virage (comme un vrai skieur, qui se penche d'autant plus
-    // qu'il tourne fort et vite), lissée.
-    const wantLean = s.air || s.fallen ? 0 : Math.max(-1.3, Math.min(1.3, Math.atan(s.turnG) * 1.6));
-    this.leanNow += (wantLean - this.leanNow) * Math.min(1, this.lastDt * 10);
-    // Flexion : on plie dans le virage, on se grandit entre deux virages ; en boule en schuss.
-    const crouch = s.air ? 0.5 : Math.max(s.charge, inp.push && s.speed > 7 ? 1 : Math.min(0.7, 0.12 + Math.abs(s.turnG) * 0.5 + s.speed / 80));
-    // Le buste reste tourné vers le bas de la pente (« face à la pente »), les jambes tournent dessous.
-    const fall = Math.atan2(this.normal.x, -this.normal.z);
-    const steep = Math.hypot(this.normal.x, this.normal.z);
-    const wantTwist = s.air || s.fallen || steep < 0.05 || s.speed < 2 ? 0 : Math.max(-0.5, Math.min(0.5, -wrap(fall - s.heading) * 0.4));
-    this.twistNow += (wantTwist - this.twistNow) * Math.min(1, this.lastDt * 6);
-    this.model.setTwist(this.twistNow);
-    const fallen = s.fallen > 0 ? Math.min(1, s.fallen * 3) : 0;
-    this.model.pose(s.x, s.y, s.z, s.heading + s.spin, this.normal, this.leanNow, crouch, gz, s.flip, fallen);
+  /** Enfoncement des skis : rien sur la neige damée (et les tremplins), un peu dans la poudreuse. */
+  private sinkAt(w: World, s: Skier): number {
+    if (s.air || groundOf(w).surface(s.x, s.y) === 'piste' || w.kickers.some((k) => kickerHeight(k, s.x, s.y) > 0)) return 0;
+    // Avec de la vitesse, les skis « déjaugent » et remontent.
+    return POWDER_SINK * (1 - Math.min(0.55, s.speed / 30));
   }
-  private leanNow = 0;
+
+  private drawSkier(w: World, s: Skier, inp: Input): void {
+    normalAt(w, s.x, s.y, this.normal);
+    const fall = Math.atan2(this.normal.x, -this.normal.z);
+    this.model.update(
+      {
+        x: s.x,
+        y: s.y,
+        z: s.z,
+        heading: s.heading,
+        ground: (x, y) => drawnHeight(w, x, y, meshStep()),
+        speed: s.speed,
+        turnG: s.air || s.fallen ? 0 : s.turnG,
+        toFall: wrap(fall - s.heading),
+        steep: Math.hypot(this.normal.x, this.normal.z),
+        air: s.air,
+        spin: s.spin,
+        flip: s.flip,
+        grab: s.grab,
+        fakie: s.fakie,
+        charge: s.charge,
+        brake: inp.brake,
+        push: inp.push,
+        fallen: s.fallen > 0 ? Math.min(1, s.fallen * 3) : 0,
+        sink: this.sinkAt(w, s),
+      },
+      this.lastDt,
+    );
+  }
   private camHeading = 0;
-  private twistNow = 0;
   private lastDt = 1 / 60;
+
+  /** La figure en cours, écrite pendant le saut ; et la série, tant qu'elle dure. */
+  private updateTrick(s: Skier, dt: number): void {
+    if (this.combo.n && !s.air) {
+      this.combo.left -= dt;
+      if (this.combo.left <= 0) this.endCombo();
+    }
+    const board = this.look.board;
+    const turns = Math.floor((Math.abs(s.spin) + 0.5) / Math.PI) * 180;
+    const flips = Math.floor((Math.abs(s.flip) + 0.9) / (2 * Math.PI)) * Math.sign(s.flip);
+    const text =
+      s.air && s.airTime > 0.25 && (turns || flips || s.grab)
+        ? trickName({ spin: turns, flips, air: 0, switch: false, from: s.fakie, grab: s.grab }, board)
+        : this.combo.n > 1
+          ? `Série de ${this.combo.n} · ×${String(comboFactor(this.combo.n)).replace('.', ',')}`
+          : s.fakie && !s.air
+            ? 'Switch (marche arrière)'
+            : '';
+    if (text !== this.trickEl.textContent) this.trickEl.textContent = text;
+    this.trickEl.hidden = !text;
+  }
+
+  private endCombo(): void {
+    this.combo = { n: 0, left: 0 };
+  }
 
   /** De la neige soulevée en virage appuyé, en freinant ou en dérapant. */
   private sprayFrom(s: Skier, inp: Input, dt: number): void {
-    this.lastDt = dt;
     if (s.air) return;
-    const hard = Math.abs(s.side) * 1.5 + (inp.brake ? s.speed : 0) + (Math.abs(inp.steer) > 0.6 ? s.speed * 0.4 : 0);
+    const w = this.world!;
+    const deep = this.sinkAt(w, s) > 0.02;
+    const g = Math.abs(s.turnG);
+    const hard = Math.abs(s.side) * 1.5 + (inp.brake ? s.speed : 0) + (g > 0.25 ? s.speed * g * 0.7 : 0) + (deep ? s.speed * 0.8 : 0);
     if (hard < 3 || s.speed < 3) return;
-    const n = Math.min(12, Math.round(hard * dt * 25 + Math.random()));
-    const right = Math.sign(-(inp.steer || 1));
+    const n = Math.min(deep ? 16 : 12, Math.floor(hard * dt * (deep ? 40 : 28) + Math.random()));
+    const right = Math.sign(-(s.turnG || inp.steer || 1));
     const vx = Math.cos(s.heading) * right * 3 + Math.sin(s.heading) * s.speed * 0.3;
     const vy = -Math.sin(s.heading) * right * 3 + Math.cos(s.heading) * s.speed * 0.3;
-    this.spray.emit(n, s.x, s.y, s.z, vx, vy);
+    // La neige part de sous le ski extérieur (dans la poudreuse, des deux).
+    const off = deep ? 0 : 0.3 * right;
+    const x = s.x + Math.cos(s.heading) * off;
+    const y = s.y - Math.sin(s.heading) * off;
+    this.spray.emit(n, x, y, drawnHeight(w, x, y, meshStep()), vx, vy);
   }
 
   /** Percuter un canon ou un pylône : on tombe (ou on s'arrête net, si on allait doucement). */
@@ -1113,17 +1265,23 @@ export class GameView {
     this.spray.emit(l.clean ? 18 : 40, s.x, s.y, s.z, Math.sin(s.heading) * 2, Math.cos(s.heading) * 2);
     if (!l.clean) {
       this.toast(l.spin || l.flips ? 'Chute ! Réception de travers.' : 'Chute !');
+      this.endCombo();
       return;
     }
-    if (l.air < 0.45 && !l.spin && !l.flips) return;
+    const trick = !!(l.spin || l.flips || l.grab);
+    if (l.air < 0.45 && !trick) return;
     const p = this.progress;
-    const pts = trickPoints(l);
+    if (trick) this.combo = { n: this.combo.n + 1, left: COMBO_TIME };
+    const factor = trick ? comboFactor(this.combo.n) : 1;
+    const pts = Math.round(trickPoints(l) * factor);
     const record = pts > p.bestTrick;
     p.bestTrick = Math.max(p.bestTrick, pts);
     p.maxSpin = Math.max(p.maxSpin, Math.abs(l.spin));
     p.maxFlips = Math.max(p.maxFlips, Math.abs(l.flips));
+    if (l.grab && !p.grabs.includes(l.grab)) p.grabs.push(l.grab);
+    if (l.flips && Math.abs(l.spin) >= 360) p.cork = Math.max(p.cork, Math.abs(l.spin));
     if (this.run) this.run.points += pts;
-    this.toast(`${trickName(l)} · ${pts} points${record && (l.spin || l.flips) ? ' · record !' : ''}`, !!(l.spin || l.flips));
+    this.toast(`${trickName(l, this.look.board)} · ${pts} points${factor > 1 ? ` (série ×${String(factor).replace('.', ',')})` : ''}${record && trick ? ' · record !' : ''}`, trick);
     this.checkAchievements();
     this.saveProgress();
   }
@@ -1139,20 +1297,20 @@ export class GameView {
     else this.camHeading += wrap(track - this.camHeading) * Math.min(1, dt * 4);
     const fx = Math.sin(this.camHeading);
     const fy = Math.cos(this.camHeading);
-    const back = 6.5 + s.speed * 0.12;
-    const up = 2.6 + s.speed * 0.04;
+    const back = 4.7 + s.speed * 0.075;
+    const up = 2.0 + s.speed * 0.035;
     const tx = s.x - fx * back;
     const ty = s.y - fy * back;
     const want = new THREE.Vector3(tx, s.z + up, -ty);
     if (snap) this.camPos.copy(want);
     else this.camPos.lerp(want, 1 - Math.exp(-dt * 5));
     // Jamais sous la neige.
-    const floor = heightAt(w, this.camPos.x, -this.camPos.z) + 1.4;
+    const floor = drawnHeight(w, this.camPos.x, -this.camPos.z, meshStep()) + 1.4;
     if (this.camPos.y < floor) this.camPos.y = floor;
     this.camera.position.copy(this.camPos);
-    this.camera.lookAt(s.x + fx * 4, s.z + 1.1, -(s.y + fy * 4));
+    this.camera.lookAt(s.x + fx * 4, s.z + 1.15, -(s.y + fy * 4));
     // Plus on va vite, plus l'angle de vue s'ouvre (sensation de vitesse).
-    const fov = 60 + Math.min(16, Math.max(0, s.speed - 8) * 0.45);
+    const fov = 56 + Math.min(16, Math.max(0, s.speed - 8) * 0.45);
     if (Math.abs(fov - this.camera.fov) > 0.05) {
       this.camera.fov += (fov - this.camera.fov) * (snap ? 1 : Math.min(1, dt * 3));
       this.camera.updateProjectionMatrix();
@@ -1341,6 +1499,8 @@ export class GameView {
     this.root.classList.add('riding');
     this.nearLift = -1;
     this.boardBtn.hidden = true;
+    this.trickEl.hidden = true;
+    this.endCombo();
     this.skipBtn.hidden = false;
     this.pads.hidden = true;
     this.model.setSeated(l.type === 'chair');
@@ -1377,13 +1537,32 @@ export class GameView {
   private drawRider(w: World, l: LiftLine, r: Ride): void {
     const p = cableAt(l, r.s, l.side);
     const gz = heightAt(w, p.x, p.y);
-    if (l.type === 'chair') this.model.poseSeated(p.x, p.y, p.z - SEAT_DROP, p.heading, gz);
-    else {
-      // Perche, tapis (et cabine, où l'on ne se voit pas) : debout sur la neige.
-      normalAt(w, p.x, p.y, this.normal);
-      this.model.pose(p.x, p.y, gz, p.heading, this.normal, 0, 0.15, gz);
-    }
-    if (this.skier) Object.assign(this.skier, { x: p.x, y: p.y, z: gz, heading: p.heading, speed: l.speed, vz: 0, air: false });
+    // Assis sur un télésiège ; debout sur la neige à la perche ou sur le tapis.
+    this.model.update(
+      {
+        x: p.x,
+        y: p.y,
+        z: gz,
+        heading: p.heading,
+        ground: (x, y) => drawnHeight(w, x, y, meshStep()),
+        speed: 0,
+        turnG: 0,
+        toFall: 0,
+        steep: 0,
+        air: false,
+        spin: 0,
+        flip: 0,
+        fakie: false,
+        charge: 0,
+        brake: false,
+        push: false,
+        fallen: 0,
+        sink: 0,
+        ...(l.type === 'chair' ? { seat: p.z - SEAT_DROP } : {}),
+      },
+      this.lastDt,
+    );
+    if (this.skier) Object.assign(this.skier, { x: p.x, y: p.y, z: gz, heading: p.heading, speed: l.speed, vz: 0, air: false, fakie: false });
     this.altEl.textContent = `${Math.round(gz)} m · ${Math.round((r.s / l.length) * 100)} %`;
   }
 

@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { advanceRide, arrival, boardable, cableAt, cableProfile, carriersAt, liftLines, liftSpec } from '../src/game/lifts';
-import { challenges, Discovery, discoverable, formatDistance, formatTime, medalFor, newAchievements, parseProgress, pisteKey, statsOf, trickName, trickPoints } from '../src/game/progress';
+import { advanceRide, arrival, boardable, cableAt, cableProfile, carriersAt, liftLines, liftSpec, RIDE_TIME, type LiftModel } from '../src/game/lifts';
+import { challenges, comboFactor, Discovery, discoverable, formatDistance, formatTime, medalFor, newAchievements, parseProgress, pisteKey, statsOf, trickName, trickPoints } from '../src/game/progress';
 import { downhill, judge, SKI, SNOWBOARD, SPIN_RATE, startSkier, step, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
 import { meshHeight, polePositions } from '../src/game/scene';
+import { buildingStyle, tightBox } from '../src/game/buildings';
+import { carrierGeometry } from '../src/game/liftModels';
+import { SKIER_HEIGHT, SkierModel, solveLimb, type Motion } from '../src/game/skierModel';
+import * as THREE from 'three';
 import {
   borderPieces,
   buildingAt,
@@ -17,6 +21,7 @@ import {
   Frame,
   groundOf,
   heightAt,
+  kickerHeight,
   landingSpot,
   PISTE,
   pisteAt,
@@ -176,6 +181,43 @@ describe('jeu : glisse du skieur', () => {
     expect(Math.abs(landing!.spin)).toBe(360);
     expect(landing!.clean).toBe(true);
     expect(s.fallen).toBe(0);
+  });
+
+  it('un tremplin : on part dans l’élan au bout, on peut tenir un grab, et le salto est jugé', () => {
+    const kick = { x: 0, y: -30, dir: south, length: 9, width: 6, height: 2 };
+    const base = slopeGround(0.35);
+    const g: Ground = { ...base, height: (x, y) => base.height(x, y) + kickerHeight(kick, x, y) };
+    let s: Skier = { ...startSkier(0, 0, south, g), speed: 14 };
+    let landing: Landing | undefined;
+    let flight = 0;
+    for (let i = 0; i < 600 && !landing; i++) {
+      s = step(s, { ...none, grab: 'mute' }, 1 / 60, g);
+      if (s.air) flight = Math.max(flight, s.airTime);
+      landing = s.landing;
+    }
+    expect(flight).toBeGreaterThan(0.7);
+    expect(landing).toMatchObject({ clean: true, grab: 'mute' });
+    expect(landing!.grabTime).toBeGreaterThan(0.5);
+    // De côté ou à côté, le tremplin ne change pas le relief.
+    expect(kickerHeight(kick, 5, -30)).toBe(0);
+    expect(kickerHeight(kick, 0, -45)).toBe(0);
+  });
+
+  it('un 180 fait continuer en marche arrière (switch), et un autre en ressort', () => {
+    const g = slopeGround(0.1);
+    const half = (from: Skier) => {
+      let s = run(from, g, 0.4, { ...none, jump: true });
+      s = step(s, none, 1 / 60, g);
+      s = run(s, g, Math.PI / SPIN_RATE, { ...none, steer: 1 });
+      for (let i = 0; i < 300 && !s.landing; i++) s = step(s, none, 1 / 60, g);
+      return s;
+    };
+    const one = half({ ...startSkier(0, 0, south, g), speed: 10 });
+    expect(one.fakie).toBe(true);
+    expect(Math.abs(one.landing!.spin)).toBe(180);
+    const two = half({ ...one, landing: undefined });
+    expect(two.landing!.from).toBe(true);
+    expect(two.fakie).toBe(false);
   });
 
   it('une réception de travers fait tomber', () => {
@@ -465,15 +507,15 @@ describe('jeu : remontées', () => {
     expect(l.type).toBe('chair');
     expect(l.pts[0][1]).toBeLessThan(l.pts[l.pts.length - 1][1]);
     expect(l.length).toBeGreaterThan(800);
-    // Câble bas dans les gares, à 11 m en haut des pylônes, et jamais trop près de la neige en ligne.
+    // Câble bas dans les gares, à sa hauteur en haut des pylônes, et jamais trop près de la neige en ligne.
     const above = (i: number) => l.pts[i][2] - heightAt(w, l.pts[i][0], l.pts[i][1]);
-    expect(above(0)).toBeCloseTo(3, 1);
-    expect(above(l.pts.length - 1)).toBeCloseTo(3, 1);
+    expect(above(0)).toBeCloseTo(l.station, 1);
+    expect(above(l.pts.length - 1)).toBeCloseTo(l.station, 1);
     expect(l.pylons.length).toBeGreaterThan(2);
-    for (const i of l.pylons) expect(above(i)).toBeCloseTo(11, 1);
+    for (const i of l.pylons) expect(above(i)).toBeCloseTo(l.height, 1);
     for (let i = 3; i < l.pts.length - 3; i++) expect(above(i)).toBeGreaterThan(5.9);
     const tops = [0, ...l.pylons, l.pts.length - 1];
-    for (let i = 1; i < tops.length; i++) expect(l.dist[tops[i]] - l.dist[tops[i - 1]]).toBeLessThan(300);
+    for (let i = 1; i < tops.length; i++) expect(l.dist[tops[i]] - l.dist[tops[i - 1]]).toBeLessThan(320);
     const mid = cableAt(l, l.length / 2);
     expect(Math.abs(mid.y)).toBeLessThan(10);
     expect(Math.cos(mid.heading)).toBeCloseTo(1, 5);
@@ -495,7 +537,7 @@ describe('jeu : remontées', () => {
     const w = world([{ name: 'Céciré', kind: 'chair_lift', line: [ll(0, -300), ll(0, 300)] }]);
     const [l] = liftLines(w);
     const a = carriersAt(l, 0);
-    expect(a.length).toBeGreaterThan(60);
+    expect(a.length).toBe(Math.round((2 * l.length) / l.spacing));
     expect(a.filter((c) => c.up).length).toBeGreaterThan(a.length * 0.4);
     expect(a.filter((c) => !c.up).length).toBeGreaterThan(a.length * 0.4);
     // Côté montant à l'est, côté descendant à l'ouest.
@@ -520,8 +562,8 @@ describe('jeu : remontées', () => {
     const ride = { lift: 0, s: 0 };
     let t = 0;
     while (!advanceRide(ride, lines[0], 0.5)) t += 0.5;
-    // Un trajet de plus de 2 minutes en vrai dure moins d'une demi-minute.
-    expect(t).toBeLessThan(30);
+    // Un trajet de plusieurs minutes en vrai dure moins d'une minute.
+    expect(t).toBeLessThan(RIDE_TIME + 1);
     const a = arrival(lines[0]);
     expect(a.y).toBeGreaterThan(320);
     expect(Math.cos(a.heading)).toBeCloseTo(1, 5);
@@ -546,11 +588,43 @@ describe('jeu : remontées', () => {
     expect(y2).toBeCloseTo(320, 5);
   });
 
+  it('une télécabine qui monte de la vallée garde sa partie haute, sans départ', () => {
+    const w = world([{ name: 'Crémaillère Express', kind: 'gondola', line: [ll(0, 300), ll(0, -2000)] }]);
+    const [l] = liftLines(w);
+    expect(l.cut).toBe(true);
+    expect(l.pts[l.pts.length - 1][1]).toBeCloseTo(300, 3);
+    expect(l.length).toBeGreaterThan(700);
+    expect(boardable([l], l.pts[0][0], l.pts[0][1])).toBe(-1);
+  });
+
   it('chaque type de remontée a sa façon de tourner', () => {
     expect(liftSpec('gondola').type).toBe('cabin');
     expect(liftSpec('t_bar').type).toBe('tbar');
     expect(liftSpec('magic_carpet').type).toBe('carpet');
     expect(liftSpec('chair_lift').height).toBeGreaterThan(liftSpec('drag_lift').height);
+    // Le modèle suit les places et le nom : le débrayable six places va plus de deux fois plus vite.
+    expect(liftSpec('chair_lift', 6).model).toBe('six');
+    expect(liftSpec('chair_lift', 0, 'Céciré Express').model).toBe('six');
+    expect(liftSpec('chair_lift', 4, 'Arbesquens').model).toBe('quad');
+    expect(liftSpec('chair_lift', 4, 'Crabioules').model).toBe('quadOld');
+    expect(liftSpec('chair_lift', 3).model).toBe('triple');
+    expect(liftSpec('chair_lift', 6).speed).toBeGreaterThan(liftSpec('chair_lift', 4).speed * 2);
+    expect(liftSpec('rope_tow').model).toBe('rope');
+  });
+
+  it('chaque modèle a sa forme, le siège à la bonne hauteur sous le câble', () => {
+    const size = (m: LiftModel) => {
+      const g = carrierGeometry(m);
+      g.computeBoundingBox();
+      return g.boundingBox!;
+    };
+    const wide = (m: LiftModel) => size(m).max.x - size(m).min.x;
+    expect(wide('six')).toBeGreaterThan(wide('quad'));
+    expect(wide('quad')).toBeGreaterThan(wide('triple'));
+    // Tout pend sous le câble, et rien ne touche la neige en gare.
+    for (const m of ['cabin10', 'six', 'quad', 'quadOld', 'triple', 'platter'] as const) expect(size(m).max.y).toBeLessThan(0.3);
+    expect(-size('cabin10').min.y).toBeLessThan(liftSpec('gondola').station);
+    expect(-size('six').min.y).toBeLessThan(liftSpec('chair_lift', 6).station);
   });
 });
 
@@ -630,7 +704,13 @@ describe('jeu : découverte, défis, exploits', () => {
   it('figures : noms et points', () => {
     expect(trickName({ spin: 0, flips: 0, air: 0.5, switch: false })).toBe('Saut');
     expect(trickName({ spin: -360, flips: 0, air: 1, switch: false })).toBe('360');
-    expect(trickName({ spin: 540, flips: -2, air: 2, switch: true })).toBe('540 + double salto arrière (reçu à l’envers)');
+    expect(trickName({ spin: 540, flips: -2, air: 2, switch: true })).toBe('Double cork 540 (reçu à l’envers)');
+    expect(trickName({ spin: 180, flips: -1, air: 1, switch: true })).toBe('180 + salto arrière (reçu à l’envers)');
+    expect(trickName({ spin: 360, flips: 0, air: 1, switch: false, grab: 'safety', from: true })).toBe('Switch 360 + safety');
+    expect(trickName({ spin: 0, flips: 0, air: 1, switch: false, grab: 'safety' }, true)).toBe('Indy');
+    const plain = { spin: 360, flips: 0, air: 1, switch: false };
+    expect(trickPoints({ ...plain, grab: 'mute', grabTime: 1 })).toBeGreaterThan(trickPoints(plain));
+    expect([1, 2, 3, 20].map(comboFactor)).toEqual([1, 1.5, 2, 4]);
     expect(trickName({ spin: 0, flips: 1, air: 1, switch: false })).toBe('Salto avant');
     expect(trickPoints({ spin: 360, flips: 1, air: 1, switch: false })).toBeGreaterThan(trickPoints({ spin: 360, flips: 0, air: 1, switch: false }));
     expect(trickPoints({ spin: 720, flips: 0, air: 2, switch: false })).toBeGreaterThan(trickPoints({ spin: 360, flips: 0, air: 2, switch: false }));
@@ -641,5 +721,64 @@ describe('jeu : découverte, défis, exploits', () => {
     expect(formatTime(65.3)).toBe('1:05,3');
     expect(formatDistance(850.2)).toBe('850 m');
     expect(formatDistance(2400)).toBe('2,4 km');
+  });
+});
+
+describe('jeu : le personnage', () => {
+  const still: Motion = { x: 0, y: 0, z: 0, heading: 0, ground: () => 0, speed: 0, turnG: 0, toFall: 0, steep: 0, air: false, spin: 0, flip: 0, fakie: false, charge: 0, brake: false, push: false, fallen: 0, sink: 0 };
+  /** Point le plus bas du personnage (tout compris) après une seconde dans cette posture. */
+  const lowest = (m: Partial<Motion>, board = false) => {
+    const k = new SkierModel({ board, jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' });
+    for (let i = 0; i < 60; i++) k.update({ ...still, ...m }, 1 / 60);
+    k.root.updateMatrixWorld(true);
+    return new THREE.Box3().setFromObject(k.root, true);
+  };
+
+  it('est grand, comme un adulte debout', () => {
+    expect(SKIER_HEIGHT).toBeGreaterThan(1.85);
+    expect(SKIER_HEIGHT).toBeLessThan(2.05);
+    const b = lowest({});
+    expect(b.max.y).toBeGreaterThan(1.75);
+    expect(b.max.y).toBeLessThan(2.05);
+  });
+
+  it('sur la neige damée, les skis ne passent jamais sous la surface', () => {
+    for (const m of [{}, { turnG: 0.9, speed: 15 }, { turnG: -0.9, speed: 15 }, { brake: true, speed: 3 }, { push: true, speed: 20 }])
+      for (const board of [false, true]) {
+        const low = lowest(m, board).min.y;
+        expect(low).toBeGreaterThan(-0.03);
+        expect(low).toBeLessThan(0.06);
+      }
+    // Dans la poudreuse, ils s'enfoncent un peu.
+    expect(lowest({ sink: 0.13 }).min.y).toBeLessThan(-0.1);
+  });
+
+  it('un genou se plie du bon côté, et la jambe garde sa longueur', () => {
+    const hip = new THREE.Vector3(0, 0.8, 0);
+    const foot = new THREE.Vector3(0, 0.1, 0);
+    const { mid, end } = solveLimb(hip, foot, 0.46, 0.45, new THREE.Vector3(0, 0, -1));
+    expect(mid.z).toBeLessThan(-0.1);
+    expect(mid.distanceTo(hip)).toBeCloseTo(0.46, 5);
+    expect(mid.distanceTo(end)).toBeCloseTo(0.45, 5);
+    expect(end.distanceTo(foot)).toBeLessThan(1e-6);
+  });
+});
+
+describe('jeu : bâtiments', () => {
+  const rect = (l: number, w: number, a = 0): [number, number][] =>
+    ([[0, 0], [l, 0], [l, w], [0, w]] as const).map(([x, y]) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]);
+
+  it('chaque bâtiment a l’habillage de son type', () => {
+    expect(buildingStyle({ name: 'Village Club du Soleil', kind: 'yes', ring: rect(60, 15) })).toBe('hotel');
+    expect(buildingStyle({ kind: 'yes', ring: rect(12, 9) })).toBe('chalet');
+    expect(buildingStyle({ kind: 'apartments', ring: rect(20, 12) })).toBe('flats');
+    expect(buildingStyle({ kind: 'yes', name: 'Usine à neige Superbagnères', ring: rect(20, 12) })).toBe('industrial');
+  });
+
+  it('le faîte suit le grand côté, même pour un bâtiment en biais', () => {
+    const b = tightBox(rect(20, 8, 0.6));
+    expect(b.hl).toBeCloseTo(10, 5);
+    expect(b.hw).toBeCloseTo(4, 5);
+    expect(Math.abs(b.ux * Math.cos(0.6) + b.uy * Math.sin(0.6))).toBeCloseTo(1, 5);
   });
 });

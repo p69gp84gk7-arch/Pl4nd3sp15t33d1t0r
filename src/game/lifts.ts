@@ -8,9 +8,16 @@ import { heightAt, worldBbox, type World } from './world';
 
 export type CarrierType = 'chair' | 'cabin' | 'tbar' | 'carpet';
 
+/**
+ * L'appareil à dessiner : télécabine dix places, débrayable six places, fixe quatre places
+ * récent ou ancien, fixe trois places, téléski à perche, fil neige, tapis.
+ */
+export type LiftModel = 'cabin10' | 'six' | 'quad' | 'quadOld' | 'triple' | 'platter' | 'rope' | 'carpet';
+
 /** Comment fonctionne chaque type de remontée. */
 export interface LiftSpec {
   type: CarrierType;
+  model: LiftModel;
   /** Vitesse du câble (m/s). */
   speed: number;
   /** Écart entre deux sièges, cabines ou perches (m). */
@@ -25,18 +32,29 @@ export interface LiftSpec {
   span: number;
 }
 
-export function liftSpec(kind: string): LiftSpec {
-  if (/carpet/.test(kind)) return { type: 'carpet', speed: 1.2, spacing: 3, height: 0.4, station: 0.4, clearance: 0.4, span: 20 };
-  if (/drag|t_bar|j_bar|platter|rope/.test(kind)) return { type: 'tbar', speed: 3, spacing: 14, height: 4, station: 4, clearance: 3.6, span: 60 };
-  if (/gondola|mixed/.test(kind)) return { type: 'cabin', speed: 5, spacing: 45, height: 13, station: 4.3, clearance: 8, span: 400 };
-  if (/cable_car/.test(kind)) return { type: 'cabin', speed: 8, spacing: 400, height: 18, station: 4.3, clearance: 10, span: 900 };
-  return { type: 'chair', speed: 4.5, spacing: 15, height: 11, station: 3, clearance: 6, span: 260 };
+/**
+ * Les réglages d'une remontée d'après son type, son nombre de places et son nom. Vitesses et
+ * écarts sont ceux des appareils de Superbagnères (cabines tous les 88 m à 6 m/s pour la
+ * Crémaillère Express, sièges six places tous les 51 m à 5,5 m/s pour le Céciré Express…).
+ */
+export function liftSpec(kind: string, seats = 0, name = ''): LiftSpec {
+  if (/carpet/.test(kind)) return { type: 'carpet', model: 'carpet', speed: 1.2, spacing: 3, height: 0.4, station: 0.4, clearance: 0.4, span: 20 };
+  if (/rope/.test(kind)) return { type: 'tbar', model: 'rope', speed: 1.5, spacing: 8, height: 1.1, station: 1.1, clearance: 1, span: 40 };
+  if (/drag|t_bar|j_bar|platter/.test(kind)) return { type: 'tbar', model: 'platter', speed: 3.2, spacing: 11, height: 4, station: 4, clearance: 3.6, span: 60 };
+  if (/gondola|mixed/.test(kind)) return { type: 'cabin', model: 'cabin10', speed: 6, spacing: 88, height: 14, station: 4.3, clearance: 8, span: 450 };
+  if (/cable_car/.test(kind)) return { type: 'cabin', model: 'cabin10', speed: 8, spacing: 400, height: 18, station: 4.3, clearance: 10, span: 900 };
+  if (seats >= 6 || (!seats && /express|c[ée]cir[ée]/i.test(name)))
+    return { type: 'chair', model: 'six', speed: 5.5, spacing: 51, height: 12, station: 3.4, clearance: 6, span: 280 };
+  const model = seats > 0 && seats <= 3 ? 'triple' : seats && !/arbesquens/i.test(name) ? 'quadOld' : 'quad';
+  return { type: 'chair', model, speed: 2.4, spacing: 14, height: 10, station: 3, clearance: 6, span: 220 };
 }
 
 /** Une remontée prête à tourner : son câble montant, du bas vers le haut. */
 export interface LiftLine extends LiftSpec {
   name: string;
   kind: string;
+  /** La ligne continue plus bas, hors du domaine : pas de gare en bas, on ne peut pas la prendre. */
+  cut?: boolean;
   /** Points du câble montant (tous les 20 m environ), z = hauteur du câble. */
   pts: [number, number, number][];
   /** Distance depuis le bas pour chaque point. */
@@ -99,23 +117,37 @@ export function cableProfile(flat: [number, number][], ground: number[], spec: L
   return { tops, z };
 }
 
-/** Prépare les remontées du domaine (orientées du bas vers le haut). Celles qui sortent de la grille sont écartées. */
+/**
+ * Prépare les remontées du domaine (orientées du bas vers le haut). Si une remontée
+ * vient de plus loin que la grille (la télécabine qui monte de Luchon), on garde sa partie haute. */
 export function liftLines(w: World): LiftLine[] {
   const [W, S, E, N] = worldBbox(w);
   const inside = ([x, y]: [number, number]) => x > W && x < E && y > S && y < N;
   const out: LiftLine[] = [];
   for (const l of w.lifts) {
-    if (l.pts.length < 2 || !l.pts.every(inside)) continue;
-    const spec = liftSpec(l.kind);
+    if (l.pts.length < 2) continue;
+    const spec = liftSpec(l.kind, l.seats, l.name);
     let pts = l.pts;
-    if (heightAt(w, ...pts[0]) > heightAt(w, ...pts[pts.length - 1])) pts = [...pts].reverse();
-    const flat: [number, number][] = [];
+    const cut = !pts.every(inside);
+    if (cut) {
+      // Seul le bout qui est sur le domaine compte : c'est le haut de la ligne.
+      const [a, b] = [inside(pts[0]), inside(pts[pts.length - 1])];
+      if (a === b) continue;
+      if (a) pts = [...pts].reverse();
+    } else if (heightAt(w, ...pts[0]) > heightAt(w, ...pts[pts.length - 1])) pts = [...pts].reverse();
+    let flat: [number, number][] = [];
     for (let s = 0; s + 1 < pts.length; s++) {
       const [a, b] = [pts[s], pts[s + 1]];
       const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / SAMPLE));
       for (let t = 0; t < n; t++) flat.push([a[0] + ((b[0] - a[0]) * t) / n, a[1] + ((b[1] - a[1]) * t) / n]);
     }
     flat.push(pts[pts.length - 1]);
+    if (cut) {
+      let from = flat.length;
+      while (from > 0 && inside(flat[from - 1])) from--;
+      flat = flat.slice(from);
+    }
+    if (flat.length < 2) continue;
     const ground = flat.map(([x, y]) => heightAt(w, x, y));
     const { tops, z } = cableProfile(flat, ground, spec);
     const p3 = flat.map(([x, y], i): [number, number, number] => [x, y, z[i]]);
@@ -126,12 +158,13 @@ export function liftLines(w: World): LiftLine[] {
     if (length < 10) continue;
     out.push({
       ...spec,
+      ...(cut ? { cut } : {}),
       name: l.name,
       kind: l.kind,
       pts: p3,
       dist,
       length,
-      side: spec.type === 'cabin' ? 3 : spec.type === 'carpet' ? 0 : spec.type === 'tbar' ? 1.4 : 2.2,
+      side: { cabin10: 3, six: 3, quad: 2.4, quadOld: 2.4, triple: 2.1, platter: 1.4, rope: 1, carpet: 0 }[spec.model],
       pylons: tops.slice(1, -1),
     });
   }
@@ -202,7 +235,7 @@ export function boardable(lines: LiftLine[], x: number, y: number): number {
   let best = -1;
   let bestD = BOARD_DIST;
   lines.forEach((l, i) => {
-    if (l.type === 'carpet' && l.length < 15) return;
+    if (l.cut || (l.type === 'carpet' && l.length < 15)) return;
     const d = Math.hypot(l.pts[0][0] - x, l.pts[0][1] - y);
     if (d < bestD) {
       bestD = d;
@@ -229,11 +262,14 @@ export interface Ride {
   s: number;
 }
 
-/** Sur une remontée, le temps passe plus vite : un trajet de plusieurs minutes dure moins d'une minute. */
-export const RIDE_FAST = 5;
+/** Un trajet dure au plus ce temps (s) : sur une remontée, le temps passe plus vite. */
+export const RIDE_TIME = 45;
+
+/** Combien de fois le temps passe plus vite sur cette remontée (au moins 4 fois). */
+export const rideFast = (l: LiftLine): number => Math.max(4, l.length / l.speed / RIDE_TIME);
 
 /** Fait avancer le trajet ; renvoie true à l'arrivée en haut. */
-export function advanceRide(r: Ride, l: LiftLine, dt: number, fast = RIDE_FAST): boolean {
+export function advanceRide(r: Ride, l: LiftLine, dt: number, fast = rideFast(l)): boolean {
   r.s = Math.min(l.length, r.s + l.speed * fast * dt);
   return r.s >= l.length;
 }

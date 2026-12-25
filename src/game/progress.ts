@@ -4,6 +4,7 @@
  */
 import type { GameSource, World } from './world';
 import { heightAt, usedPistes } from './world';
+import type { Grab } from './physics';
 
 /** Une piste se reconnaît à sa couleur et à son nom (les pistes sans nom ne comptent pas). */
 export const pisteKey = (p: { name: string; kind: string }): string => (p.name ? `${p.kind}|${norm(p.name)}` : '');
@@ -36,9 +37,12 @@ export interface Progress {
   /** Plus grande rotation réussie (degrés) et plus de saltos réussis d'un coup. */
   maxSpin: number;
   maxFlips: number;
+  /** Grabs déjà réussis, et plus grand cork (degrés). */
+  grabs: string[];
+  cork: number;
 }
 
-export const emptyProgress = (): Progress => ({ found: [], best: {}, done: [], distance: 0, maxSpeed: 0, maxAir: 0, bestTrick: 0, maxSpin: 0, maxFlips: 0 });
+export const emptyProgress = (): Progress => ({ found: [], best: {}, done: [], grabs: [], cork: 0, distance: 0, maxSpeed: 0, maxAir: 0, bestTrick: 0, maxSpin: 0, maxFlips: 0 });
 
 /** Relit un enregistrement (en ignorant ce qui serait abîmé). */
 export function parseProgress(text: string | null): Progress {
@@ -48,9 +52,10 @@ export function parseProgress(text: string | null): Progress {
     const o = JSON.parse(text) as Partial<Progress>;
     if (Array.isArray(o.found)) p.found = o.found.filter((x) => typeof x === 'string');
     if (Array.isArray(o.done)) p.done = o.done.filter((x) => typeof x === 'string');
+    if (Array.isArray(o.grabs)) p.grabs = o.grabs.filter((x) => typeof x === 'string');
     if (o.best && typeof o.best === 'object')
       for (const [k, v] of Object.entries(o.best)) if (typeof v === 'number' && v > 0) p.best[k] = v;
-    for (const k of ['distance', 'maxSpeed', 'maxAir', 'bestTrick', 'maxSpin', 'maxFlips'] as const) if (typeof o[k] === 'number' && o[k]! >= 0) p[k] = o[k]!;
+    for (const k of ['distance', 'maxSpeed', 'maxAir', 'bestTrick', 'maxSpin', 'maxFlips', 'cork'] as const) if (typeof o[k] === 'number' && o[k]! >= 0) p[k] = o[k]!;
   } catch {
     /* enregistrement illisible : on repart de zéro */
   }
@@ -152,6 +157,8 @@ export interface Stats {
   bestTrick: number;
   maxSpin: number;
   maxFlips: number;
+  grabs?: number;
+  cork?: number;
 }
 
 /** Les exploits à réussir. */
@@ -166,6 +173,8 @@ export const ACHIEVEMENTS: { id: string; label: string; ok: (s: Stats) => boolea
   { id: 'ten-km', label: 'Skier 10 km au total', ok: (s) => s.distance >= 10000 },
   { id: 'spin', label: 'Réussir un 360', ok: (s) => s.maxSpin >= 360 },
   { id: 'flip', label: 'Réussir un salto', ok: (s) => s.maxFlips >= 1 },
+  { id: 'cork', label: 'Réussir un cork (salto et vrille en même temps)', ok: (s) => !!s.cork },
+  { id: 'grabs', label: 'Tenir les cinq grabs', ok: (s) => (s.grabs ?? 0) >= 5 },
   { id: 'trick', label: 'Une figure à 1 000 points', ok: (s) => s.bestTrick >= 1000 },
   { id: 'medal', label: 'Gagner une médaille à un défi', ok: (s) => s.medals >= 1 },
   { id: 'gold', label: 'Gagner une médaille d’or', ok: (s) => s.gold >= 1 },
@@ -184,7 +193,7 @@ export function statsOf(p: Progress, all: { key: string; kind: string }[], list:
     if (m) medals++;
     if (m === 'or') gold++;
   }
-  return { found: all.filter((x) => found.has(x.key)).length, total: all.length, colors, distance: p.distance, maxSpeed: p.maxSpeed, maxAir: p.maxAir, medals, gold, bestTrick: p.bestTrick, maxSpin: p.maxSpin, maxFlips: p.maxFlips };
+  return { found: all.filter((x) => found.has(x.key)).length, total: all.length, colors, distance: p.distance, maxSpeed: p.maxSpeed, maxAir: p.maxAir, medals, gold, bestTrick: p.bestTrick, maxSpin: p.maxSpin, maxFlips: p.maxFlips, grabs: p.grabs.length, cork: p.cork };
 }
 
 /** Exploits nouvellement réussis (ajoutés à `p.done`). */
@@ -214,21 +223,42 @@ export interface TrickLike {
   flips: number;
   air: number;
   switch: boolean;
+  /** Partie en marche arrière (« switch »). */
+  from?: boolean;
+  grab?: Grab;
+  grabTime?: number;
 }
 
+/** Nom d'un grab, à skis ou en snowboard. */
+export function grabName(g: Grab, board = false): string {
+  return board
+    ? { safety: 'indy', mute: 'mute', japan: 'method', tail: 'tail grab', nose: 'nose grab' }[g]
+    : { safety: 'safety', mute: 'mute', japan: 'japan', tail: 'tail grab', nose: 'nose grab' }[g];
+}
+
+/** Secondes pour enchaîner la figure suivante et garder la série. */
+export const COMBO_TIME = 7;
+/** Multiplicateur de points d'une série de `n` figures enchaînées (1 ; 1,5 ; 2… jusqu'à 4). */
+export const comboFactor = (n: number): number => Math.min(4, 1 + Math.max(0, n - 1) * 0.5);
+
 /** Nom d'une figure : « 360 », « Salto arrière », « 540 + double salto avant »… ou « Saut » tout court. */
-export function trickName(t: TrickLike): string {
+export function trickName(t: TrickLike, board = false): string {
   const parts: string[] = [];
   const spin = Math.abs(t.spin);
-  if (spin) parts.push(String(spin));
   const f = Math.abs(t.flips);
-  if (f) parts.push(`${f === 1 ? '' : f === 2 ? 'double ' : f === 3 ? 'triple ' : `${f} × `}salto ${t.flips > 0 ? 'avant' : 'arrière'}`);
+  // Vrille et salto en même temps, avec au moins un tour : une rotation désaxée, un « cork ».
+  const cork = f > 0 && f <= 3 && spin >= 360;
+  if (cork) parts.push(`${f === 1 ? '' : f === 2 ? 'double ' : 'triple '}cork ${spin}`);
+  else if (spin) parts.push(String(spin));
+  if (f && !cork) parts.push(`${f === 1 ? '' : f === 2 ? 'double ' : f === 3 ? 'triple ' : `${f} × `}salto ${t.flips > 0 ? 'avant' : 'arrière'}`);
+  if (t.grab) parts.push(grabName(t.grab, board));
   let name = parts.join(' + ') || (t.air >= 1.2 ? 'Grand saut' : 'Saut');
+  if (t.from) name = `switch ${name.charAt(0).toLowerCase()}${name.slice(1)}`;
   if (t.switch) name += ' (reçu à l’envers)';
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 /** Points d'une figure : les rotations et les saltos comptent beaucoup, le temps en l'air un peu. */
 export function trickPoints(t: TrickLike): number {
-  return Math.round((Math.abs(t.spin) / 180) * 150 + Math.abs(t.flips) * 500 + Math.min(4, t.air) * 60 + (t.switch ? 50 : 0));
+  return Math.round((Math.abs(t.spin) / 180) * 150 + Math.abs(t.flips) * 500 + Math.min(4, t.air) * 60 + (t.switch ? 50 : 0) + (t.from ? 100 : 0) + (t.grab ? 120 + Math.min(1.5, t.grabTime ?? 0) * 160 : 0));
 }

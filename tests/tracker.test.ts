@@ -3,6 +3,7 @@
  * descentes sur une piste bleue), nettoyage des points GPS, export GPX.
  */
 import { describe, expect, it } from 'vitest';
+import { lostMinutes } from '../src/tracker/recorder';
 import { cleanPoints, formatDistance, formatDuration, haversine, indexAt, timeline, toGpx, type TrackPlan, type TrackPoint, trackStats, traceParts } from '../src/tracker/track';
 
 const LNG = 0.57;
@@ -164,5 +165,13 @@ describe('traqueur : revoir la journée', () => {
     expect(indexAt(tl.points, tl.points[37].t + 500)).toBe(37);
     expect(indexAt(tl.points, 0)).toBe(0);
     expect(indexAt(tl.points, Number.MAX_SAFE_INTEGER)).toBe(tl.points.length - 1);
+  });
+});
+
+describe('téléphone verrouillé pendant une sortie', () => {
+  it('compte les minutes sans GPS au retour sur la page', () => {
+    const t = Date.parse('2026-12-25T10:00:00Z');
+    expect(lostMinutes(t, t + 20_000)).toBe(0);
+    expect(lostMinutes(t, t + 12 * 60_000)).toBe(12);
   });
 });

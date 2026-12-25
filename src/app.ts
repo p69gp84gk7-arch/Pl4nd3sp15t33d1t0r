@@ -1003,7 +1003,8 @@ function gameSource(): GameSource | undefined {
       .filter((f) => f.properties.layer === 'lifts')
       .flatMap((f) => {
         const line = lineOf(f.geometry);
-        return line ? [{ name: f.properties.name ?? '', kind: f.properties.kind, line }] : [];
+        const seats = Number(f.properties.seats);
+        return line ? [{ name: f.properties.name ?? '', kind: f.properties.kind, line, ...(seats > 0 ? { seats } : {}) }] : [];
       }),
     forests: fc.features
       .filter((f) => f.properties.layer === 'forest' && !isClearing(f))
@@ -1021,7 +1022,8 @@ function gameSource(): GameSource | undefined {
       .flatMap((f) => {
         const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
         const h = Number(f.properties.height);
-        return polys.map((p) => ({ ring: p[0], ...(h > 0 ? { height: h } : {}) }));
+        const { kind, name } = f.properties;
+        return polys.map((p) => ({ ring: p[0], kind, ...(name ? { name } : {}), ...(h > 0 ? { height: h } : {}) }));
       }),
   };
 }
