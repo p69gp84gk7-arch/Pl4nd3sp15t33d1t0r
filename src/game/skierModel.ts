@@ -8,13 +8,15 @@
  *
  * Les postures suivent la technique enseignée en école de ski : skis parallèles, jambes
  * inclinées dans le virage et buste qui reste droit, tourné vers la pente ; on se grandit entre
- * deux virages en plantant le bâton, on fléchit dans la courbe ; chasse-neige à petite vitesse.
+ * deux virages en plantant le bâton, on fléchit dans la courbe ; chasse-neige à petite vitesse ;
+ * pas de patineur pour avancer sur le plat.
  *
  * Repère du personnage : X à droite, Y perpendiculaire à la neige, −Z vers l'avant.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Grab } from './physics';
+import { type Grab, SKATE_MAX } from './physics';
+import { skateBody, skateLeg, type SkateLeg } from './skate';
 
 /** Ce que porte le joueur : skis ou snowboard, et les couleurs de sa tenue. */
 export interface SkierLook {
@@ -302,6 +304,8 @@ export interface Motion {
   sink: number;
   /** Assis sur un siège à cette altitude. */
   seat?: number;
+  /** Avancée dans le cycle du pas de patineur (0 à 1). */
+  stride?: number;
   /** Virage demandé (−1 à 1) : le regard et le buste l'annoncent. */
   steer?: number;
   /** En l'air : vitesse verticale (m/s), temps depuis le décollage et avant la réception (s), vitesses de rotation (rad/s). */
@@ -342,6 +346,9 @@ const POSE = {
   gx: 0, gy: 0, gz: 0,
   switchYaw: 0,
   sink: 0,
+  /** Part du pas de patineur dans le geste (0 à 1), et passage du corps d'un ski à l'autre (m, à droite). */
+  skate: 0,
+  sway: 0,
 };
 type Pose = typeof POSE;
 const KEYS = Object.keys(POSE) as (keyof Pose)[];
@@ -367,7 +374,7 @@ const PART: Record<keyof Pose, string> = {
   gap: 'feet', wedge: 'feet', lead: 'feet', pitch: 'feet', footY: 'feet', footZ: 'feet', cross: 'feet',
   lx: 'hands', ly: 'hands', lz: 'hands', rx: 'hands', ry: 'hands', rz: 'hands',
   lpx: 'poles', lpy: 'poles', lpz: 'poles', rpx: 'poles', rpy: 'poles', rpz: 'poles',
-  hold: 'hold', gx: 'hold', gy: 'hold', gz: 'hold', switchYaw: 'slow', sink: 'slow',
+  hold: 'hold', gx: 'hold', gy: 'hold', gz: 'hold', switchYaw: 'slow', sink: 'slow', skate: 'slow', sway: 'slow',
 };
 
 /** Un pas de ressort (position, vitesse) vers `to`, stable quel que soit `dt`. */
@@ -406,6 +413,8 @@ export class SkierModel {
   private flipRest = 0;
   private flipRestV = 0;
   private push = 0;
+  /** Place de chaque ski pendant le pas de patineur. */
+  private skateLegs: [SkateLeg, SkateLeg] = [skateLeg(0, 0, 0), skateLeg(0, 1, 0)];
   private down = 0;
   private downV = 0;
   private normal = V(0, 1, 0);
@@ -699,6 +708,11 @@ export class SkierModel {
     return this.head.getWorldPosition(out);
   }
 
+  /** La place des skis, s'il est en pas de patineur (pour ses traces). */
+  skateSteps(): [SkateLeg, SkateLeg] | undefined {
+    return this.shown.skate > 0.5 ? this.skateLegs : undefined;
+  }
+
   /** Assis (sur un télésiège) ou debout : la posture change d'un coup. */
   setSeated(on: boolean): void {
     if (on !== this.seated) this.fresh = true;
@@ -827,6 +841,7 @@ export class SkierModel {
       s.look += 0.35 * drift(this.clock * 0.3, 2);
       return;
     }
+    this.stroke(m, s);
     const low = -this.bob;
     s.hip = clamp(s.hip + this.bob, 0.5, 1.01);
     s.bend += low * 0.9;
@@ -852,6 +867,44 @@ export class SkierModel {
       s.ry += a * drift(t * 2.1, 7);
       s.lz += a * drift(t * 1.7, 8);
       s.rz += a * drift(t * 1.9, 9);
+    }
+  }
+
+  /** Avance-t-on en pas de patineur ? Pas en descente raide : là, la pente suffit. */
+  private skating(m: Motion): boolean {
+    if (!m.push || m.brake || m.air || m.fakie || m.fallen > 0 || m.charge > 0 || this.look.board || m.speed >= SKATE_MAX) return false;
+    return m.steep * Math.cos(m.toFall) < 0.3;
+  }
+
+  /**
+   * Le pas de patineur, ajouté à la posture : il suit exactement le rythme des poussées
+   * (`stride`), et entre ou sort en douceur (`skate`).
+   */
+  private stroke(m: Motion, s: Pose): void {
+    const k = clamp(s.skate, 0, 1);
+    if (k < 0.002) return;
+    const at = m.stride ?? (this.clock / 1.3) % 1;
+    this.skateLegs = [skateLeg(at, 0, m.speed), skateLeg(at, 1, m.speed)];
+    const b = skateBody(at);
+    const to = (key: keyof Pose, v: number) => (s[key] += (v - s[key]) * k);
+    s.sway += 0.085 * b.sway * k;
+    s.hip += (0.022 * b.rise - 0.03 * b.poles) * k;
+    s.chest += 0.05 * b.sway * k;
+    s.twist -= 0.07 * b.sway * k;
+    s.bend += 0.3 * b.poles * k;
+    // Les deux bras ensemble, de devant jusque derrière les hanches ; les bâtons restent dans
+    // l'axe de la marche (et d'aplomb si la neige penche).
+    const e = b.poles;
+    for (const [x, y, z, px, py, pz, sign] of [
+      ['lx', 'ly', 'lz', 'lpx', 'lpy', 'lpz', -1],
+      ['rx', 'ry', 'rz', 'rpx', 'rpy', 'rpz', 1],
+    ] as const) {
+      to(x, sign * (0.25 - 0.01 * e));
+      to(y, 0.33 - 0.33 * e);
+      to(z, -0.48 + 0.64 * e);
+      to(px, -Math.tan(s.lean) * (0.93 - 0.5 * e));
+      to(py, -0.93 + 0.5 * e);
+      to(pz, 0.3 + 0.6 * e);
     }
   }
 
@@ -964,8 +1017,17 @@ export class SkierModel {
       p.bend = 0.55;
       p.gap = 0.16;
       hands(0.42, 0.24, -0.36);
-    } else if (m.push && m.speed < 7) {
-      // Poussée simultanée sur les deux bâtons.
+    } else if (this.skating(m)) {
+      // Pas de patineur : buste et regard dans l'axe, jambes souples. Le geste est dans `stroke`.
+      p.skate = 1;
+      p.twist = 0;
+      p.look = -steer * 0.3;
+      p.lead = 0;
+      p.back = tilt * 0.22 + 0.02;
+      p.bend = 0.42;
+      crouch = 0.22;
+    } else if (m.push && m.speed < SKATE_MAX && (this.look.board || m.fakie)) {
+      // Snowboard : on se balance pour prendre de l'élan.
       const c = (this.clock * 1.15) % 1;
       const w = c < 0.45 ? c / 0.45 : 1 - (c - 0.45) / 0.55;
       const e = w * w * (3 - 2 * w);
@@ -1035,6 +1097,7 @@ export class SkierModel {
     const footQ: THREE.Quaternion[] = [];
     const E = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
     const roll = clamp(p.lean, -1.05, 1.05);
+    const skate = board || seated ? 0 : clamp(p.skate, 0, 1);
     for (const i of [0, 1]) {
       const m = i ? 1 : -1;
       const half = board ? 0.148 : 0.062;
@@ -1042,9 +1105,21 @@ export class SkierModel {
       // Chasse-neige : chaque ski sur sa carre intérieure.
       const edge = -roll - (board ? 0 : clamp(p.wedge * 0.7, -0.2, 0.3) * -m);
       const pos = board ? V(0, 0, 0) : V(m * p.gap, 0, p.lead * m);
-      pos.y = p.footY + 0.004 + Math.abs(Math.sin(edge)) * half;
       pos.z += p.footZ;
-      const rot = E(p.pitch, wedge + p.cross * m, edge);
+      let [yaw, tip, on] = [wedge + p.cross * m, p.pitch, edge];
+      let up = p.footY;
+      if (skate > 0) {
+        // Pas de patineur : chaque ski a sa place dans le cycle, spatules ouvertes vers l'extérieur.
+        const l = this.skateLegs[i];
+        pos.x += (m * l.x - pos.x) * skate;
+        pos.z += (l.z - pos.z) * skate;
+        up += l.y * skate;
+        yaw -= m * l.yaw * skate;
+        on += m * l.roll * skate;
+        tip += l.pitch * skate;
+      }
+      pos.y = up + 0.004 + Math.abs(Math.sin(on)) * half + Math.abs(Math.sin(tip)) * (skate > 0 ? 0.85 * skate : 0);
+      const rot = E(tip, yaw, on);
       if (!board || i === 0) {
         const ski = this.skis[board ? 0 : i];
         ski.position.copy(pos);
@@ -1065,7 +1140,7 @@ export class SkierModel {
       .multiply(E(-p.bend * 0.45, 0, 0));
     let hip = V();
     const hipAt = (h: number) =>
-      seated ? V(0, h, 0) : V(mid.x * 0.6 + Math.sin(p.lean) * h, Math.cos(p.lean) * h, (sideways ? 0 : p.back) + mid.z * 0.55).add(sideways ? V(-p.back * 0.6, 0, 0) : V());
+      seated ? V(0, h, 0) : V(mid.x * 0.6 * (1 - skate) + p.sway + Math.sin(p.lean) * h, Math.cos(p.lean) * h, (sideways ? 0 : p.back) + mid.z * 0.55).add(sideways ? V(-p.back * 0.6, 0, 0) : V());
     const joint = (i: number) => V((i ? 1 : -1) * BODY.hipHalf, -0.03, 0).applyQuaternion(pelvisQ).add(hip);
     for (let h = p.hip, n = 0; n < 12; n++, h -= 0.03) {
       hip = hipAt(h);

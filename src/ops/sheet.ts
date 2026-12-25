@@ -15,8 +15,10 @@ import { LOG_COLUMNS, type LogEntry, logRow, type OpsState } from './status';
 export interface SheetConfig {
   /** Adresse du script publié (https://script.google.com/macros/s/…/exec). */
   url: string;
-  /** Mot de passe choisi dans le script (protège l'écriture). */
+  /** Mot de passe : celui du script pour l'admin, le sien pour un autre utilisateur. */
   key: string;
+  /** Identifiant d'un utilisateur créé par l'admin (absent : l'admin). */
+  login?: string;
 }
 
 const CONFIG_KEY = 'plan-des-pistes:sheet';
@@ -33,7 +35,7 @@ export function loadSheetConfig(fallbackUrl: string | undefined = DEFAULT_SHEET_
     const raw = localStorage.getItem(CONFIG_KEY);
     if (raw === UNLINKED) return undefined;
     const c = JSON.parse(raw ?? 'null') as SheetConfig | null;
-    if (c && isSheetUrl(c.url)) return { url: c.url, key: c.key ?? '' };
+    if (c && isSheetUrl(c.url)) return { url: c.url, key: c.key ?? '', ...(c.login ? { login: c.login } : {}) };
   } catch {
     /* rien d'enregistré de lisible */
   }
@@ -51,6 +53,9 @@ export const canWrite = (c: SheetConfig | undefined): boolean => !!c && c.key.le
 export async function sheetPing(cfg: SheetConfig, fetchFn: typeof fetch = fetch): Promise<void> {
   await sheetPost(cfg, { action: 'ping' }, fetchFn);
 }
+
+/** Ce qui dit au script qui fait la demande. */
+const signed = (cfg: SheetConfig, body: Record<string, unknown>) => JSON.stringify({ ...body, key: cfg.key, ...(cfg.login ? { login: cfg.login } : {}) });
 
 /** On n'accepte que des adresses de scripts Google (rien d'autre ne reçoit les données). */
 export function isSheetUrl(url: unknown): url is string {
@@ -83,7 +88,7 @@ export async function sheetPost(cfg: SheetConfig, body: Record<string, unknown>,
   const res = await fetchFn(cfg.url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ ...body, key: cfg.key }),
+    body: signed(cfg, body),
     redirect: 'follow',
   });
   const r = await readReply(res);
@@ -134,7 +139,7 @@ export function unpackPlan(b64: string): unknown {
 // ---------- Test de la liaison ----------
 
 /** Version du script attendue (voir docs/registre-google-sheet.gs). */
-export const SCRIPT_VERSION = 4;
+export const SCRIPT_VERSION = 5;
 
 /** Ce qui ne va pas dans l'adresse collée (ou undefined si elle a la bonne forme). */
 export function sheetUrlProblem(raw: string): string | undefined {
@@ -163,7 +168,7 @@ export interface DiagnosisStep {
 const ACCESS_HELP =
   'Dans Apps Script : « Déployer » → « Gérer les déploiements » → crayon (Modifier) → « Qui peut accéder » : « Tout le monde » (et non « Tout le monde avec un compte Google ») → Version : « Nouvelle version » → « Déployer ».';
 const UPDATE_HELP =
-  'Copiez le nouveau script (bouton « Copier le script »), collez-le à la place de l’ancien dans Apps Script (gardez votre mot de passe), enregistrez, puis « Déployer » → « Gérer les déploiements » → crayon → Version : « Nouvelle version » → « Déployer ».';
+  'Copiez le nouveau script (bouton « Copier le script »), collez-le à la place de l’ancien dans Apps Script (votre mot de passe y est déjà), enregistrez, puis « Déployer » → « Gérer les déploiements » → crayon → Version : « Nouvelle version » → « Déployer ».';
 
 /**
  * Vérifie la liaison pas à pas et dit en clair ce qui ne va pas : adresse, accès
@@ -221,7 +226,9 @@ export async function diagnoseSheet(cfg: SheetConfig, station: string, fetchFn: 
     }
     if (!r.ok || version < SCRIPT_VERSION) {
       const lacks =
-        r.ok && version === 3
+        r.ok && version === 4
+          ? 'on ne peut pas encore créer d’utilisateurs'
+          : r.ok && version === 3
           ? 'les modifications ne partent dans le tableur que toutes les 5 minutes, au lieu de quelques secondes après chacune'
           : r.ok && version === 2
             ? 'l’identifiant admin n’est pas vérifié à la connexion'
@@ -272,15 +279,17 @@ export class OldScript extends Error {
   }
 }
 
-async function postV4(cfg: SheetConfig, body: Record<string, unknown>, fetchFn: typeof fetch): Promise<Reply> {
+/** Une demande que les anciennes versions du script ne connaissent pas : lance alors `OldScript`. */
+export async function sheetPostNew(cfg: SheetConfig, body: Record<string, unknown>, fetchFn: typeof fetch = fetch): Promise<Reply> {
   const res = await fetchFn(cfg.url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ ...body, key: cfg.key }),
+    body: signed(cfg, body),
     redirect: 'follow',
   });
   const r = await readReply(res);
-  if (!r.ok && r.error === 'Action inconnue.') throw new OldScript();
+  // Une version d'avant ne connaît pas l'action (sans station, elle la réclame d'abord).
+  if (!r.ok && (r.error === 'Action inconnue.' || r.error === 'Station manquante.')) throw new OldScript();
   if (!r.ok) throw new Error(r.error ?? 'Le tableur a refusé l’envoi.');
   return r;
 }
@@ -298,13 +307,13 @@ export async function sheetSave(
   meta: { who?: string; count?: number; base?: string },
   fetchFn: typeof fetch = fetch,
 ): Promise<string> {
-  const r = await postV4(cfg, { action: 'save', station, data: packPlan(project), who: meta.who ?? '', count: meta.count ?? 0, base: meta.base ?? '' }, fetchFn);
+  const r = await sheetPostNew(cfg, { action: 'save', station, data: packPlan(project), who: meta.who ?? '', count: meta.count ?? 0, base: meta.base ?? '' }, fetchFn);
   return String(r.id ?? '');
 }
 
 /** Le projet actuel du tableur (sans son contenu), ou undefined s'il n'y en a pas encore. Lance `OldScript`. */
 export async function sheetCurrent(cfg: SheetConfig, station: string, fetchFn: typeof fetch = fetch): Promise<SheetBackup | undefined> {
-  const r = await postV4(cfg, { action: 'current', station }, fetchFn);
+  const r = await sheetPostNew(cfg, { action: 'current', station }, fetchFn);
   const c = r.current as SheetBackup | null | undefined;
   return c && typeof c.id === 'string' && c.id ? c : undefined;
 }
@@ -328,23 +337,23 @@ export interface SheetTrackRow {
 
 /** Les identifiants des sorties gardées dans le tableur. Lance `OldScript`. */
 export async function sheetTracks(cfg: SheetConfig, station: string, fetchFn: typeof fetch = fetch): Promise<string[]> {
-  const r = await postV4(cfg, { action: 'tracks', station }, fetchFn);
+  const r = await sheetPostNew(cfg, { action: 'tracks', station }, fetchFn);
   return Array.isArray(r.tracks) ? r.tracks.map(String) : [];
 }
 
 /** Envoie une sortie terminée (une seule fois : la renvoyer ne la double pas). */
 export async function sheetTrackPut(cfg: SheetConfig, station: string, row: SheetTrackRow, session: unknown, fetchFn: typeof fetch = fetch): Promise<void> {
-  await postV4(cfg, { action: 'trackPut', station, track: row, data: packPlan(session) }, fetchFn);
+  await sheetPostNew(cfg, { action: 'trackPut', station, track: row, data: packPlan(session) }, fetchFn);
 }
 
 export async function sheetTrackGet(cfg: SheetConfig, station: string, id: string, fetchFn: typeof fetch = fetch): Promise<unknown> {
-  const r = await postV4(cfg, { action: 'track', station, id }, fetchFn);
+  const r = await sheetPostNew(cfg, { action: 'track', station, id }, fetchFn);
   if (typeof r.data !== 'string') throw new Error('Sortie vide.');
   return unpackPlan(r.data);
 }
 
 export async function sheetTrackDelete(cfg: SheetConfig, station: string, id: string, fetchFn: typeof fetch = fetch): Promise<void> {
-  await postV4(cfg, { action: 'trackDelete', station, id }, fetchFn);
+  await sheetPostNew(cfg, { action: 'trackDelete', station, id }, fetchFn);
 }
 
 /** Date d'une sauvegarde (en millisecondes), lue au début de son identifiant ; 0 si illisible. */
@@ -353,17 +362,23 @@ export function backupTime(id: string): number {
   return Number.isFinite(t) ? t : 0;
 }
 
-// ---------- Connexion admin ----------
+// ---------- Connexion ----------
 
 /** Le tableur a répondu « non » (et pas : pas de réseau). */
 export class LoginRefused extends Error {}
 
+export interface LoginReply {
+  legacy: boolean;
+  /** Un utilisateur créé par l'admin (absent : c'est l'admin). */
+  user?: { id: string; name: string; rights: string[] };
+}
+
 /**
- * Vérifie l'identifiant et le mot de passe admin auprès du script du tableur.
+ * Vérifie l'identifiant et le mot de passe auprès du script du tableur.
  * Avec un script plus ancien (version 2), seul le mot de passe est vérifié : `legacy` le signale.
  * Lance `LoginRefused` si c'est refusé, une autre erreur si le tableur est injoignable.
  */
-export async function adminLogin(cfg: SheetConfig, id: string, fetchFn: typeof fetch = fetch): Promise<{ legacy: boolean }> {
+export async function adminLogin(cfg: SheetConfig, id: string, fetchFn: typeof fetch = fetch): Promise<LoginReply> {
   const res = await fetchFn(cfg.url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -371,6 +386,8 @@ export async function adminLogin(cfg: SheetConfig, id: string, fetchFn: typeof f
     redirect: 'follow',
   });
   const r = await readReply(res);
+  if (r.ok && r.admin === false)
+    return { legacy: false, user: { id: String(r.id ?? id.trim()), name: String(r.name ?? ''), rights: Array.isArray(r.rights) ? r.rights.map(String) : [] } };
   if (r.ok) return { legacy: false };
   const version = typeof r.version === 'number' ? r.version : 1;
   // Ancien script : le mot de passe est passé (il réclame ensuite une station).

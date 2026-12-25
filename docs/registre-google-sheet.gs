@@ -1,6 +1,6 @@
 /**
  * Plan des Pistes Editor — registre d'ouverture des pistes et sauvegardes dans Google Sheet.
- * Version du script : 4 (l'application vérifie ce numéro avec « Tester la liaison »).
+ * Version du script : 5 (l'application vérifie ce numéro avec « Tester la liaison »).
  *
  * INSTALLATION (une seule fois, environ 5 minutes) :
  *  1. Créez un tableur Google Sheet vide (par ex. « Registre des pistes »).
@@ -29,18 +29,22 @@
  *    secondes après chaque modification faite dans l'application).
  *  - « Sauvegardes » : la liste des sauvegardes du projet (date, opérateur, taille) : une toutes
  *    les 30 minutes pendant le travail, plus celles faites à la main.
- *  - « Sorties » : les sorties du Traqueur (date, durée, distance à ski, dénivelé, vitesse max…).
+ *  - « Sorties » : les sorties du Traqueur (date, durée, distance à ski, dénivelé, vitesse max…),
+ *    avec le skieur (vide : l'admin). Chacun ne voit que les siennes dans l'application.
+ *  - « Utilisateurs » : les comptes créés par l'admin dans l'application (bouton « Utilisateurs »),
+ *    et les parties auxquelles chacun a droit. Les mots de passe n'y sont pas lisibles.
  *  - « Données », « Projet (données) », « Sauvegardes (données) » et « Sorties (données) » :
  *    contenu compressé (ne pas modifier).
  *
- * L'écriture et les sauvegardes demandent le mot de passe. La lecture de l'état des pistes et
+ * L'écriture et les sauvegardes demandent un identifiant et son mot de passe ; le script vérifie
+ * à chaque demande que la personne a droit à cette partie. La lecture de l'état des pistes et
  * du plan publié (pour les écrans) est publique pour qui connaît l'adresse.
  */
 var MOT_DE_PASSE = 'changez-moi';
 // Identifiant pour entrer dans l'application en admin (avec MOT_DE_PASSE). Majuscules indifférentes.
 var IDENTIFIANT_ADMIN = 'admin';
 
-var VERSION = 4;
+var VERSION = 5;
 var CHUNK = 45000; // une cellule contient au plus 50 000 caractères
 var BACKUPS_KEPT = 20; // sauvegardes gardées par station (les plus anciennes sont effacées)
 var HISTORY_SPACING = 30 * 60 * 1000; // une sauvegarde automatique au plus toutes les 30 minutes
@@ -215,49 +219,211 @@ function save_(station, data) {
 
 // ---------- Sorties du Traqueur ----------
 
-var TRACK_HEADER = ['Début', 'Fin', 'Station', 'Durée', 'À ski (km)', 'Dénivelé descendu (m)', 'Descentes', 'Pistes', 'Vitesse max (km/h)', 'Points', 'Identifiant'];
+var TRACK_HEADER = ['Début', 'Fin', 'Station', 'Durée', 'À ski (km)', 'Dénivelé descendu (m)', 'Descentes', 'Pistes', 'Vitesse max (km/h)', 'Points', 'Identifiant', 'Skieur'];
+var TRACK_ID = 10; // colonnes « Identifiant » et « Skieur » (en partant de 0)
+var TRACK_OWNER = 11;
 
-function trackIds_() {
+/** Clé du contenu d'une sortie : à part pour chaque skieur (celles de l'admin gardent l'ancienne clé). */
+function trackKey_(owner, id) {
+  return owner ? owner + '/' + id : id;
+}
+
+/** Les sorties d'un skieur ('' : l'admin, et les sorties d'avant les comptes). */
+function trackIds_(owner) {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Sorties');
   if (!sh || sh.getLastRow() < 2) return [];
-  return sh.getRange(2, 11, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }).filter(function (id) { return id; });
+  return sh
+    .getRange(2, 1, sh.getLastRow() - 1, TRACK_HEADER.length)
+    .getValues()
+    .filter(function (r) { return String(r[TRACK_ID]) && String(r[TRACK_OWNER]) === owner; })
+    .map(function (r) { return String(r[TRACK_ID]); });
 }
 
 /** Ajoute une sortie terminée (une seule fois : la renvoyer ne la double pas). */
-function trackPut_(station, data) {
+function trackPut_(station, data, owner) {
   var t = data.track || {};
   var id = String(t.id || '').replace(/[^a-z0-9_-]/gi, '').slice(0, 60);
   if (!id || typeof data.data !== 'string' || !data.data) return { ok: false, error: 'Sortie vide.' };
-  if (trackIds_().indexOf(id) >= 0) return { ok: true, id: id };
+  if (trackIds_(owner).indexOf(id) >= 0) return { ok: true, id: id };
   var store = sheet_('Sorties (données)', ['Identifiant', 'Partie', 'Contenu']);
-  var rows = chunks_(id, data.data);
+  var rows = chunks_(trackKey_(owner, id), data.data);
   store.getRange(store.getLastRow() + 1, 1, rows.length, 3).setValues(rows);
   var index = sheet_('Sorties', TRACK_HEADER);
+  // Tableur créé avec un script plus ancien : il manque le titre de la colonne « Skieur ».
+  index.getRange(1, TRACK_OWNER + 1, 1, 1).setValues([['Skieur']]);
   index
     .getRange(index.getLastRow() + 1, 1, 1, TRACK_HEADER.length)
     .setNumberFormat('@')
     .setValues([[
       String(t.start || ''), String(t.end || ''), String(t.station || station), String(t.duration || ''), String(t.km || ''),
-      String(t.down || ''), String(t.runs || ''), String(t.pistes || ''), String(t.maxSpeed || ''), String(t.points || ''), id,
+      String(t.down || ''), String(t.runs || ''), String(t.pistes || ''), String(t.maxSpeed || ''), String(t.points || ''), id, owner,
     ]]);
   return { ok: true, id: id };
 }
 
-/** Efface une sortie (ses lignes dans « Sorties » et « Sorties (données) »). */
-function trackDelete_(id) {
+/** Efface une sortie d'un skieur (ses lignes dans « Sorties » et « Sorties (données) »). */
+function trackDelete_(id, owner) {
   ['Sorties', 'Sorties (données)'].forEach(function (name) {
     var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
     if (!sh || sh.getLastRow() < 2) return;
     var width = name === 'Sorties' ? TRACK_HEADER.length : 3;
-    var col = name === 'Sorties' ? width - 1 : 0;
     var last = sh.getLastRow();
     var all = sh.getRange(2, 1, last - 1, width).getValues();
-    var keep = all.filter(function (r) { return String(r[col]) !== id; });
+    var keep = all.filter(function (r) {
+      return name === 'Sorties'
+        ? !(String(r[TRACK_ID]) === id && String(r[TRACK_OWNER]) === owner)
+        : String(r[0]) !== trackKey_(owner, id);
+    });
     if (keep.length === all.length) return;
     sh.getRange(2, 1, last - 1, width).clearContent();
     if (keep.length) sh.getRange(2, 1, keep.length, width).setValues(keep);
   });
   return { ok: true };
+}
+
+// ---------- Utilisateurs ----------
+
+var USER_HEADER = ['Identifiant', 'Nom', 'Accès', 'Actif', 'Créé le', 'Dernière connexion', 'Sel', 'Empreinte'];
+/** Les parties de l'application que l'on peut ouvrir à quelqu'un, et leur nom dans le tableur. */
+var PARTS = { editor: 'Éditeur', ops: 'Ouverture des pistes', tracker: 'Traqueur', game: 'Jeu' };
+/** Ce qu'il faut pour chaque action (une seule des parties suffit) ; [] : être connecté ; absente : l'admin. */
+var RIGHTS = {
+  ping: [],
+  current: [],
+  restore: [],
+  log: ['editor', 'ops'],
+  plan: ['editor', 'ops'],
+  backup: ['editor'],
+  backups: ['editor'],
+  save: ['editor'],
+  tracks: ['tracker'],
+  track: ['tracker'],
+  trackPut: ['tracker'],
+  trackDelete: ['tracker'],
+};
+
+function loginId_(s) {
+  return String(s || '').trim().toLowerCase();
+}
+
+/** Empreinte d'un mot de passe : on peut le vérifier, pas le retrouver. */
+function hash_(salt, password) {
+  var h = salt + '|' + password;
+  for (var i = 0; i < 100; i++)
+    h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + h, Utilities.Charset.UTF_8));
+  return h;
+}
+
+function userRows_() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Utilisateurs');
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, USER_HEADER.length).getValues().map(function (r, i) {
+    var names = String(r[2]).split(',').map(function (s) { return s.trim(); });
+    return {
+      row: i + 2,
+      id: loginId_(r[0]),
+      name: String(r[1]),
+      rights: Object.keys(PARTS).filter(function (p) { return names.indexOf(PARTS[p]) >= 0; }),
+      active: String(r[3]).trim().toLowerCase() === 'oui',
+      created: String(r[4]),
+      last: String(r[5]),
+      salt: String(r[6]),
+      hash: String(r[7]),
+    };
+  });
+}
+
+function findUser_(id) {
+  return userRows_().filter(function (u) { return u.id && u.id === id; })[0] || null;
+}
+
+function now_() {
+  return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+}
+
+/**
+ * Qui fait la demande ? L'admin, un utilisateur actif, ou personne (null).
+ * Sans identifiant (application d'avant les comptes) : seul le mot de passe admin est accepté.
+ */
+function who_(login, key) {
+  var id = loginId_(login);
+  if (typeof key !== 'string' || !key) return null;
+  if (!id || id === loginId_(IDENTIFIANT_ADMIN)) return key === MOT_DE_PASSE ? { admin: true, id: '' } : null;
+  var u = findUser_(id);
+  if (!u || !u.active || !u.salt || hash_(u.salt, key) !== u.hash) return null;
+  return { admin: false, id: u.id, user: u };
+}
+
+function allowed_(who, action) {
+  if (who.admin) return true;
+  var need = Object.prototype.hasOwnProperty.call(RIGHTS, action) ? RIGHTS[action] : null;
+  if (!need) return false;
+  return !need.length || need.some(function (p) { return who.user.rights.indexOf(p) >= 0; });
+}
+
+/** La liste pour l'admin (jamais les empreintes). */
+function users_() {
+  return userRows_().filter(function (u) { return u.id; }).map(function (u) {
+    return { id: u.id, name: u.name, rights: u.rights, active: u.active, created: u.created, last: u.last };
+  });
+}
+
+/** Crée un compte, ou change son nom, ses accès, son mot de passe, ou le met en pause. */
+function userSave_(account) {
+  var a = account || {};
+  var id = loginId_(a.id);
+  if (!/^[a-z0-9][a-z0-9._-]{1,29}$/.test(id)) return { ok: false, error: 'Identifiant : 2 à 30 lettres sans accent, chiffres, points ou tirets.' };
+  if (id === loginId_(IDENTIFIANT_ADMIN)) return { ok: false, error: 'Cet identifiant est celui de l’admin.' };
+  var old = findUser_(id);
+  if (a.create && old) return { ok: false, error: 'Cet identifiant existe déjà.' };
+  if (!a.create && !old) return { ok: false, error: 'Utilisateur introuvable.' };
+  var password = typeof a.password === 'string' ? a.password : '';
+  if ((a.create || password) && password.length < 8) return { ok: false, error: 'Mot de passe : 8 caractères au moins.' };
+  var rights = Array.isArray(a.rights) ? a.rights : old ? old.rights : [];
+  var salt = password ? Utilities.getUuid() : old.salt;
+  var row = [
+    id,
+    String(a.name === undefined ? (old ? old.name : id) : a.name).trim().slice(0, 60) || id,
+    Object.keys(PARTS).filter(function (p) { return rights.indexOf(p) >= 0; }).map(function (p) { return PARTS[p]; }).join(', '),
+    (a.active === undefined ? !old || old.active : !!a.active) ? 'oui' : 'non',
+    old ? old.created : now_(),
+    old ? old.last : '',
+    salt,
+    password ? hash_(salt, password) : old.hash,
+  ];
+  var sh = sheet_('Utilisateurs', USER_HEADER);
+  sh.getRange(old ? old.row : sh.getLastRow() + 1, 1, 1, row.length).setNumberFormat('@').setValues([row]);
+  return { ok: true, users: users_() };
+}
+
+/** Supprime un compte (ses sorties restent dans le tableur). */
+function userDelete_(id) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Utilisateurs');
+  if (sh && sh.getLastRow() > 1) {
+    var last = sh.getLastRow();
+    var keep = sh.getRange(2, 1, last - 1, USER_HEADER.length).getValues().filter(function (r) { return loginId_(r[0]) !== loginId_(id); });
+    sh.getRange(2, 1, last - 1, USER_HEADER.length).clearContent();
+    if (keep.length) sh.getRange(2, 1, keep.length, USER_HEADER.length).setNumberFormat('@').setValues(keep);
+  }
+  return { ok: true, users: users_() };
+}
+
+/** Note la dernière connexion (une fois par heure au plus ; sans gêner si le tableur est occupé). */
+function touch_(id) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(3000);
+  } catch (err) {
+    return;
+  }
+  try {
+    var u = findUser_(id);
+    var date = now_();
+    if (u && u.last.slice(0, 13) !== date.slice(0, 13))
+      SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Utilisateurs').getRange(u.row, 6, 1, 1).setNumberFormat('@').setValues([[date]]);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ---------- Entrées du script ----------
@@ -269,22 +435,27 @@ function doPost(e) {
   } catch (err) {
     return reply_({ ok: false, error: 'Message illisible.' });
   }
-  // Connexion admin : identifiant et mot de passe (sans dire lequel des deux est faux).
+  // Connexion : identifiant et mot de passe (sans dire lequel des deux est faux).
   if (data.action === 'login') {
-    var id = String(data.id || '').trim().toLowerCase();
-    var good = id === String(IDENTIFIANT_ADMIN).trim().toLowerCase() && data.key === MOT_DE_PASSE;
-    return reply_(good ? { ok: true, info: 'Bienvenue.' } : { ok: false, error: 'Identifiant ou mot de passe incorrect.' });
+    var in_ = loginId_(data.id) ? who_(data.id, data.key) : null;
+    if (!in_) return reply_({ ok: false, error: 'Identifiant ou mot de passe incorrect.' });
+    if (in_.admin) return reply_({ ok: true, admin: true });
+    touch_(in_.id);
+    return reply_({ ok: true, admin: false, id: in_.id, name: in_.user.name, rights: in_.user.rights });
   }
-  if (data.key !== MOT_DE_PASSE) return reply_({ ok: false, error: 'Mot de passe incorrect.' });
+  var who = who_(data.login, data.key);
+  if (!who) return reply_({ ok: false, error: 'Mot de passe incorrect.' });
+  if (!allowed_(who, data.action)) return reply_({ ok: false, error: 'Votre compte n’a pas accès à cette partie.' });
+  if (data.action === 'users') return reply_({ ok: true, users: users_() });
   if (data.action === 'ping') return reply_({ ok: true, info: 'Mot de passe accepté.' });
   var station = cleanStation_(data.station);
-  if (!station) return reply_({ ok: false, error: 'Station manquante.' });
+  if (!station && data.action !== 'userSave' && data.action !== 'userDelete') return reply_({ ok: false, error: 'Station manquante.' });
 
   // Lectures protégées par le mot de passe (pas besoin de verrou).
   if (data.action === 'backups') return reply_({ ok: true, backups: backups_(station) });
-  if (data.action === 'tracks') return reply_({ ok: true, tracks: trackIds_() });
+  if (data.action === 'tracks') return reply_({ ok: true, tracks: trackIds_(who.id) });
   if (data.action === 'track') {
-    var track = readBlobFrom_('Sorties (données)', String(data.id || ''));
+    var track = trackIds_(who.id).indexOf(String(data.id || '')) >= 0 ? readBlobFrom_('Sorties (données)', trackKey_(who.id, String(data.id))) : '';
     return track ? reply_({ ok: true, data: track }) : reply_({ ok: false, error: 'Sortie introuvable.' });
   }
   if (data.action === 'current') {
@@ -294,6 +465,8 @@ function doPost(e) {
   }
   if (data.action === 'restore') {
     var now = current_(station);
+    // Sans accès à l'Éditeur, on lit le plan du moment, pas les anciennes sauvegardes.
+    if (!(now && now.id === String(data.id || '')) && !allowed_(who, 'backups')) return reply_({ ok: false, error: 'Sauvegarde introuvable.' });
     var text = now && now.id === String(data.id || '')
       ? readBlobFrom_('Projet (données)', 'projet:' + station)
       : readBlobFrom_('Sauvegardes (données)', String(data.id || ''));
@@ -342,8 +515,10 @@ function doPost(e) {
     }
     if (data.action === 'backup') return reply_(backup_(station, data));
     if (data.action === 'save') return reply_(save_(station, data));
-    if (data.action === 'trackPut') return reply_(trackPut_(station, data));
-    if (data.action === 'trackDelete') return reply_(trackDelete_(String(data.id || '')));
+    if (data.action === 'trackPut') return reply_(trackPut_(station, data, who.id));
+    if (data.action === 'trackDelete') return reply_(trackDelete_(String(data.id || ''), who.id));
+    if (data.action === 'userSave') return reply_(userSave_(data.account));
+    if (data.action === 'userDelete') return reply_(userDelete_(data.id));
     return reply_({ ok: false, error: 'Action inconnue.' });
   } finally {
     lock.releaseLock();

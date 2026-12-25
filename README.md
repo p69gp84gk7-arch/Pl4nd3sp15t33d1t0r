@@ -113,11 +113,18 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Le skieur** : de taille moyenne (1,70 m environ avec le casque et les chaussures), sur des
   **skis à double spatule** (relevés devant et derrière), en **tenue rouge** par défaut. Il skie comme un moniteur : le bas du corps
   s'incline dans le virage pendant que le buste reste droit et tourné vers la pente, il plante
-  le bâton à chaque virage, se met en boule quand il accélère, pousse sur les bâtons au départ,
+  le bâton à chaque virage, se met en boule quand il accélère,
   fait le chasse-neige pour freiner doucement. Il laisse **ses traces** derrière lui. Ses gestes
   sont **souples** : chaque partie du corps suit avec son propre élan, les jambes encaissent le
   relief, le regard annonce le virage ; en l'air, il se déplie, se ramasse, puis tend les jambes
   vers la réception, qu'il amortit.
+- **Pas du patineur** : à plat et au départ, il avance en patinant. Les skis s'ouvrent en V,
+  une jambe pousse après l'autre, et les deux bâtons poussent ensemble **dans l'axe** de la
+  marche, jamais de côté. La vitesse et les traces dans la neige suivent le même rythme. Dans
+  la pente ou lancé, il se met en boule ; en snowboard, on garde la poussée simple.
+- **Chemins et traversées à plat** : une piste étroite (moins de 40 m) est nivelée d'un bord à
+  l'autre, comme le fait la dameuse, même en travers d'un versant raide. Sa pente en long ne
+  change pas, et les pistes larges gardent leur vrai dévers.
 - **Neige damée ferme** : sur les pistes, les skis glissent **sur** la neige sans s'enfoncer.
   En hors-piste, ils restent visibles à la surface, avec une trace plus large et plus de neige
   soulevée.
@@ -267,33 +274,56 @@ Composer) reste là ; les deux partagent les mêmes réglages.
 
 Le réglage est gardé avec le projet (et donc dans le tableur, sur tous les appareils).
 
-## Connexion admin
+## Connexion et utilisateurs
 
-L'application s'ouvre sur un écran **Connexion admin** : identifiant et mot de passe.
+L'application s'ouvre sur un écran **Connexion** : identifiant et mot de passe.
 
-- L'**identifiant** est écrit dans le script du tableur (`IDENTIFIANT_ADMIN`, `admin` au
+### L'admin
+
+- L'**identifiant** de l'admin est écrit dans le script du tableur (`IDENTIFIANT_ADMIN`, `admin` au
   départ ; majuscules sans importance). Le **mot de passe** est celui du tableur
   (`MOT_DE_PASSE`). C'est le script qui vérifie : rien de secret n'est dans le code public.
 - Se connecter relie aussi l'appareil au tableur : plus de mot de passe à taper ailleurs.
-- L'appareil reste connecté (même sans Internet) jusqu'au bouton **Se déconnecter**, en
+- L'admin a accès à tout. L'appareil reste connecté (même sans Internet) jusqu'au bouton **Se déconnecter**, en
   haut à droite. Si le mot de passe est changé dans le script, les appareils déjà
   connectés sont renvoyés à l'écran de connexion à leur prochaine ouverture.
 - Les **écrans de diffusion** (`?ecran=…`) et la page du **registre** (`?registre=…`)
   restent ouverts sans connexion.
 
-> Il faut au moins la **version 3** du script (voir « Mettre à jour le script » plus bas).
+### Donner accès à d'autres personnes
+
+Bouton **Utilisateurs** (en haut à droite, visible par l'admin seulement) :
+
+- **Ajouter un utilisateur** : un nom, un identifiant (proposé), un mot de passe (proposé, tiré
+  au hasard), et les parties à ouvrir : **Éditeur et Perspective**, **Ouverture des pistes**,
+  **Traqueur**, **Jeu**. Un message prêt à envoyer s'affiche ensuite.
+- Toucher quelqu'un dans la liste pour changer ses accès, lui donner un **nouveau mot de
+  passe**, le mettre **en pause** ou le **supprimer** (ses sorties restent dans le tableur). Les
+  changements s'appliquent à sa prochaine ouverture ; le tableur, lui, les applique tout de suite.
+- La personne ne voit que ses onglets. Sans l'Éditeur, elle voit le plan de la station mais
+  ne peut rien y changer.
+- **Chacun ses sorties** : au Traqueur, personne ne voit celles des autres. L'admin peut les lire
+  dans le tableur (onglet « Sorties », colonne « Skieur ») ; c'est écrit dans l'application.
+- Deux personnes sur le même appareil ont chacune leur espace (sorties, progrès du jeu).
+- Les comptes sont dans l'onglet « Utilisateurs » du tableur, sans les mots de passe (seulement
+  une empreinte, qui permet de les vérifier).
+
+> Il faut la **version 5** du script. Si elle manque, le bouton « Utilisateurs » montre les étapes
+> et copie le nouveau script, avec votre mot de passe et votre identifiant déjà écrits dedans.
+
+> Pour la connexion de l'admin, il faut au moins la **version 3** du script (voir « Mettre à jour le script » plus bas).
 > Avec un script plus ancien, seul le mot de passe est vérifié, et un message le rappelle.
 >
 > L'écran de connexion empêche d'ouvrir l'éditeur ; les vraies données (registre,
-> sauvegardes) restent protégées par le script lui-même, qui refuse toute écriture sans
-> le bon mot de passe.
+> sauvegardes, sorties) restent protégées par le script lui-même, qui vérifie à chaque demande
+> le mot de passe et les droits de la personne.
 
 ## Liaison automatique avec le tableur
 
 Le tableur Google Sheet de la station est **relié d'office** : son adresse est écrite dans
 `src/stations.ts` (`sheetUrl`). Il n'y a plus rien à coller ni à importer.
 
-- Le mot de passe du tableur est donné une seule fois, à la **connexion admin** ; il est
+- Le mot de passe du tableur est donné une seule fois, à la **connexion** ; il est
   gardé dans ce navigateur jusqu'à la déconnexion.
 - À l'ouverture (et en revenant sur l'application), le plan **le plus récent** est repris
   du tableur s'il a été modifié sur un autre appareil ; l'état des pistes aussi.
@@ -322,8 +352,8 @@ Le tableur Google Sheet de la station est **relié d'office** : son adresse est 
 > Il faut la **version 4** du script pour l'envoi à chaque modification. Avec la version 3,
 > un message le rappelle à l'ouverture et les modifications partent toutes les 5 minutes.
 > Pour mettre à jour : onglet Ouverture des pistes → Tableur → **Copier le script**,
-> collez-le dans Apps Script à la place de l'ancien (gardez votre mot de passe et votre
-> identifiant), enregistrez, puis **Déployer → Gérer les déploiements → crayon → Version :
+> collez-le dans Apps Script à la place de l'ancien (votre mot de passe et votre identifiant
+> y sont déjà écrits), enregistrez, puis **Déployer → Gérer les déploiements → crayon → Version :
 > Nouvelle version → Déployer**. L'adresse ne change pas.
 
 > L'adresse du script se trouve dans le code, qui est public : n'importe qui peut donc
@@ -346,10 +376,17 @@ en direct, et voir ses statistiques.
     débutant compte comme une verte), et combien de fois chacune ;
   - **domaine skié** : la part de la longueur des pistes du domaine où vous êtes passé ;
   - durée, temps en mouvement, altitude.
-- **Mes sorties** : les sorties terminées, avec leur résumé. « Voir » montre la trace sur la
-  carte et toutes les statistiques ; « Fichier GPX » télécharge la trace (lisible par les
+- **Statistiques** : on choisit **Saison**, **Mois** ou **Semaine**, et les flèches passent à la
+  période d'avant ou d'après. On y trouve les totaux, un graphique (dénivelé, distance,
+  descentes, vitesse max ou temps), les **records**, les **pistes** les plus skiées, les remontées et
+  les sorties. Tout se touche pour entrer dans le détail : une barre ouvre le mois puis la sortie,
+  un record ouvre sa sortie, une piste montre les jours où elle a été skiée. Sur un téléphone,
+  cette rubrique prend tout l'écran.
+- **Mes sorties** : les sorties terminées, rangées par mois. En ouvrir une montre la trace sur la
+  carte et trois parties, **Chiffres**, **Relecture** et **Pistes** ; les flèches passent à la sortie
+  précédente ou suivante ; « Fichier GPX » télécharge la trace (lisible par les
   applications de sport) ; « Supprimer ».
-- **Revoir la journée** (en ouvrant une sortie) : un **curseur** parcourt la journée. En le
+- **Revoir la journée** (partie « Relecture » d'une sortie) : un **curseur** parcourt la journée. En le
   glissant, un point noir avance sur la trace de la carte, un trait vertical avance sur les
   graphiques **altitude** et **vitesse** (couleur de la courbe : orange à ski, violet en
   remontée, gris à l'arrêt), et les chiffres de l'instant s'affichent : heure, piste ou
@@ -928,7 +965,10 @@ src/
   app.ts             l'application et ses onglets
   stations.ts        stations préréglées (centre, zone à télécharger)
   auth/
-    admin.ts         connexion admin (vérifiée par le script du tableur), déconnexion
+    admin.ts         connexion (vérifiée par le script du tableur), déconnexion
+    space.ts         qui est connecté, ses droits, son espace sur l'appareil
+    users.ts         comptes des autres utilisateurs, script prêt à coller
+    usersDialog.ts   fenêtre « Utilisateurs » de l'admin
   osm/               récupération et tri des données OpenStreetMap
     query.ts         requête envoyée au serveur
     categories.ts    couleurs des pistes, types de remontées, services

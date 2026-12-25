@@ -40,7 +40,7 @@ import {
   type SheetBackup,
 } from './ops/sheet';
 import { syncTracks } from './tracker/trackSync';
-import { readMark, syncDecision, writeMark } from './ops/cloudSync';
+import { readerDecision, readMark, syncDecision, writeMark } from './ops/cloudSync';
 import type { Geometry, Point, Position } from 'geojson';
 import { TrackerPanel } from './tracker/trackerPanel';
 import { TrackLayer } from './tracker/trackLayer';
@@ -53,6 +53,8 @@ import { EQUIPMENT, POI_CATEGORIES } from './osm/categories';
 import { icon } from './ui/glyphs';
 import { OrientSection } from './orienteering/orientSection';
 import { adminSession, logOut } from './auth/admin';
+import { can, isAdmin, type Part } from './auth/space';
+import { openUsers } from './auth/usersDialog';
 import { PerspectiveView } from './panorama/perspectiveView';
 import { GameView } from './game/gameView';
 import type { GamePiste, GameSource } from './game/world';
@@ -68,11 +70,16 @@ const store = new PlanStore();
 let saveTimer: number | undefined;
 let loading = false;
 
+/** Sans accès à l'Éditeur, on lit le plan du tableur mais on n'y envoie rien. */
+const mayEdit = can('editor');
+
 async function saveNow(): Promise<void> {
   window.clearTimeout(saveTimer);
   saveTimer = undefined;
   const ok = await saveProject(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current));
-  if (liveMode === false) {
+  if (!mayEdit) {
+    // Rien à envoyer : la copie de cet appareil sert à travailler sans réseau.
+  } else if (liveMode === false) {
     backupDirty = true;
     scheduleBackup();
   } else {
@@ -110,7 +117,7 @@ let liveTimer: number | undefined;
 const LIVE_DELAY = 3000;
 const LIVE_RETRY = 60_000;
 
-const liveReady = () => liveMode !== false && liveDirty && !loading && canWrite(opsModel.sheet) && autoBackupOn() && navigator.onLine;
+const liveReady = () => mayEdit && liveMode !== false && liveDirty && !loading && canWrite(opsModel.sheet) && autoBackupOn() && navigator.onLine;
 
 function scheduleLive(delay = LIVE_DELAY): void {
   window.clearTimeout(liveTimer);
@@ -125,7 +132,7 @@ async function liveSave(): Promise<void> {
 /** Envoie le projet de cet appareil comme « projet actuel » du tableur. */
 async function sendLive(): Promise<void> {
   const cfg = opsModel.sheet;
-  if (!cfg || !canWrite(cfg) || liveBusy) return;
+  if (!mayEdit || !cfg || !canWrite(cfg) || liveBusy) return;
   liveBusy = true;
   liveDirty = false;
   window.clearTimeout(liveTimer);
@@ -166,7 +173,7 @@ let trackAgain = false;
 /** Envoie les sorties terminées, reprend celles des autres appareils, applique les suppressions. */
 async function syncTracksNow(): Promise<void> {
   const cfg = opsModel.sheet;
-  if (!cfg || !canWrite(cfg) || !navigator.onLine || liveMode === false) return;
+  if (!can('tracker') || !cfg || !canWrite(cfg) || !navigator.onLine || liveMode === false) return;
   if (trackSyncing) {
     trackAgain = true;
     return;
@@ -203,6 +210,7 @@ let lastAutoBackup = 0;
 
 async function backupToSheet(): Promise<string> {
   const cfg = opsModel.sheet;
+  if (!mayEdit) return 'Votre compte ne modifie pas le plan.';
   if (!cfg) return 'Reliez d’abord un tableur (adresse du script et mot de passe).';
   if (!canWrite(cfg)) return 'Tapez d’abord le mot de passe du tableur (une fois sur cet appareil).';
   const project = makeProject(station.id, store.serialize(), viewSection.current, styleSection.current);
@@ -219,7 +227,7 @@ async function backupToSheet(): Promise<string> {
   }
 }
 
-const autoBackupReady = () => liveMode === false && backupDirty && !loading && canWrite(opsModel.sheet) && autoBackupOn() && navigator.onLine;
+const autoBackupReady = () => mayEdit && liveMode === false && backupDirty && !loading && canWrite(opsModel.sheet) && autoBackupOn() && navigator.onLine;
 
 function scheduleBackup(): void {
   window.clearTimeout(backupTimer);
@@ -265,9 +273,9 @@ async function syncWithSheet(): Promise<void> {
         oldScript();
       }
     }
-    newest ??= (await sheetBackups(cfg, id))[0];
+    if (mayEdit) newest ??= (await sheetBackups(cfg, id))[0];
     const local = await loadSavedProject(id);
-    const action = syncDecision(newest, local?.savedAt, readMark(id));
+    const action = mayEdit ? syncDecision(newest, local?.savedAt, readMark(id)) : readerDecision(newest, local?.savedAt, readMark(id));
     if (action === 'upload') {
       if (liveMode) {
         await sendLive();
@@ -290,7 +298,7 @@ async function syncWithSheet(): Promise<void> {
       const who = newest.who ? ` par ${newest.who}` : '';
       const msg = `Plan mis à jour depuis le tableur (enregistré le ${newest.date}${who}).`;
       panel.setProjectStatus(msg);
-      showNotice(msg);
+      if (mayEdit) showNotice(msg);
     }
   } catch (err) {
     panel.setProjectStatus(`Tableur injoignable pour l’instant (${err instanceof Error ? err.message : String(err)}).`);
@@ -381,6 +389,10 @@ async function openStation(s: Station): Promise<void> {
       store.reset(saved.features, saved.deletedOsm);
       panel.setStatus(`${saved.features.length} objets`);
       panel.setProjectStatus(`Projet repris (modifié le ${new Date(saved.savedAt).toLocaleString('fr-FR')})`);
+    } else if (!mayEdit && canWrite(opsModel.sheet) && navigator.onLine) {
+      // Le plan vient du tableur, juste après (les données OpenStreetMap seulement s'il n'y en a pas).
+      panel.setStatus('Chargement du plan…');
+      store.reset([]);
     } else {
       panel.setStatus('Chargement des données…');
       store.reset(await downloadOsm(s.bbox, false));
@@ -393,6 +405,16 @@ async function openStation(s: Station): Promise<void> {
   }
   // Le plan de la station a peut-être changé sur un autre appareil : on le reprend du tableur.
   await syncWithSheet();
+  if (!mayEdit && station === s && !store.toCollection().features.length) {
+    try {
+      loading = true;
+      store.reset(await downloadOsm(s.bbox, false));
+    } catch (err) {
+      showNotice(`Le plan n’a pas pu être chargé (${err instanceof Error ? err.message : String(err)}). Rechargez la page.`);
+    } finally {
+      loading = false;
+    }
+  }
 }
 
 /** Change de station (depuis le panneau de l'éditeur ou le choix du domaine de l'onglet Ouverture). */
@@ -611,11 +633,12 @@ const logo = el('span', { class: 'logo' }, icon('mountain-snow', 22));
 const tabs = el('nav', { id: 'tabs', role: 'tablist', 'aria-label': 'Onglets' });
 const domainChip = el('span', { class: 'domain-chip', title: 'Domaine skiable géré' }, icon('map-pin', 15), el('span', {}, station.name));
 const session = adminSession();
-const logout = button('', `Se déconnecter${session ? ` (${session.id})` : ''}`, () => {
+const logout = button('', `Se déconnecter${session ? ` (${session.name ?? session.id})` : ''}`, () => {
   if (!confirm('Se déconnecter de cet appareil ? Il faudra l’identifiant et le mot de passe pour revenir.')) return;
   void (async () => {
     // Ce qui n'est pas encore parti dans le tableur part avant la déconnexion.
     if (saveTimer !== undefined) await saveNow();
+    await syncTracksNow();
     if (backupDirty && canWrite(opsModel.sheet) && navigator.onLine) await backupToSheet();
     logOut();
     location.reload();
@@ -627,6 +650,9 @@ topbar.append(
   tabs,
   el('div', { class: 'topbar-space' }),
   domainChip,
+  ...(isAdmin(session)
+    ? [button('', 'Utilisateurs : donner accès à d’autres personnes', () => (canWrite(opsModel.sheet) ? openUsers(opsModel.sheet!) : showNotice('Reliez d’abord le tableur (Ouverture des pistes → Tableur).')), 'logout-btn', 'users')]
+    : []),
   logout,
 );
 if (session?.legacy)
@@ -640,7 +666,7 @@ if (session?.legacy)
   );
 
 // ---------- Onglet « Ouverture des pistes » ----------
-const opsModel = new OpsModel();
+const opsModel = new OpsModel(!can('ops') && !mayEdit);
 const card: StatusCard = new StatusCard(mapEl, opsModel, {
   readOnly: false,
   onShowInList: (key) => opsPanel.showInList(key),
@@ -1122,6 +1148,8 @@ store.onEdit((changes) => opsModel.logEdits(changes));
 type Mode = 'editor' | 'perspective' | 'ops' | 'tracker' | 'game';
 const MODE_KEY = 'plan-des-pistes:onglet';
 const tabButtons = new Map<Mode, HTMLButtonElement>();
+/** La partie de l'application dont dépend chaque onglet (droits de l'utilisateur). */
+const MODE_PART: Record<Mode, Part> = { editor: 'editor', perspective: 'editor', ops: 'ops', tracker: 'tracker', game: 'game' };
 for (const [mode, label, glyph] of [
   ['editor', 'Éditeur', 'pencil'],
   ['perspective', 'Perspective', 'mountain-snow'],
@@ -1129,6 +1157,7 @@ for (const [mode, label, glyph] of [
   ['tracker', 'Traqueur', 'locate'],
   ['game', 'Jeu', 'gamepad'],
 ] as const) {
+  if (!can(MODE_PART[mode])) continue;
   const b = document.createElement('button');
   b.type = 'button';
   b.role = 'tab';
@@ -1139,6 +1168,7 @@ for (const [mode, label, glyph] of [
 }
 
 function setMode(mode: Mode): void {
+  if (!can(MODE_PART[mode])) return;
   localStorage.setItem(MODE_KEY, mode);
   const ops = mode === 'ops';
   const tracking = mode === 'tracker';
@@ -1173,13 +1203,20 @@ function setMode(mode: Mode): void {
   planMap.map.resize();
 }
 const savedMode = localStorage.getItem(MODE_KEY);
-const startMode: Mode =
-  savedMode === 'ops' || savedMode === 'tracker' || savedMode === 'perspective' || savedMode === 'game' ? savedMode : 'editor';
+// L'onglet de la dernière fois, s'il est ouvert à cette personne ; sinon son premier onglet.
+const startMode: Mode | undefined = tabButtons.has(savedMode as Mode) ? (savedMode as Mode) : [...tabButtons.keys()][0];
 const startOps = startMode === 'ops';
 // Ouvert directement sur l'onglet Ouverture : on va tout de suite sur un domaine géré.
 if (startOps && !station.ops && OPS_STATIONS[0]) changeStation(OPS_STATIONS[0].id);
 else void openStation(station);
-setMode(startMode);
+if (startMode) setMode(startMode);
+else {
+  // Compte sans aucune partie ouverte : un mot d'explication, et rien d'autre.
+  document.getElementById('side')!.hidden = true;
+  showNotice('Votre compte n’a accès à aucune partie pour l’instant : demandez à la personne qui gère l’application.', 3_600_000);
+}
+// Une seule partie ouverte : pas besoin d'onglets ni de choix du domaine.
+document.body.classList.toggle('one-part', tabButtons.size <= 1);
 
 // Pour les essais automatiques : « ?debug » dans l'adresse donne accès aux objets de l'app.
 if (new URLSearchParams(location.search).has('debug'))

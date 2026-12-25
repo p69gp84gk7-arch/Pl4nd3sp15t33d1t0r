@@ -11,7 +11,8 @@ import { SubTabs } from '../ui/subTabs';
 import { type BubbleLayer, shapeOf, statusImg } from './bubbles';
 import type { OpsModel } from './opsModel';
 import { diagnoseSheet, isSheetUrl, sheetBackups, sheetUrlProblem } from './sheet';
-import SHEET_SCRIPT from '../../docs/registre-google-sheet.gs?raw';
+import { copyScript } from '../auth/users';
+import { isAdmin } from '../auth/space';
 import { screenUrl, type ScreenCamera } from './screenUrl';
 import { encodeLayout, loadLayout } from './screenLayout';
 import {
@@ -98,7 +99,8 @@ export class OpsPanel {
 
     this.tabs.add({ id: 'pistes', label: 'Pistes', title: 'Ouvrir et fermer les pistes, registre', icon: 'list' }, this.statusSection(), this.logSection());
     this.tabs.add({ id: 'ecrans', label: 'Écrans', title: 'Écrans de diffusion', icon: 'monitor' }, this.screenSection());
-    this.tabs.add({ id: 'tableur', label: 'Tableur', title: 'Registre dans un tableur Google Sheet', icon: 'sheet' }, this.sheetSection(), this.backupSection());
+    // Le tableur (adresse, mot de passe, sauvegardes) : seulement pour l'admin.
+    if (isAdmin()) this.tabs.add({ id: 'tableur', label: 'Tableur', title: 'Registre dans un tableur Google Sheet', icon: 'sheet' }, this.sheetSection(), this.backupSection());
     root.append(this.tabs.root);
     model.onChange(() => this.render());
     model.onLog(() => void this.renderLog());
@@ -510,16 +512,8 @@ export class OpsPanel {
     };
     const test = button('Tester la liaison', 'Vérifier pas à pas l’adresse, l’accès, la version du script et le mot de passe', () => void runTest(), '', 'stethoscope');
     const copy = button('Copier le script', 'Copier le script à coller dans Apps Script (nouvelle version)', async () => {
-      try {
-        await navigator.clipboard.writeText(SHEET_SCRIPT);
-        copy.replaceChildren(icon('check'), ' Script copié');
-      } catch {
-        const blob = new Blob([SHEET_SCRIPT], { type: 'text/plain' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'registre-google-sheet.gs';
-        a.click();
-      }
+      const done = await copyScript(this.model.sheet);
+      copy.replaceChildren(icon('check'), done === 'copied' ? ' Script copié' : ' Script téléchargé');
       setTimeout(() => copy.replaceChildren(icon('file-text'), ' Copier le script'), 2000);
     }, '', 'file-text');
     const send = button('Envoyer maintenant', 'Envoyer tout de suite le registre et l’état des pistes', () => void this.model.syncNow());
@@ -565,7 +559,7 @@ export class OpsPanel {
           'ol',
           {},
           el('li', {}, 'Ouvrez le tableur Google Sheet → menu Extensions → Apps Script.'),
-          el('li', {}, 'Effacez tout, puis collez le script (bouton ci-dessous). Remettez votre mot de passe à la ligne MOT_DE_PASSE. Enregistrez.'),
+          el('li', {}, 'Effacez tout, puis collez le script (bouton ci-dessous). Votre mot de passe y est déjà écrit (ligne MOT_DE_PASSE) : vérifiez-le, puis enregistrez.'),
           el('li', {}, '« Déployer » → « Gérer les déploiements » → crayon → Version : « Nouvelle version ». Exécuter en tant que : Moi. Qui peut accéder : Tout le monde. « Déployer ».'),
           el('li', {}, 'Première fois : « Nouveau déploiement » → « Application Web », puis autorisez le script (« Paramètres avancés » → « Accéder… »).'),
           el('li', {}, 'Copiez l’adresse qui finit par /exec, collez-la ici, « Relier », puis « Tester la liaison ».'),

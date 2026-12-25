@@ -3,15 +3,16 @@
  * ses statistiques (vitesse, dénivelé, descentes, pistes par couleur, domaine skié),
  * en direct et pour les sorties passées.
  */
-import { LIFT_GROUPS, LIFT_TYPES, liftGroupOf, PISTE_DIFFICULTIES } from '../osm/categories';
+import { isAdmin } from '../auth/space';
 import { button, el } from '../ui/dom';
-import { glyphNode, icon, type IconName } from '../ui/glyphs';
 import { SubTabs } from '../ui/subTabs';
-import { listSessions, Recorder, type StoredSession, type TrackSummary } from './recorder';
+import { listSessions, Recorder, type StoredSession } from './recorder';
 import { removeTrack } from './trackSync';
 import { Replay } from './replay';
+import { StatsPanel } from './statsPanel';
 import { formatDistance, formatDuration, timeline, toGpx, type TrackPlan, type TrackStats, trackStats } from './track';
 import type { TrackLayer } from './trackLayer';
+import { dayViews, statsView, summaryOf } from './trackViews';
 
 export interface TrackerDeps {
   layer: TrackLayer;
@@ -23,6 +24,7 @@ export interface TrackerDeps {
 }
 
 const FOLLOW_KEY = 'plan-des-pistes:traqueur:suivre';
+const PART_KEY = 'plan-des-pistes:traqueur:detail';
 const LIVE_MS = 2000;
 /** En mode poche, les chiffres ne sont refaits que toutes les 20 secondes : le processeur se repose. */
 const POCKET_MS = 20_000;
@@ -34,85 +36,6 @@ const dayLabel = (t: number) => new Date(t).toLocaleDateString('fr-FR', { weekda
 /** Début réel d'une sortie : son premier point GPS (ou l'appui sur « Démarrer »). */
 const startOf = (s: StoredSession) => Math.min(s.start, s.points[0]?.t ?? s.start);
 const hhmm = (t: number) => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-
-/** Couleurs de piste comptées, dans l'ordre (l'espace débutant compte comme une verte). */
-const KINDS = ['verte', 'bleue', 'rouge', 'noire'] as const;
-
-export const summaryOf = (st: TrackStats): TrackSummary => ({
-  distanceSki: Math.round(st.distanceSki),
-  downSki: Math.round(st.downSki),
-  runs: st.runs,
-  pistes: st.pistes.length,
-  maxSpeed: Math.round(st.maxSpeed),
-  duration: st.duration,
-});
-
-function tile(glyph: IconName, label: string, value: string, cls = ''): HTMLElement {
-  return el('div', { class: `trk-tile ${cls}` }, el('span', { class: 'trk-tile-label' }, icon(glyph, 15), ` ${label}`), el('strong', {}, value));
-}
-
-/** Les statistiques d'une sortie : tuiles, couleurs de piste, listes des pistes et remontées. */
-export function statsView(st: TrackStats, live: boolean): HTMLElement {
-  const byKind = { ...st.byKind };
-  byKind.verte = (byKind.verte ?? 0) + (byKind.debutant ?? 0);
-  const tiles = el(
-    'div',
-    { class: 'trk-tiles' },
-    live ? tile('gauge', 'Vitesse', `${nf(st.speed)} km/h`, 'big') : '',
-    tile('gauge', 'Vitesse max', `${nf(st.maxSpeed)} km/h`, live ? '' : 'big'),
-    tile('trending-down', 'Dénivelé skié', `${nf(st.downSki)} m`, 'big'),
-    tile('trending-up', 'Dénivelé monté', `${nf(st.up)} m`),
-    tile('route', 'Distance à ski', formatDistance(st.distanceSki)),
-    tile('mountain-snow', 'Descentes', nf(st.runs)),
-    tile('cable-car', 'Remontées', nf(st.liftRides)),
-    tile('map', 'Domaine skié', `${nf(st.coverage, 1)} %`),
-    tile('timer', 'Durée', formatDuration(st.duration)),
-    tile('timer', 'En mouvement', formatDuration(st.moving)),
-    tile('gauge', 'Moyenne à ski', `${nf(st.avgSkiSpeed)} km/h`),
-    tile('mountain', live ? 'Altitude' : 'Altitude max', st.altNow !== undefined || st.altMax !== undefined ? `${nf((live ? st.altNow : st.altMax) ?? 0)} m` : '—'),
-  );
-  const kinds = el(
-    'div',
-    { class: 'trk-kinds', title: 'Nombre de pistes différentes skiées, par couleur' },
-    el('span', { class: 'trk-kinds-total' }, `${st.pistes.length} piste${st.pistes.length > 1 ? 's' : ''}`),
-    ...KINDS.map((k) =>
-      el('span', { class: 'trk-kind' }, el('i', { style: `background:${PISTE_DIFFICULTIES[k].color}` }), `${byKind[k] ?? 0} ${PISTE_DIFFICULTIES[k].label.toLowerCase()}${(byKind[k] ?? 0) > 1 ? 's' : ''}`),
-    ),
-  );
-  const pistes = st.pistes.length
-    ? el(
-        'details',
-        { class: 'trk-list', ...(live ? {} : { open: '' }) },
-        el('summary', {}, 'Pistes skiées'),
-        ...st.pistes.map((p) =>
-          el(
-            'div',
-            { class: 'trk-row' },
-            el('i', { class: 'trk-dot', style: `background:${PISTE_DIFFICULTIES[p.kind as keyof typeof PISTE_DIFFICULTIES]?.color ?? '#888'}` }),
-            el('span', {}, p.name),
-            el('small', {}, `${p.runs} descente${p.runs > 1 ? 's' : ''}`),
-          ),
-        ),
-      )
-    : '';
-  const lifts = st.lifts.length
-    ? el(
-        'details',
-        { class: 'trk-list' },
-        el('summary', {}, 'Remontées prises'),
-        ...st.lifts.map((l) =>
-          el(
-            'div',
-            { class: 'trk-row' },
-            glyphNode(LIFT_GROUPS[liftGroupOf(l.kind)].icon, 16),
-            el('span', {}, l.name),
-            el('small', {}, `${l.rides} fois · ${(LIFT_TYPES as Record<string, { label: string }>)[l.kind]?.label ?? ''}`),
-          ),
-        ),
-      )
-    : '';
-  return el('div', { class: 'trk-stats' }, tiles, kinds, pistes, lifts);
-}
 
 export class TrackerPanel {
   readonly tabs = new SubTabs('Rubriques du traqueur', 'plan-des-pistes:rubrique-traqueur');
@@ -133,16 +56,29 @@ export class TrackerPanel {
   private viewing: StoredSession | undefined;
   /** Relecture de la sortie affichée (curseur, graphiques). */
   private replay: Replay | undefined;
+  private stats: StatsPanel;
+  /** La sortie a été ouverte depuis les statistiques : « Retour » y ramène. */
+  private fromStats = false;
+  /** Partie affichée d'une sortie passée. */
+  private part = localStorage.getItem(PART_KEY) ?? 'chiffres';
 
   constructor(
     readonly root: HTMLElement,
     private deps: TrackerDeps,
   ) {
     this.tabs.add({ id: 'direct', label: 'En direct', title: 'Enregistrer une sortie avec le GPS du téléphone', icon: 'locate' }, this.liveSection());
+    this.stats = new StatsPanel({ sessions: listSessions, plan: () => this.deps.plan(), open: (id) => void this.openFromStats(id) });
+    this.tabs.add({ id: 'stats', label: 'Statistiques', title: 'Vos chiffres par saison, mois ou semaine, vos records et vos pistes', icon: 'chart' }, this.stats.root);
     this.tabs.add({ id: 'sorties', label: 'Mes sorties', title: 'Les sorties enregistrées et leurs statistiques', icon: 'history' }, this.sessionsSection());
     this.tabs.onChange((id) => {
+      if (id !== 'sorties') {
+        this.closeReplay();
+        this.fromStats = false;
+      }
       if (id === 'sorties') void this.renderSessions();
-      else this.closeReplay();
+      if (id === 'stats') void this.stats.refresh();
+      // Sur un téléphone, les statistiques prennent tout l'écran (la carte n'y sert à rien).
+      document.body.classList.toggle('trk-stats-open', id === 'stats');
       this.showOnMap();
     });
     root.append(this.tabs.root);
@@ -160,6 +96,8 @@ export class TrackerPanel {
     if (on) {
       this.computeLive();
       if (this.tabs.current === 'sorties') void this.renderSessions();
+      if (this.tabs.current === 'stats') void this.stats.refresh();
+      document.body.classList.toggle('trk-stats-open', this.tabs.current === 'stats');
       this.showOnMap();
     }
   }
@@ -248,6 +186,7 @@ export class TrackerPanel {
   /** Les sorties ont changé ailleurs (reprises du tableur) : on remet la liste à jour. */
   refresh(): void {
     if (this.tabs.current === 'sorties' && !this.viewing) void this.renderSessions();
+    if (this.tabs.current === 'stats') void this.stats.refresh();
   }
 
   private onRecord(): void {
@@ -277,7 +216,7 @@ export class TrackerPanel {
       return;
     }
     this.live.replaceChildren(
-      s.points.length ? statsView(st, true) : el('p', { class: 'status' }, recording ? 'En attente des premiers points GPS…' : 'Aucun point enregistré.'),
+      s.points.length ? statsView(st) : el('p', { class: 'status' }, recording ? 'En attente des premiers points GPS…' : 'Aucun point enregistré.'),
     );
     if (!this.active || this.tabs.current !== 'direct') return;
     const last = s.points[s.points.length - 1];
@@ -288,12 +227,22 @@ export class TrackerPanel {
 
   // ---------- Mes sorties ----------
 
+  private async openFromStats(id: string): Promise<void> {
+    const s = (await listSessions()).find((x) => x.id === id);
+    if (!s) return;
+    this.fromStats = true;
+    this.viewing = s;
+    this.tabs.show('sorties');
+  }
+
   private sessionsSection(): HTMLElement {
     return el(
       'section',
       {},
-      el('h2', {}, 'Mes sorties'),
-      el('p', { class: 'hint' }, 'Chaque sortie terminée est gardée aussi dans le tableur (onglet « Sorties ») : on la retrouve sur les autres appareils.'),
+      el('h2', { class: 'trk-list-only' }, 'Mes sorties'),
+      el('p', { class: 'hint trk-list-only' }, isAdmin()
+          ? 'Chaque sortie terminée est gardée aussi dans le tableur (onglet « Sorties ») : on la retrouve sur les autres appareils.'
+          : 'Chaque sortie terminée est aussi enregistrée en ligne, pour la retrouver sur vos autres appareils. La personne qui gère l’application peut la voir ; les autres utilisateurs, non.'),
       this.list,
     );
   }
@@ -305,12 +254,16 @@ export class TrackerPanel {
     }
     const all = await listSessions();
     if (this.viewing) return;
+    this.list.className = '';
     this.list.replaceChildren();
     if (!all.length) {
       this.list.append(el('p', { class: 'status' }, 'Aucune sortie enregistrée pour l’instant. Onglet « En direct » → « Démarrer ».'));
       return;
     }
+    let month = '';
     for (const s of all) {
+      const m = new Date(startOf(s)).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+      if (m !== month) this.list.append(el('h3', { class: 'trk-month' }, (month = m)));
       const sum = s.summary;
       const line = sum
         ? `${formatDistance(sum.distanceSki)} à ski · ${nf(sum.downSki)} m de dénivelé · ${sum.runs} descente${sum.runs > 1 ? 's' : ''} · ${sum.pistes} piste${sum.pistes > 1 ? 's' : ''} · max ${sum.maxSpeed} km/h`
@@ -328,6 +281,15 @@ export class TrackerPanel {
     }
   }
 
+  /** Passe à la sortie voisine (1 : plus ancienne, −1 : plus récente). */
+  private async step(s: StoredSession, by: 1 | -1): Promise<void> {
+    const all = await listSessions();
+    const next = all[all.findIndex((x) => x.id === s.id) + by];
+    if (!next || this.viewing?.id !== s.id) return;
+    this.viewing = next;
+    this.renderDetail(next);
+  }
+
   private closeReplay(): void {
     this.replay?.destroy();
     this.replay = undefined;
@@ -337,11 +299,13 @@ export class TrackerPanel {
     this.closeReplay();
     const plan = this.deps.plan();
     const st = trackStats(s.points, plan);
-    const back = button('Toutes les sorties', 'Revenir à la liste des sorties', () => {
+    const fromStats = this.fromStats;
+    const back = button(fromStats ? 'Statistiques' : 'Toutes les sorties', fromStats ? 'Revenir aux statistiques' : 'Revenir à la liste des sorties', () => {
       this.closeReplay();
       this.viewing = undefined;
       this.deps.layer.show(undefined);
-      void this.renderSessions();
+      if (fromStats) this.tabs.show('stats');
+      else void this.renderSessions();
     }, 'mini', 'chevron-left');
     const gpx = button('Fichier GPX', 'Télécharger la trace (lisible par les applications de sport)', () => {
       const a = document.createElement('a');
@@ -357,18 +321,49 @@ export class TrackerPanel {
       this.closeReplay();
       this.viewing = undefined;
       this.deps.layer.show(undefined);
-      void this.renderSessions();
+      if (fromStats) this.tabs.show('stats');
+      else void this.renderSessions();
     }, 'mini danger', 'trash');
-    this.list.replaceChildren(
-      el('div', { class: 'buttons' }, back, gpx, del),
-      el('h3', { class: 'trk-day' }, dayLabel(startOf(s))),
-      el('p', { class: 'hint' }, `${hhmm(startOf(s))} – ${hhmm(s.end ?? s.start)} · trace orange : à ski, violette : en remontée`),
-    );
+    // La sortie d'avant et celle d'après, sans repasser par la liste.
+    const older = button('', 'Sortie précédente', () => void this.step(s, 1), 'st-nav', 'chevron-left');
+    const newer = button('', 'Sortie suivante', () => void this.step(s, -1), 'st-nav', 'chevron-right');
+    older.disabled = newer.disabled = true;
+    void listSessions().then((all) => {
+      const i = all.findIndex((x) => x.id === s.id);
+      older.disabled = i < 0 || i >= all.length - 1;
+      newer.disabled = i <= 0;
+    });
+    const views = dayViews(st);
+    const panes: [string, string, HTMLElement][] = [['chiffres', 'Chiffres', views.summary]];
     if (st.points.length > 1) {
       this.replay = new Replay(st, timeline(st, plan), this.deps.layer);
-      this.list.append(this.replay.root);
+      panes.push(['relecture', 'Relecture', this.replay.root]);
     }
-    this.list.append(el('h4', {}, 'Toutes les statistiques'), statsView(st, false));
+    panes.push(['pistes', 'Pistes', views.places]);
+    const seg = el('div', { class: 'st-seg', role: 'tablist', 'aria-label': 'Détail de la sortie' });
+    const show = (id: string) => {
+      this.part = panes.some(([p]) => p === id) ? id : 'chiffres';
+      localStorage.setItem(PART_KEY, this.part);
+      panes.forEach(([p, , node], i) => {
+        node.hidden = p !== this.part;
+        seg.children[i].classList.toggle('on', p === this.part);
+        seg.children[i].setAttribute('aria-selected', String(p === this.part));
+      });
+    };
+    for (const [id, label] of panes) {
+      const b = button(label, label, () => show(id));
+      b.setAttribute('role', 'tab');
+      seg.append(b);
+    }
+    this.list.className = 'trk-detail';
+    this.list.replaceChildren(
+      el('div', { class: 'buttons' }, back, gpx, del),
+      el('div', { class: 'st-period' }, older, el('div', {}, el('strong', { class: 'trk-day' }, dayLabel(startOf(s))), el('small', {}, `${hhmm(startOf(s))} – ${hhmm(s.end ?? s.start)}`)), newer),
+      seg,
+      ...panes.map(([, , node]) => node),
+      el('p', { class: 'hint' }, 'Sur la carte, trace orange : à ski ; violette : en remontée.'),
+    );
+    show(this.part);
     if (this.active) {
       this.deps.layer.show(st);
       this.deps.layer.fit(st);
@@ -378,7 +373,8 @@ export class TrackerPanel {
   /** Ce que montre la carte : la sortie en cours (En direct) ou la sortie choisie (Mes sorties). */
   private showOnMap(): void {
     if (!this.active) return;
-    if (this.tabs.current === 'sorties') {
+    if (this.tabs.current === 'stats') this.deps.layer.show(undefined);
+    else if (this.tabs.current === 'sorties') {
       if (this.viewing) this.deps.layer.show(trackStats(this.viewing.points, this.deps.plan()));
       else this.deps.layer.show(undefined);
     } else this.computeLive();

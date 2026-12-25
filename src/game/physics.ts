@@ -61,7 +61,7 @@ export interface Input {
   /** -1 = à gauche, 1 = à droite. */
   steer: number;
   brake: boolean;
-  /** Accélérer : pousser sur les bâtons (ou pas de patineur) à faible allure, se mettre en boule une fois lancé. */
+  /** Accélérer : pas de patineur (ou pousser du pied, en snowboard) à faible allure, se mettre en boule une fois lancé. */
   push: boolean;
   /** Saut : on se ramasse tant que c'est tenu, on saute en relâchant. */
   jump?: boolean;
@@ -127,6 +127,11 @@ export interface Skier {
   charge: number;
   /** Au sol après une chute : secondes avant de se relever. */
   fallen: number;
+  /**
+   * Pas de patineur : avancée dans le cycle (0 à 1 : poussée de la jambe droite, puis de la
+   * gauche). La vitesse et les gestes suivent le même rythme.
+   */
+  stride: number;
   /** Force du virage (accélération de côté, en g ; positive vers la droite) : pour l'inclinaison. */
   turnG: number;
   /** La réception qui vient d'avoir lieu (à lire puis effacer). */
@@ -156,9 +161,17 @@ const SPIN_EASE = 7;
 const SETTLE_EASE = 12;
 /** Durée d'une chute (s). */
 export const FALL_TIME = 1.4;
+/** Au-dessus de cette vitesse (m/s), pousser ne sert plus : on se met en boule. */
+export const SKATE_MAX = 7;
+/** Durée d'un cycle du pas de patineur, une poussée de chaque jambe (s), à l'arrêt puis à pleine vitesse. */
+const STRIDE = [1.15, 1.45];
+/** Où en est la jambe `side` (0 gauche, 1 droite) dans son propre cycle : elle pousse au début, revient à la fin. */
+export const legPhase = (stride: number, side: number): number => (stride + (side ? 0 : 0.5)) % 1;
+/** Part du cycle où le ski est sur la neige. */
+export const LEG_DOWN = 0.6;
 
 export function startSkier(x: number, y: number, heading: number, ground: Ground): Skier {
-  return { x, y, z: ground.height(x, y), heading, speed: 0, side: 0, yaw: 0, vz: 0, air: false, spin: 0, flip: 0, spinV: 0, flipV: 0, fakie: false, grabs: {}, airTime: 0, charge: 0, fallen: 0, turnG: 0 };
+  return { x, y, z: ground.height(x, y), heading, speed: 0, side: 0, yaw: 0, vz: 0, air: false, spin: 0, flip: 0, spinV: 0, flipV: 0, fakie: false, grabs: {}, airTime: 0, charge: 0, fallen: 0, turnG: 0, stride: 0 };
 }
 
 /** Direction de la plus grande pente (en descente), en radians (0 = nord). */
@@ -245,7 +258,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   const brake = !down && input.brake;
   const push = !down && input.push;
   const jump = !down && !!input.jump;
-  let { heading, speed, side, yaw, vz, spin, flip, spinV, flipV, grabs, fakie, airTime, charge, fallen } = s;
+  let { heading, speed, side, yaw, vz, spin, flip, spinV, flipV, grabs, fakie, airTime, charge, fallen, stride } = s;
   let grab: Grab | undefined;
   let turnG = 0;
   fallen = Math.max(0, fallen - dt);
@@ -326,9 +339,11 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
       vx = v * Math.sin(vh);
       vy = v * Math.cos(vh);
     }
-    // Pousser sur les bâtons (ou pas de patineur) à petite vitesse.
-    if (push && !brake && v < 7) {
-      const acc = 2.6 * (1 - v / 7) + 0.4;
+    // Pas de patineur à petite vitesse : une poussée de chaque jambe, l'une après l'autre, dans
+    // l'axe de la marche ; entre deux poussées, on glisse sur un ski.
+    if (push && !brake && v < SKATE_MAX) {
+      stride = (stride + dt / (STRIDE[0] + (STRIDE[1] - STRIDE[0]) * (v / SKATE_MAX))) % 1;
+      const acc = (2.6 * (1 - v / SKATE_MAX) + 0.4) * (1 - 0.55 * Math.cos(4 * Math.PI * (stride - 0.06)));
       vx += acc * dirX * dt;
       vy += acc * dirY * dt;
     }
@@ -371,7 +386,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   const vy = (speed * dirY - side * dirX) * k;
   const nx = s.x + vx * dt;
   const ny = s.y + vy * dt;
-  const base = { heading, speed, side, yaw, spin, flip, spinV, flipV, fakie, grab, grabs, airTime, charge, fallen, turnG, landing: undefined };
+  const base = { heading, speed, side, yaw, spin, flip, spinV, flipV, fakie, grab, grabs, airTime, charge, fallen, turnG, stride, landing: undefined };
   // Au sol : plus aucune rotation ni grab en cours.
   const still = { spin: 0, flip: 0, spinV: 0, flipV: 0, grab: undefined, grabs: {}, airTime: 0 };
   if (!ground.inside(nx, ny)) {

@@ -7,6 +7,7 @@ import { buildingStyle, tightBox } from '../src/game/buildings';
 import { carrierGeometry } from '../src/game/liftModels';
 import { crosses, fenceSegments } from '../src/game/planDetails';
 import { parseSettings } from '../src/game/settings';
+import { skateLeg } from '../src/game/skate';
 import { SKIER_HEIGHT, SkierModel, solveLimb, type Motion } from '../src/game/skierModel';
 import * as THREE from 'three';
 import {
@@ -784,6 +785,19 @@ describe('jeu : cohérence du décor', () => {
     expect(polePositions(w).length).toBe(0);
   });
 
+  it('un chemin en travers d’un versant raide est plat d’un bord à l’autre', () => {
+    const w = emptyWorld(f, [-600, -600, 600, 600], 4.5);
+    // Versant à 50 % vers le sud, chemin de 13 m de large qui descend doucement vers l'est.
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 2000 - r * 2.25;
+    const path = [box(-300, -6.5, 300, 6.5)];
+    paintWorld(w, { area, pistes: [{ name: 'chemin', kind: 'bleue', areas: [path], lines: [] }, { name: 'large', kind: 'rouge', areas: [[box(-300, -400, 300, -200)]], lines: [] }], lifts: [], forests: [] });
+    groomRelief(w);
+    const across = (y: number) => Math.abs(heightAt(w, 0, y + 4) - heightAt(w, 0, y - 4)) / 8;
+    expect(across(0)).toBeLessThan(0.05);
+    // Une piste large garde sa vraie pente.
+    expect(across(-300)).toBeCloseTo(0.5, 1);
+  });
+
   it('le câble passe au-dessus des bâtiments, et aucun pylône n’est planté dedans', () => {
     const w = make({
       lifts: [{ name: 'Lac', kind: 'chair_lift', line: [f.toLngLat(0, -300), f.toLngLat(0, 300)] }],
@@ -820,6 +834,29 @@ describe('jeu : le personnage', () => {
     }
     for (let i = 1; i < speeds.length; i++) expect(Math.abs(speeds[i] - speeds[i - 1])).toBeLessThan(1);
     expect(Math.max(...speeds)).toBeLessThan(6);
+  });
+
+  it('pousse dans l’axe : pas du patineur, bâtons parallèles à la marche, même en traversée', () => {
+    // Face à l'est, en travers d'une pente qui descend vers le sud.
+    const k = new SkierModel();
+    const inside = k as unknown as { poles: THREE.Group[]; skis: THREE.Group[] };
+    const lifted = [0, 0];
+    for (let i = 0; i < 180; i++) {
+      k.update({ ...still, heading: Math.PI / 2, ground: (_x, y) => y * 0.15, speed: 4, push: true, steep: 0.15, toFall: Math.PI / 2, stride: (i / 72) % 1 }, 1 / 60);
+      if (i < 60) continue;
+      for (const pole of inside.poles) {
+        const d = new THREE.Vector3(0, -1, 0).applyQuaternion(pole.quaternion).applyQuaternion(k.root.quaternion);
+        // Vu de dessus, le bâton ne part pas de côté (la marche est selon X).
+        expect(Math.abs(d.z)).toBeLessThan(0.13);
+      }
+      const yaw = inside.skis.map((s) => new THREE.Euler().setFromQuaternion(s.quaternion, 'YXZ').y);
+      expect(yaw[0]).toBeGreaterThan(0.12);
+      expect(yaw[1]).toBeLessThan(-0.12);
+      inside.skis.forEach((s, n) => (lifted[n] = Math.max(lifted[n], s.position.y)));
+    }
+    for (const y of lifted) expect(y).toBeGreaterThan(0.08);
+    // Une jambe après l'autre : il y a toujours un ski sur la neige.
+    for (let u = 0; u < 1; u += 0.02) expect([0, 1].some((n) => skateLeg(u, n, 4).down)).toBe(true);
   });
 
   it('après un demi-tour en l’air, le corps ne pivote pas d’un coup à la réception', () => {

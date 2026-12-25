@@ -5,6 +5,7 @@
  * Repère three.js : X vers l'est, Y vers le haut (altitude), Z vers le sud (−nord).
  */
 import * as THREE from 'three';
+import type { SkateLeg } from './skate';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FUN_ZONES, PISTE_DIFFICULTIES } from '../osm/categories';
 import { SUN_DIR } from './sky';
@@ -746,12 +747,12 @@ export class SnowSpray {
  */
 export class SkiTracks {
   readonly mesh: THREE.Mesh;
-  private pts: { corners: number[]; gap: boolean }[] = [];
+  private pts: { corners: number[]; gap: boolean[] }[] = [];
   private pos: Float32Array;
   private geo = new THREE.BufferGeometry();
   private lastX = NaN;
   private lastY = NaN;
-  private broken = true;
+  private broken = [true, true];
 
   constructor(private max = 500) {
     // Deux skis × deux bords × points.
@@ -767,40 +768,45 @@ export class SkiTracks {
   /** Oublie toutes les traces (nouveau départ). */
   clear(): void {
     this.pts = [];
-    this.broken = true;
+    this.broken = [true, true];
     this.lastX = this.lastY = NaN;
     this.geo.setIndex([]);
   }
 
   /** Interrompt la trace (saut, arrêt, remontée). */
   lift(): void {
-    this.broken = true;
+    this.broken = [true, true];
   }
 
-  /** Ajoute un point de trace sous le skieur (direction des skis `heading`). */
-  add(w: World, step: number, x: number, y: number, heading: number, board: boolean, deep = false): void {
-    if (Math.hypot(x - this.lastX, y - this.lastY) < 0.6) return;
+  /**
+   * Ajoute un point de trace sous le skieur (direction des skis `heading`). En pas de patineur,
+   * `legs` donne la place de chaque ski : les traces s'ouvrent en V, l'une après l'autre.
+   */
+  add(w: World, step: number, x: number, y: number, heading: number, board: boolean, deep = false, legs?: [SkateLeg, SkateLeg]): void {
+    if (Math.hypot(x - this.lastX, y - this.lastY) < (legs ? 0.3 : 0.6)) return;
     this.lastX = x;
     this.lastY = y;
     const [hx, hy] = [Math.cos(heading), -Math.sin(heading)];
     const wide = deep ? 0.045 : 0;
     // Reconstruit la bande : chaque ski a ses deux bords, chacun posé sur la neige.
     const lanes = board ? [[-0.14, 0.14]] : [[-0.16, -0.08], [0.08, 0.16]];
-    const corners = lanes.flatMap(([a, b]) =>
+    const corners = lanes.flatMap(([a, b], i) =>
       [a - wide, b + wide].flatMap((o) => {
-        const [px, py] = [x + hx * o, y + hy * o];
+        const l = legs?.[i];
+        const side = l ? (i ? l.x : -l.x) + (o - (a + b) / 2) : o;
+        const [px, py] = [x + hx * side + hy * (l?.z ?? 0), y + hy * side - hx * (l?.z ?? 0)];
         return [px, meshHeight(w, px, py, step) + 0.02, -py];
       }),
     );
-    this.pts.push({ corners, gap: this.broken });
-    this.broken = false;
+    this.pts.push({ corners, gap: [0, 1].map((i) => this.broken[i] || !!legs && !legs[i].down) });
+    this.broken = [0, 1].map((i) => !!legs && !legs[i].down);
     if (this.pts.length > this.max) this.pts.shift();
     const idx: number[] = [];
     this.pts.forEach((p, i) => {
       this.pos.set(p.corners, i * 12);
       lanes.forEach((_, l) => {
         const k = (i * 2 + l) * 2;
-        if (i > 0 && !p.gap) {
+        if (i > 0 && !p.gap[l]) {
           const q = ((i - 1) * 2 + l) * 2;
           idx.push(q, q + 1, k, k, q + 1, k + 1);
         }
