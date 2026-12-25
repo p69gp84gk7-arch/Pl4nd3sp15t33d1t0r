@@ -94,6 +94,7 @@ body {
 }
 
 #workspace {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -2511,6 +2512,306 @@ button.trk-session-open span {
 }
 .trk-day {
   margin: 8px 0 0;
+}
+.trk-month {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.trk-month::first-letter {
+  text-transform: uppercase;
+}
+
+/* Le détail d'une sortie n'a pas besoin du titre de la liste. */
+section:has(> .trk-detail) .trk-list-only {
+  display: none;
+}
+@media (max-width: 700px) {
+  body.mode-tracker.trk-stats-open:not(.panel-hidden) #side {
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    height: auto;
+    border-top: none;
+  }
+}
+
+/* Statistiques du traqueur : période, graphique, listes à toucher. */
+.st button,
+button.st-nav {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.st-seg {
+  display: flex;
+  gap: 2px;
+  margin: 4px 0 8px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #e8edf3;
+}
+.st .st-seg button,
+.st-seg button {
+  flex: 1;
+  min-height: 38px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.st .st-seg button.on,
+.st-seg button.on {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgb(13 39 66 / 0.18);
+}
+.st-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin: -12px -16px 8px;
+  padding: 10px 16px 6px;
+  background: #fbfcfd;
+}
+.st-period {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.st-period > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.st-period strong {
+  font-size: 16px;
+  margin: 0;
+}
+.st-period small {
+  color: var(--muted);
+}
+.st button.st-nav,
+button.st-nav {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+button.st-nav:disabled {
+  opacity: 0.3;
+}
+.st button.st-up {
+  padding: 2px 8px;
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: underline;
+}
+.st-totals {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px 6px;
+  margin: 4px 0 12px;
+}
+.st-total {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.st-total small,
+.st-read small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.st-total strong {
+  font-size: 17px;
+  white-space: nowrap;
+}
+.st-card {
+  margin: 0 0 12px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.st-card h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.st-card h3 small {
+  font-weight: 400;
+  color: var(--muted);
+}
+.st-chips {
+  display: flex;
+  gap: 6px;
+  margin: 0 -10px;
+  padding: 0 10px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.st .st-chips button {
+  flex: none;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: 99px;
+  font-size: 13px;
+}
+.st .st-chips button.on {
+  border-color: var(--accent);
+  background: #e7f0fc;
+  color: #164f96;
+  font-weight: 600;
+}
+.st-read {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+}
+.st-read > div {
+  display: flex;
+  flex-direction: column;
+}
+.st-read strong {
+  font-size: 22px;
+}
+.st button.st-enter {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+  min-height: 38px;
+}
+.st-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 130px;
+}
+.st-bars.many {
+  gap: 1px;
+}
+.st button.st-bar {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  overflow: visible;
+}
+.st button.st-bar:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.st-bar .st-fill {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  border-bottom: 1px solid #c9d3de;
+}
+.st-bar .st-fill i {
+  width: min(100%, 28px);
+  border-radius: 4px 4px 0 0;
+  background: #8fb7ea;
+}
+.st-bar.on .st-fill i {
+  background: var(--accent);
+}
+.st-bar:not(:disabled):hover .st-fill i {
+  background: #4d8fdf;
+}
+.st-bar small {
+  height: 14px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.st-bar.on small {
+  color: var(--ink);
+  font-weight: 700;
+}
+.st button.st-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  border: none;
+  border-top: 1px solid #eef2f6;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  font-size: 13px;
+}
+.st h3 + button.st-line {
+  border-top: none;
+}
+.st-line > span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.st-line small {
+  color: var(--muted);
+}
+.st-line > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.st-share {
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: #eef2f6;
+  overflow: hidden;
+}
+.st-share i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: #8fb7ea;
+}
+.st-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 0 10px 18px;
+}
+.st-days button {
+  min-height: 34px;
+  font-size: 12px;
+}
+.st button.st-more {
+  width: 100%;
+  min-height: 38px;
+  margin-top: 6px;
 }
 .trk-pocket {
   position: fixed;
