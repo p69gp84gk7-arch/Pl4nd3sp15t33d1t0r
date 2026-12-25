@@ -25,6 +25,8 @@ export interface GameLift {
   name: string;
   kind: string;
   line: Position[];
+  /** Places par siège ou par cabine, si on les connaît. */
+  seats?: number;
 }
 
 /** Ce que l'application donne au jeu. */
@@ -38,7 +40,7 @@ export interface GameSource {
   /** Canons à neige (perches « snow_lance » ou canons ventilateurs « snow_cannon »), hauteur en m si connue. */
   cannons?: { coord: Position; kind: string; height?: number; name?: string }[];
   /** Bâtiments de l'Éditeur : contour et hauteur (m) si connue. */
-  buildings?: { ring: Position[]; height?: number }[];
+  buildings?: { ring: Position[]; height?: number; kind?: string; name?: string }[];
 }
 
 /**
@@ -58,6 +60,15 @@ const CANNON_HEIGHT = { snow_lance: 9, snow_cannon: 4 };
 
 /** Hauteur d'un bâtiment sans hauteur connue (comme dans l'Éditeur). */
 export const BUILDING_HEIGHT = 8;
+/** Hauteur d'un bâtiment non renseignée : 8 m comme dans l'Éditeur, moins pour les petits chalets. */
+const usualHeight = (ring: [number, number][]) => {
+  let a = 0;
+  ring.forEach(([x, y], i) => (a += x * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * y));
+  return Math.min(BUILDING_HEIGHT, Math.max(3.6, 1.6 + Math.sqrt(Math.abs(a) / 2) * 0.42));
+};
+
+/** Le Grand Hôtel de Superbagnères (aujourd'hui un village club) : le grand bâtiment du plateau. */
+export const GRAND_HOTEL = /grand h[oô]tel|village club/i;
 
 const EARTH = 6378137;
 const RAD = Math.PI / 180;
@@ -97,6 +108,29 @@ export class Frame {
   }
 }
 
+/** Un tremplin : pied de la rampe, direction (radians, 0 = nord), longueur, largeur et hauteur (m). */
+export interface Kicker {
+  x: number;
+  y: number;
+  dir: number;
+  length: number;
+  width: number;
+  height: number;
+}
+
+/** Hauteur de la rampe à `u` mètres de son pied : douce au départ, de plus en plus relevée. */
+export const kickerProfile = (k: Kicker, u: number): number => k.height * Math.max(0, Math.min(1, u / k.length)) ** 1.9;
+
+/** Ce qu'un tremplin ajoute à l'altitude de la neige en un point (0 à côté). */
+export function kickerHeight(k: Kicker, x: number, y: number): number {
+  const dx = x - k.x;
+  const dy = y - k.y;
+  if (dx * dx + dy * dy > (k.length + k.width) ** 2) return 0;
+  const u = dx * Math.sin(k.dir) + dy * Math.cos(k.dir);
+  const v = dx * Math.cos(k.dir) - dy * Math.sin(k.dir);
+  return u < 0 || u > k.length || Math.abs(v) > k.width / 2 ? 0 : kickerProfile(k, u);
+}
+
 /** Codes du sol dans la grille. */
 export const SNOW = 0;
 export const PISTE = 1;
@@ -120,11 +154,13 @@ export interface World {
   /** Piste de chaque case : son numéro + 1 dans `pistes` (0 = aucune). */
   piste: Uint16Array;
   pistes: { name: string; kind: string }[];
-  lifts: { name: string; kind: string; pts: [number, number][] }[];
+  lifts: { name: string; kind: string; pts: [number, number][]; seats?: number }[];
   /** Canons à neige (m, repère local). */
   cannons: { x: number; y: number; kind: string; height: number; num?: number }[];
   /** Bâtiments (contour en m, hauteur en m). */
-  buildings: { ring: [number, number][]; height: number }[];
+  buildings: { ring: [number, number][]; height: number; kind?: string; name?: string }[];
+  /** Tremplins : ceux des snowparks du plan, et ceux que pose le joueur. */
+  kickers: Kicker[];
   /** Les bordures des pistes (contours des zones, en mètres) : `piste` = numéro + 1 dans `pistes`. */
   borders: { piste: number; ring: [number, number][]; open?: boolean }[];
 }
@@ -148,6 +184,7 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     lifts: [],
     cannons: [],
     buildings: [],
+    kickers: [],
     borders: [],
   };
 }
@@ -204,7 +241,11 @@ export function groundOf(w: World): Ground {
   const [W, S, E, N] = worldBbox(w);
   const m = w.cell * 3;
   return {
-    height: (x, y) => heightAt(w, x, y),
+    height: (x, y) => {
+      let z = heightAt(w, x, y);
+      for (const k of w.kickers) z += kickerHeight(k, x, y);
+      return z;
+    },
     surface: (x, y): Surface => {
       const i = cellIndex(w, x, y);
       const s = i < 0 ? SNOW : w.surf[i];
@@ -326,7 +367,10 @@ export function paintWorld(w: World, src: GameSource): void {
         if (!w.piste[i]) w.piste[i] = n + 1;
       });
   });
-  w.lifts = src.lifts.filter((l) => l.line.length >= 2).map((l) => ({ name: l.name, kind: l.kind, pts: local(l.line) }));
+  w.kickers = parkKickers(w);
+  w.lifts = src.lifts
+    .filter((l) => l.line.length >= 2)
+    .map((l) => ({ name: l.name, kind: l.kind, pts: local(l.line), ...(l.seats ? { seats: l.seats } : {}) }));
   const [W, S, E, N] = worldBbox(w);
   w.cannons = (src.cannons ?? []).flatMap((c) => {
     const [x, y] = frame.toLocal(c.coord[0], c.coord[1]);
@@ -338,16 +382,57 @@ export function paintWorld(w: World, src: GameSource): void {
     const height = c.kind === kind && c.height && c.height > 0 ? c.height : CANNON_HEIGHT[kind];
     return [{ x, y, kind, height, ...(num !== undefined ? { num } : {}) }];
   });
+  // Les toits de gare du plan font double emploi avec les gares du jeu (dessinées avec la remontée).
+  const ends = w.lifts.flatMap((l) => [l.pts[0], l.pts[l.pts.length - 1]]);
+  const isStation = (b: { kind?: string; name?: string }, ring: [number, number][]) =>
+    (b.kind === 'roof' || /^g ?[12]\b|^gare\b|t[ée]l[ée]cabine/i.test(b.name ?? '')) &&
+    ends.some(([ex, ey]) => ring.some(([x, y]) => Math.hypot(x - ex, y - ey) < 30));
   w.buildings = (src.buildings ?? []).flatMap((b) => {
     if (b.ring.length < 3) return [];
     const ring = local(b.ring);
+    if (isStation(b, ring)) return [];
     if (!ring.some(([x, y]) => x >= W && x <= E && y >= S && y <= N)) return [];
     // Pas de sapins dans un bâtiment.
     fillPolygon(w, [ring], (i) => {
       if (w.surf[i] === FOREST) w.surf[i] = SNOW;
     });
-    return [{ ring, height: b.height && b.height > 0 ? Math.min(60, b.height) : BUILDING_HEIGHT }];
+    const height = b.height && b.height > 0 ? Math.min(60, b.height) : GRAND_HOTEL.test(b.name ?? '') ? 22 : usualHeight(ring);
+    return [{ ring, height, ...(b.kind ? { kind: b.kind } : {}), ...(b.name ? { name: b.name } : {}) }];
   });
+}
+
+/** Un tremplin posé dans le sens de la pente (ou vers `dir`). */
+export function makeKicker(w: World, x: number, y: number, dir?: number, size = 1): Kicker {
+  const e = 6;
+  const fall = Math.atan2(heightAt(w, x - e, y) - heightAt(w, x + e, y), heightAt(w, x, y - e) - heightAt(w, x, y + e));
+  return { x, y, dir: dir ?? fall, length: 8.5 * size, width: 5, height: 1.75 * size };
+}
+
+/** Les snowparks du plan reçoivent une ligne de tremplins, dans le sens de la pente. */
+function parkKickers(w: World): Kicker[] {
+  const out: Kicker[] = [];
+  w.pistes.forEach((p, n) => {
+    if (p.kind !== 'fun:snowpark') return;
+    let top = -1;
+    for (let i = 0; i < w.piste.length; i++) if (w.piste[i] === n + 1 && (top < 0 || w.h[i] > w.h[top])) top = i;
+    if (top < 0) return;
+    let [x, y] = cellCenter(w, top % w.cols, Math.floor(top / w.cols));
+    // On descend la pente depuis le haut du parc : un tremplin tous les 55 m, trois au plus.
+    let run = 0;
+    for (let s = 0; s < 260 && out.length < 12; s++) {
+      const k = makeKicker(w, x, y);
+      if (run >= 40 && cellIndex(w, x, y) >= 0 && w.piste[cellIndex(w, x, y)] === n + 1) {
+        out.push(makeKicker(w, x, y, undefined, 0.85 + 0.15 * (out.length % 3)));
+        run = -15;
+      }
+      x += Math.sin(k.dir) * 2;
+      y += Math.cos(k.dir) * 2;
+      run += 2;
+      const i = cellIndex(w, x, y);
+      if (i < 0 || w.piste[i] !== n + 1) break;
+    }
+  });
+  return out;
 }
 
 /** Points d'un contour (fermé, ou ouvert : une ligne) tous les `step` mètres environ. */

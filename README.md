@@ -97,52 +97,64 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   le style d'un TR8 (fût blanc, couronne de buses, grille du ventilateur, armoire électrique).
   Le numéro est celui du canon dans l'Éditeur (ou dans son nom, « BP179 »). On les voit en points
   bleus sur les plans. Rentrer dedans (ou dans un pylône) fait tomber.
-- **Bâtiments** : ceux de l'Éditeur, comme dans sa vue 3D (même contour, même hauteur, 8 m si
-  elle n'est pas notée, mêmes murs clairs), avec un toit enneigé. On ne passe pas au travers, et
-  il n'y a pas de sapins dedans.
-- **Le skieur** : proportions d'un adulte d'environ 1,75 m (jambes longues, bassin, taille
-  et épaules dessinés, tête à la bonne taille), casque et masque avec sa sangle, veste avec
-  col et fermeture, gants, pantalon, chaussures à boucles, skis à spatule relevée avec leurs
-  fixations, bâtons à rondelle. Il **plie vraiment les genoux**, met les skis **sur
-  la carre** dans les virages et laisse **ses traces dans la neige** derrière lui.
+- **Bâtiments** : ceux de l'Éditeur (même contour, même hauteur si elle est notée), habillés
+  selon leur type et leur taille : chalets en bois et pierre à toit à deux pans enneigé, balcons
+  et cheminée ; résidences ; hangars ; et le **Grand Hôtel** avec ses rangées de fenêtres, son
+  toit d'ardoise en pente raide et ses lucarnes. On ne passe pas au travers, et il n'y a pas de
+  sapins dedans ni sous les remontées.
+- **Le skieur** : grand (près de 2 m avec le casque et les chaussures), jambes longues et
+  épaules dessinées, en **tenue rouge** par défaut. Il skie comme un moniteur : le bas du corps
+  s'incline dans le virage pendant que le buste reste droit et tourné vers la pente, il plante
+  le bâton à chaque virage, se met en boule quand il accélère, pousse sur les bâtons au départ,
+  fait le chasse-neige pour freiner doucement. Il laisse **ses traces** derrière lui.
+- **Neige damée ferme** : sur les pistes, les skis glissent **sur** la neige sans s'enfoncer.
+  En hors-piste seulement, ils s'enfoncent de quelques centimètres, spatules relevées, avec une
+  trace plus profonde et plus de neige soulevée.
 - **Rendu** : lumière d'un soleil d'hiver avec de vraies **ombres** (skieur, jalons, canons,
   bâtiments, remontées, et sapins sur ordinateur), grain de la neige visible de près, sapins à
   étages poudrés de neige, reflet bleuté de la neige dans les ombres.
-- **Sauts et figures** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche
-  pour sauter. En l'air, **gauche / droite** font tourner sur soi (180, 360, 540…), **accélérer**
-  fait un salto avant et **freiner** un salto arrière. À la réception, la figure est jugée : bien
-  reçue (skis dans le sens de la marche ou à l'envers), elle rapporte des points ; de travers,
-  c'est la chute. Les bosses et les ruptures de pente font aussi décoller.
+- **Freestyle** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche pour
+  sauter. **Tremplin** (touche **T**) pose un tremplin de neige devant soi (les six derniers
+  restent en place) ; les **snowparks** du plan ont les leurs. En l'air :
+  - **gauche / droite** : vrilles (180, 360, 540…) ; **accélérer / freiner** : salto avant /
+    arrière ; les deux ensemble : un **cork** ;
+  - **Sauter** de nouveau (ou **G**) : attraper ses skis, un **grab** ; une direction en même
+    temps choisit lequel (mute, japan, tail, nose, sinon safety), ou les touches **1** à **5** ;
+  - un demi-tour (180, 540…) fait repartir en **switch** (en arrière), et une figure lancée en
+    switch rapporte plus ;
+  - la figure en cours s'affiche en haut ; en lâchant tout, le skieur finit de s'aligner seul ;
+  - une nouvelle figure dans les 7 secondes fait une **série** : points multipliés, jusqu'à 4 fois ;
+  - réception de travers : c'est la chute.
 - **Sapins** à leur vraie hauteur, rochers dans les pentes très raides.
 - **Les remontées tournent** : sièges des télésièges, cabines, perches des téléskis avancent
   sur leurs câbles, et les grandes roues des gares tournent. Elles sont détaillées :
   - le **câble** est bas dans les gares et porté par des **pylônes** posés là où le relief
     l'exige, avec une légère flèche entre deux pylônes ;
-  - les pylônes ont leur socle, leur traverse, leurs balanciers à galets, une échelle et une
-    passerelle ;
-  - les **gares** ont un quai, des poteaux, un toit au-dessus de la grande roue et la cabane du
-    conducteur (une gare vitrée pour la télécabine) ;
-  - les **sièges** ont une pince, une suspente, une assise, un dossier, des accoudoirs et un
-    garde-corps ; les **cabines** ont un toit arrondi et des vitres tout autour ; les **perches**
-    ont un enrouleur et leur archet.
+  - chaque remontée a l'allure de son **vrai modèle** à Superbagnères : cabines 10 places de la
+    Crémaillère Express, sièges 6 places du Céciré Express, télésièges 4 et 3 places, téléskis à
+    perches, fil neige, tapis ; avec leur vitesse et leur écart entre sièges réels ;
+  - les **gares** aussi : halle en pierre pour la télécabine, gare vitrée et habillée de bois
+    pour le six places, cabine blanche sur colonne pour les plus anciens, petite cabane en bois
+    pour les téléskis ;
+  - la télécabine monte de Luchon : seule sa partie haute est dans le jeu, on ne la prend pas.
 - **Prendre une remontée** : en arrivant doucement près du départ d'une remontée, un bouton
   **Monter : Télésiège …** apparaît (touche **E** ou **Entrée** au clavier). On s'assoit sur
   le télésiège, on se fait tirer par la perche du téléski, ou on monte en cabine. Pendant la
-  montée, le temps passe 5 fois plus vite, et **Arrivée directe** (ou **E**) saute à la fin.
+  montée, le temps est accéléré (45 secondes de trajet environ), et **Arrivée directe** (ou **E**) saute à la fin.
   En haut, le skieur est posé sur la piste la plus proche, face à la pente, prêt à repartir.
 - **À l'écran** : la vitesse, l'altitude, et la piste où l'on est (sa couleur et son nom),
   ou « Hors-piste » / « Forêt ».
 - **Commandes** :
   - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↑** (ou **Z**) pour
     **accélérer** (pousser sur les bâtons, puis se mettre en boule une fois lancé), **↓** (ou
-    **S**) pour freiner, **Espace** pour sauter, **E** pour prendre une remontée, **R** pour
+    **S**) pour freiner, **Espace** pour sauter et faire un grab, **T** pour un tremplin, **E** pour prendre une remontée, **R** pour
     repartir du même départ, **Échap** pour le menu ;
   - sur tablette et téléphone : de gros boutons en bas de l'écran, **Gauche** et **Droite**
-    sous le pouce gauche, **Accélérer**, **Freiner** et **Sauter** sous le pouce droit ; on
+    sous le pouce gauche, **Accélérer**, **Freiner**, **Tremplin** et **Sauter** sous le pouce droit ; on
     peut en tenir plusieurs à la fois ;
   - à la **manette** : stick gauche (ou croix) pour tourner, **A** pour sauter, gâchette
-    droite pour accélérer, gâchette gauche pour freiner, **X** ou **Y** pour prendre une
-    remontée, **Start** pour le menu.
+    droite pour accélérer, gâchette gauche pour freiner, **X** (ou
+    **LB / RB**) pour un grab, **B** pour un tremplin, **Y** pour prendre une remontée, **Start** pour le menu.
 - Plus on va vite, plus l'angle de vue de la caméra s'ouvre.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
@@ -324,8 +336,10 @@ en direct, et voir ses statistiques.
   - **déroulé de la journée** : chaque remontée et chaque descente dans l'ordre, avec
     l'heure, les pistes, le dénivelé, la distance, la vitesse max et la durée ; en toucher une
     la surligne en jaune sur la carte et cadre la carte dessus.
-- **Mode poche** : écran noir qui ignore les touchers (appui long pour revenir), pour mettre
-  le téléphone dans la poche sans rien toucher par erreur.
+- **Mode poche** : à utiliser **à la place du verrouillage**. L'écran devient entièrement noir
+  après 6 secondes et ignore les touchers ; la carte n'est plus dessinée et les chiffres ne sont
+  recalculés que toutes les 20 secondes, pour économiser la batterie. Un toucher remontre les
+  chiffres un instant, un appui long revient à l'application.
 
 Comment ça marche :
 - une **remontée** est reconnue quand on suit sa ligne en montant (au moins 40 % de sa
@@ -335,9 +349,12 @@ Comment ça marche :
 - les points GPS trop imprécis (plus de 50 m) ou impossibles (plus de 160 km/h) sont écartés ;
   le dénivelé ne compte que les variations de plus de 4 m (le GPS « tremble » en altitude).
 
-À savoir : **gardez la page ouverte**. Si l'écran se verrouille ou si vous passez à une autre
-application, le téléphone peut arrêter le GPS de la page. L'application garde l'écran allumé
-pendant l'enregistrement (case à cocher). Les points sont gardés sur le téléphone au fur et à
+À savoir : **ne verrouillez pas le téléphone**. iPhone et Android coupent le GPS des pages web
+dès que l'écran est verrouillé ou qu'on change d'application ; aucun réglage ne permet de
+l'éviter. Seule une application installée (App Store, Play Store ou fichier APK) en a le droit.
+Si cela arrive, un message dit au retour combien de minutes manquent, l'enregistrement reprend
+et aucun trait n'est inventé pendant l'absence. L'application garde l'écran allumé pendant
+l'enregistrement (case à cocher). Les points sont gardés sur le téléphone au fur et à
 mesure, même sans réseau : si la page se recharge, la sortie revient en pause, prête à
 reprendre. Le navigateur demande l'autorisation d'utiliser la position la première fois.
 
@@ -915,7 +932,11 @@ src/
     lifts.ts         les remontées qui tournent (câble, sièges, trajet du skieur)
     progress.ts      pistes découvertes, défis chronométrés, médailles, figures, exploits
     terrainLoad.ts   relief et hauteur des arbres de l'IGN sur la grille du jeu
-    scene.ts         le décor 3D (relief, pistes, sapins, remontées) et le skieur
+    scene.ts         le décor 3D (relief, neige, pistes, sapins, tremplins, traces)
+    sky.ts           le ciel, le soleil et les montagnes au loin
+    skierModel.ts    le skieur : corps, squelette, gestes, grabs
+    liftModels.ts    sièges, cabines, pylônes et gares d'après les vrais modèles
+    buildings.ts     les bâtiments (chalets, résidences, Grand Hôtel)
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage
   editor/            l'éditeur
     store.ts         liste des objets, annuler / rétablir, mise à jour OSM

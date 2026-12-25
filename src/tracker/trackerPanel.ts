@@ -24,6 +24,10 @@ export interface TrackerDeps {
 
 const FOLLOW_KEY = 'plan-des-pistes:traqueur:suivre';
 const LIVE_MS = 2000;
+/** En mode poche, les chiffres ne sont refaits que toutes les 20 secondes : le processeur se repose. */
+const POCKET_MS = 20_000;
+/** Après ce temps, le mode poche n'affiche plus rien : écran entièrement noir. */
+const POCKET_DARK_MS = 6000;
 
 const nf = (n: number, d = 0) => n.toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: d });
 const dayLabel = (t: number) => new Date(t).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -116,10 +120,12 @@ export class TrackerPanel {
   private active = false;
   private controls = el('div', { class: 'trk-controls' });
   private gps = el('p', { class: 'trk-gps' });
+  private notice = el('p', { class: 'trk-notice', hidden: '' });
   private live = el('div', { class: 'trk-live' });
   private list = el('div', { class: 'trk-sessions' });
   private pocket = el('div', { class: 'trk-pocket', hidden: '' });
   private pocketText = el('div', { class: 'trk-pocket-text' });
+  private awake = el('input', { type: 'checkbox' });
   private lastStats: TrackStats | undefined;
   private liveTimer: number | undefined;
   private lastLive = 0;
@@ -165,7 +171,7 @@ export class TrackerPanel {
   }
 
   private liveSection(): HTMLElement {
-    const awake = el('input', { type: 'checkbox' });
+    const awake = this.awake;
     awake.checked = this.recorder.keepAwake;
     awake.addEventListener('change', () => (this.recorder.keepAwake = awake.checked));
     const follow = el('input', { type: 'checkbox' });
@@ -177,14 +183,15 @@ export class TrackerPanel {
       el('h2', {}, 'Ma sortie'),
       this.controls,
       this.gps,
+      this.notice,
       this.live,
       el('label', { class: 'ops-check' }, awake, ' Garder l’écran allumé pendant l’enregistrement'),
       el('label', { class: 'ops-check' }, follow, ' Suivre ma position sur la carte'),
-      button('Mode poche', 'Écran noir qui ignore les touchers (pour mettre le téléphone dans la poche)', () => this.showPocket(true), '', 'moon'),
+      el('div', { class: 'buttons' }, button('Mode poche (économie de batterie)', 'Écran tout noir qui ignore les touchers, pour skier avec le téléphone dans la poche', () => this.showPocket(true), 'trk-pocket-btn', 'moon')),
       el(
         'p',
         { class: 'hint' },
-        'Gardez cette page ouverte pendant que vous skiez : si l’écran se verrouille ou si vous changez d’application, le téléphone peut arrêter le GPS. Le « mode poche » garde l’écran allumé mais tout noir (moins de batterie, pas de touchers par erreur). Les points sont gardés sur ce téléphone, même sans réseau.',
+        'Ne verrouillez pas le téléphone : iPhone et Android coupent le GPS des pages web dès que l’écran est verrouillé. À la place, touchez « Mode poche » et rangez-le : l’écran devient tout noir, ignore les touchers, et la carte et les calculs se mettent au repos. Les points sont gardés sur ce téléphone, même sans réseau.',
       ),
     );
   }
@@ -211,6 +218,8 @@ export class TrackerPanel {
           ? el('p', { class: 'trk-state' }, `En pause · sortie commencée à ${hhmm(r.session!.start)}`)
           : el('p', { class: 'trk-state' }, 'Touchez « Démarrer » au début de votre sortie.');
     this.controls.replaceChildren(what, el('div', { class: 'buttons' }, ...row));
+    this.notice.textContent = r.notice;
+    this.notice.hidden = !r.notice;
     this.gps.textContent = r.gps;
     this.gps.classList.toggle('bad', !!r.gps && !r.gpsOk);
   }
@@ -244,7 +253,7 @@ export class TrackerPanel {
   private onRecord(): void {
     this.renderControls();
     // Les statistiques sont recalculées au plus toutes les 2 secondes.
-    const wait = LIVE_MS - (Date.now() - this.lastLive);
+    const wait = (this.pocket.hidden ? LIVE_MS : POCKET_MS) - (Date.now() - this.lastLive);
     window.clearTimeout(this.liveTimer);
     if (wait <= 0) this.computeLive();
     else this.liveTimer = window.setTimeout(() => this.computeLive(), wait);
@@ -262,10 +271,14 @@ export class TrackerPanel {
     const recording = this.recorder.state === 'recording';
     const st = trackStats(s.points, this.deps.plan(), recording ? Date.now() : undefined);
     this.lastStats = st;
+    if (!this.pocket.hidden) {
+      // Mode poche : ni carte, ni panneau à redessiner.
+      this.updatePocket(st);
+      return;
+    }
     this.live.replaceChildren(
       s.points.length ? statsView(st, true) : el('p', { class: 'status' }, recording ? 'En attente des premiers points GPS…' : 'Aucun point enregistré.'),
     );
-    this.updatePocket(st);
     if (!this.active || this.tabs.current !== 'direct') return;
     const last = s.points[s.points.length - 1];
     const me: [number, number] | undefined = last && recording ? [last.lng, last.lat] : undefined;
@@ -376,9 +389,10 @@ export class TrackerPanel {
   private buildPocket(): void {
     let timer: number | undefined;
     const bar = el('div', { class: 'trk-pocket-bar' });
-    this.pocket.append(this.pocketText, el('p', {}, 'Appui long pour revenir'), bar);
+    this.pocket.append(this.pocketText, el('p', {}, 'Toucher : revoir les chiffres · appui long : revenir'), bar);
     this.pocket.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      this.lightPocket();
       bar.classList.add('on');
       timer = window.setTimeout(() => this.showPocket(false), 1000);
     });
@@ -392,9 +406,31 @@ export class TrackerPanel {
     document.body.append(this.pocket);
   }
 
+  private darkTimer: number | undefined;
+  /** Montre les chiffres quelques secondes, puis plus rien : sur un écran OLED, le noir n'use rien. */
+  private lightPocket(): void {
+    this.pocket.classList.remove('dark');
+    window.clearTimeout(this.darkTimer);
+    this.darkTimer = window.setTimeout(() => this.pocket.classList.add('dark'), POCKET_DARK_MS);
+  }
+
   private showPocket(on: boolean): void {
+    if (on === !this.pocket.hidden) return;
     this.pocket.hidden = !on;
-    if (on && this.lastStats) this.updatePocket(this.lastStats);
+    document.body.classList.toggle('pocket-on', on);
+    window.clearTimeout(this.darkTimer);
+    if (on) {
+      // Sans écran allumé, pas de GPS : le mode poche le garde allumé (mais noir).
+      this.recorder.keepAwake = true;
+      this.awake.checked = true;
+      if (this.lastStats) this.updatePocket(this.lastStats);
+      this.lightPocket();
+      // Plein écran quand le téléphone l'accepte : la barre du haut s'éteint aussi.
+      void this.pocket.requestFullscreen?.().catch(() => undefined);
+    } else {
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+      this.computeLive();
+    }
   }
 
   private updatePocket(st: TrackStats): void {

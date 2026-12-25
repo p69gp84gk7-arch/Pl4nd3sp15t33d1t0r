@@ -31,12 +31,20 @@ interface WakeLockLike {
   release(): Promise<void>;
 }
 
+/** Minutes sans aucun point GPS au retour sur la page (0 si c'est moins d'une minute). */
+export const lostMinutes = (lastPoint: number, now: number): number => {
+  const m = (now - lastPoint) / 60_000;
+  return m < 1 ? 0 : Math.round(m);
+};
+
 export class Recorder {
   session: StoredSession | undefined;
   state: RecState = 'idle';
   /** Message sur l'état du GPS (précision, erreur…). */
   gps = '';
   gpsOk = false;
+  /** À dire au retour d'une mise en veille (reste affiché jusqu'à la pause ou la fin). */
+  notice = '';
   private watchId: number | undefined;
   private wake: WakeLockLike | undefined;
   private saveTimer: number | undefined;
@@ -44,8 +52,27 @@ export class Recorder {
 
   constructor(private geo: Geolocation | undefined = typeof navigator !== 'undefined' ? navigator.geolocation : undefined) {
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && this.state === 'recording') void this.keepScreenOn();
+      if (this.state !== 'recording') return;
+      if (document.visibilityState === 'hidden') {
+        // Page cachée ou téléphone verrouillé : on garde tout de suite ce qui est enregistré.
+        void this.save();
+        return;
+      }
+      void this.keepScreenOn();
+      this.wakeUp();
     });
+  }
+
+  /** Retour sur la page : si le téléphone a coupé le GPS, on le dit et on relance l'écoute. */
+  private wakeUp(): void {
+    const last = this.session?.points[this.session.points.length - 1];
+    const gap = last ? lostMinutes(last.t, Date.now()) : 0;
+    if (!gap) return;
+    if (this.watchId !== undefined) this.geo?.clearWatch(this.watchId);
+    // Nouveau morceau : on n'invente pas de trait tout droit pendant l'absence.
+    this.watch(this.segment());
+    this.notice = `Le téléphone a coupé le GPS pendant ${gap} min (écran verrouillé ou autre application). L’enregistrement a repris.`;
+    this.emit();
   }
 
   onChange(fn: () => void): void {
@@ -153,7 +180,15 @@ export class Recorder {
     this.state = 'recording';
     this.gps = 'Recherche du signal GPS…';
     this.gpsOk = false;
-    this.watchId = this.geo.watchPosition(
+    this.watch(seg);
+    window.clearInterval(this.saveTimer);
+    this.saveTimer = window.setInterval(() => void this.save(), SAVE_MS);
+    void this.keepScreenOn();
+    this.emit();
+  }
+
+  private watch(seg: number): void {
+    this.watchId = this.geo?.watchPosition(
       (pos) => {
         const c = pos.coords;
         this.gpsOk = c.accuracy <= 50;
@@ -179,13 +214,10 @@ export class Recorder {
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 },
     );
-    window.clearInterval(this.saveTimer);
-    this.saveTimer = window.setInterval(() => void this.save(), SAVE_MS);
-    void this.keepScreenOn();
-    this.emit();
   }
 
   private unlisten(): void {
+    this.notice = '';
     if (this.watchId !== undefined) this.geo?.clearWatch(this.watchId);
     this.watchId = undefined;
     window.clearInterval(this.saveTimer);

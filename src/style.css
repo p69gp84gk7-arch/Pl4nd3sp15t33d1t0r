@@ -2525,6 +2525,29 @@ button.trk-session-open span {
   user-select: none;
   -webkit-user-select: none;
 }
+.trk-notice {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff4e0;
+  color: #7a4a00;
+  font-size: 13px;
+}
+.trk-notice[hidden] {
+  display: none;
+}
+.trk-pocket > * {
+  transition: opacity 1.2s;
+}
+.trk-pocket.dark > * {
+  opacity: 0;
+}
+/* Mode poche : le reste de la page n'est plus dessiné. */
+body.pocket-on > :not(.trk-pocket) {
+  visibility: hidden;
+}
+body.pocket-on * {
+  animation: none !important;
+}
 .trk-pocket[hidden] {
   display: none;
 }
@@ -3589,6 +3612,11 @@ body.mode-game #map {
   width: 74px;
   height: 74px;
 }
+.game-pad.kicker {
+  width: 74px;
+  height: 74px;
+  background: rgba(214, 232, 255, 0.72);
+}
 .game-pad.on {
   background: rgba(31, 111, 209, 0.75);
   color: #fff;
@@ -3692,6 +3720,38 @@ body.mode-game #map {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.game-trick {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 106, 0, 0.92);
+  color: #fff;
+  font-weight: 700;
+  text-align: center;
+}
+.game-trick[hidden] {
+  display: none;
+}
+.game-tricks {
+  margin-top: 8px;
+}
+.game-tricks summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
+}
+.game-tricks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.game-tricks li {
+  display: grid;
+  grid-template-columns: minmax(110px, 170px) 1fr;
+  gap: 10px;
+  font-size: 13px;
 }
 .game-toast {
   position: absolute;
@@ -3880,6 +3940,11 @@ body.mode-game #map {
   background: rgba(255, 236, 179, 0.7);
 }
 @media (max-width: 640px) {
+  /* Sous le petit plan. */
+  .game-toast {
+    top: 246px;
+    width: max-content;
+  }
   .game-pad.jump {
     width: 80px;
     height: 80px;
