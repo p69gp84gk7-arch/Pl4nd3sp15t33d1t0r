@@ -16,7 +16,7 @@ export type CameraId = keyof typeof CAMERAS;
  */
 export const QUALITIES = {
   light: { label: 'Légère', ratio: 1.25, step: 2, reach: 1.2, trees: 12000, treeShadow: false, shadow: 1024, area: 40, poles: 4000 },
-  normal: { label: 'Normale', ratio: 1.75, step: 1, reach: 1.5, trees: 20000, treeShadow: false, shadow: 2048, area: 50, poles: 5000 },
+  normal: { label: 'Normale', ratio: 1.75, step: 1, reach: 1.5, trees: 20000, treeShadow: true, shadow: 2048, area: 50, poles: 5000 },
   fine: { label: 'Fine', ratio: 2, step: 1, reach: 3, trees: 50000, treeShadow: true, shadow: 4096, area: 80, poles: 9000 },
 } as const;
 export type QualityId = keyof typeof QUALITIES;

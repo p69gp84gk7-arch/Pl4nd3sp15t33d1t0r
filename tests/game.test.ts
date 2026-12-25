@@ -4,7 +4,10 @@ import { challenges, comboFactor, Discovery, discoverable, formatDistance, forma
 import { downhill, judge, SKI, SNOWBOARD, SPIN_RATE, startSkier, step, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
 import { meshHeight, polePositions } from '../src/game/scene';
 import { buildingStyle, tightBox } from '../src/game/buildings';
-import { carrierGeometry } from '../src/game/liftModels';
+import { HARD_HIT, RoundIndex, slideAlong } from '../src/game/collide';
+import { carrierGeometry, farCarrier } from '../src/game/liftModels';
+import { aroundHeight } from '../src/game/surround';
+import { treeSpots, trunkRadius } from '../src/game/trees';
 import { crosses, fenceSegments } from '../src/game/planDetails';
 import { parseSettings } from '../src/game/settings';
 import { skateLeg } from '../src/game/skate';
@@ -65,6 +68,68 @@ describe('jeu : glisse du skieur', () => {
     expect(s.speed * 3.6).toBeGreaterThan(50);
     expect(s.speed * 3.6).toBeLessThan(110);
     expect(s.z).toBeCloseTo(g.height(s.x, s.y), 3);
+  });
+
+  it('sur une simple bosse, un virage ou la recherche de vitesse ne lancent pas de figure', () => {
+    // Une rupture de pente nette : on décolle sans l'avoir demandé, deux secondes environ.
+    const g: Ground = { ...slopeGround(0), height: (_x, y) => (y > 0 ? 2000 + y * 0.1 : 2000 + y * 0.9) };
+    for (const input of [{ ...none, push: true }, { ...none, steer: 0.2, push: true }]) {
+      let s: Skier = { ...startSkier(0, 25, south, g), speed: 17 };
+      let flew = 0;
+      let turned = 0;
+      for (let t = 0; t < 4; t += 1 / 60) {
+        s = step(s, input, 1 / 60, g);
+        if (s.air) flew += 1 / 60;
+        turned = Math.max(turned, Math.abs(s.spin), Math.abs(s.flip));
+      }
+      expect(flew).toBeGreaterThan(0.4);
+      expect(turned).toBe(0);
+    }
+    // Commande lâchée puis reprise en l'air : la figure part.
+    const deep: Ground = { ...g, height: (_x, y) => (y > 0 ? 2000 + y * 0.05 : 2000 + y * 1.6) };
+    let s: Skier = { ...startSkier(0, 25, south, deep), speed: 20 };
+    let air = 0;
+    let most = 0;
+    for (let t = 0; t < 4; t += 1 / 60) {
+      if (s.air) air += 1 / 60;
+      s = step(s, { ...none, steer: s.air && air > 0.4 ? 1 : 0 }, 1 / 60, deep);
+      most = Math.max(most, Math.abs(s.spin));
+    }
+    expect(most).toBeGreaterThan(0.5);
+  });
+
+  it('arrêté face à la montée, avancer le fait se tourner vers la descente et repartir', () => {
+    const g = slopeGround(0.5);
+    for (const heading of [0, 0.4, -0.6]) {
+      const s = run(startSkier(0, 0, heading, g), g, 7, { ...none, push: true });
+      expect(Math.hypot(s.x, s.y)).toBeGreaterThan(10);
+    }
+    // À plat, il part tout droit.
+    const flat = run(startSkier(0, 0, 0.4, slopeGround(0)), slopeGround(0), 3, { ...none, push: true });
+    expect(flat.heading).toBeCloseTo(0.4, 2);
+  });
+
+  it('contre un mur, on glisse le long ; seul un choc de face est dur', () => {
+    const g = slopeGround(0);
+    // Un mur au nord, le skieur va vers le nord-est.
+    const s: Skier = { ...startSkier(0, 0, Math.PI / 4, g), speed: 6 };
+    const hit = slideAlong(s, 0, -1);
+    expect(hit).toBeCloseTo(6 * Math.SQRT1_2, 5);
+    expect(hit).toBeLessThan(HARD_HIT);
+    const vy = s.speed * Math.cos(s.heading) - s.side * Math.sin(s.heading);
+    const vx = s.speed * Math.sin(s.heading) + s.side * Math.cos(s.heading);
+    expect(vy).toBeLessThan(0.3);
+    expect(vx).toBeGreaterThan(3.5);
+    // De face et lancé : le choc est dur ; en s'éloignant du mur, aucun choc.
+    expect(slideAlong({ ...startSkier(0, 0, 0, g), speed: 12 }, 0, -1)).toBeGreaterThan(HARD_HIT);
+    expect(slideAlong({ ...startSkier(0, 0, south, g), speed: 12 }, 0, -1)).toBe(0);
+  });
+
+  it('trouve le tronc ou le pylône touché, même au bord d’une case', () => {
+    const ix = new RoundIndex([[11.9, 0, 0.4], [30, 30, 0.6]]);
+    expect(ix.hit(12.3, 0, 0.3)).toEqual([11.9, 0, 0.4]);
+    expect(ix.hit(13, 0, 0.3)).toBeUndefined();
+    expect(ix.hit(29.4, 30, 0.35)).toEqual([30, 30, 0.6]);
   });
 
   it('la poudreuse et la forêt freinent plus que la piste', () => {
@@ -647,6 +712,13 @@ describe('jeu : remontées', () => {
     for (const m of ['cabin10', 'six', 'quad', 'quadOld', 'triple', 'platter'] as const) expect(size(m).max.y).toBeLessThan(0.3);
     expect(-size('cabin10').min.y).toBeLessThan(liftSpec('gondola').station);
     expect(-size('six').min.y).toBeLessThan(liftSpec('chair_lift', 6).station);
+    // La silhouette lointaine a la même taille, en bien moins de facettes.
+    for (const m of ['cabin10', 'six', 'quad', 'triple', 'platter'] as const) {
+      const far = farCarrier(m);
+      far.computeBoundingBox();
+      expect(far.boundingBox!.min.y).toBeCloseTo(size(m).min.y, 0);
+      expect(far.getAttribute('position').count).toBeLessThan(carrierGeometry(m).getAttribute('position').count / 2);
+    }
   });
 });
 
@@ -785,6 +857,24 @@ describe('jeu : cohérence du décor', () => {
     expect(polePositions(w).length).toBe(0);
   });
 
+  it('les sapins : dans la forêt seulement, jamais sous une remontée, toujours les mêmes', () => {
+    const w = make({ lifts: [{ name: 'L', kind: 'chair_lift', line: line(0) }] as never });
+    for (let i = 0; i < w.surf.length; i++) if (w.surf[i] === SNOW) w.surf[i] = FOREST;
+    const spots = treeSpots(w, 5000);
+    expect(spots.length).toBeGreaterThan(200);
+    expect(spots.length).toBeLessThanOrEqual(5000);
+    expect(spots.filter((t) => Math.abs(t.x) < 3 && Math.abs(t.y) < 280)).toHaveLength(0);
+    expect(treeSpots(w, 5000)).toEqual(spots);
+    expect(Math.max(...spots.map(trunkRadius))).toBeLessThan(0.6);
+  });
+
+  it('le relief alentour se lit entre ses points de mesure', () => {
+    const a = { west: 0, north: 200, cell: 100, cols: 2, rows: 2, h: new Float32Array([1000, 2000, 1000, 2000]) };
+    expect(aroundHeight(a, 50, 150)).toBeCloseTo(1000, 0);
+    expect(aroundHeight(a, 100, 100)).toBeCloseTo(1500, 0);
+    expect(aroundHeight(a, 9999, 100)).toBeCloseTo(2000, -1);
+  });
+
   it('un chemin en travers d’un versant raide est plat d’un bord à l’autre', () => {
     const w = emptyWorld(f, [-600, -600, 600, 600], 4.5);
     // Versant à 50 % vers le sud, chemin de 13 m de large qui descend doucement vers l'est.
@@ -890,6 +980,29 @@ describe('jeu : le personnage', () => {
     expect(heights.indexOf(low)).toBeGreaterThan(3);
     expect(heights.indexOf(low)).toBeLessThan(30);
     expect(heights[89] - low).toBeGreaterThan(0.12);
+  });
+
+  it('ses skis sont relevés et arrondis pareil devant et derrière (double spatule)', () => {
+    const k = new SkierModel({ board: false, jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' });
+    const ski = (k as unknown as { skis: THREE.Group[] }).skis[0].children[0] as THREE.Mesh;
+    const p = ski.geometry.getAttribute('position');
+    const row = (lo: number, hi: number) => {
+      let [w, y] = [0, 0];
+      for (let i = 0; i < p.count; i++) if (p.getZ(i) >= lo && p.getZ(i) <= hi) [w, y] = [Math.max(w, Math.abs(p.getX(i))), Math.max(y, p.getY(i))];
+      return { w, y };
+    };
+    ski.geometry.computeBoundingBox();
+    const { min, max } = ski.geometry.boundingBox!;
+    // Relevé des deux côtés, plat au milieu.
+    expect(row(min.z, min.z + 0.03).y).toBeGreaterThan(0.06);
+    expect(row(max.z - 0.03, max.z).y).toBeGreaterThan(0.06);
+    expect(row(-0.2, 0.2).y).toBeLessThan(0.03);
+    // Bouts bien ronds : à 2 cm du bout, déjà plus de la moitié de la largeur ; le talon n'est pas coupé net.
+    for (const end of [row(max.z - 0.022, max.z - 0.012), row(min.z + 0.012, min.z + 0.022)]) {
+      expect(end.w).toBeGreaterThan(0.028);
+      expect(end.w).toBeLessThan(0.06);
+    }
+    expect(row(max.z - 0.001, max.z).w).toBeLessThan(0.02);
   });
 
   it('a la taille d’un adulte moyen, debout', () => {

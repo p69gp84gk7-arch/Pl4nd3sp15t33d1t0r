@@ -35,25 +35,26 @@ import { LIFT_TYPES } from '../osm/categories';
 import { advanceRide, boardable, cableAt, liftLines, rideFast, type LiftLine, type Ride } from './lifts';
 import {
   buildPoles,
-  SkiTracks,
   buildCannons,
   buildTerrain,
-  buildTrees,
   edgeTexture,
   groundTexture,
   meshHeight,
   normalAt,
   pisteColor,
   pisteLabel,
-  snowMaterial,
-  SnowSpray,
 } from './scene';
+import { HARD_HIT, RoundIndex, slideAlong } from './collide';
+import { buildTrees, treeSpots, trunkRadius, type Tree } from './trees';
 import { DEFAULT_LOOK, SkierModel, type SkierLook } from './skierModel';
 import { buildBuildings } from './buildings';
 import { buildFences, buildSigns, crosses, fenceSegments, type FenceSegment } from './planDetails';
 import { CAMERAS, loadSettings, QUALITIES, saveSettings, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
+import { SkiTracks, SnowSpray } from './effects';
+import { snowMaterial } from './snow';
+import { buildAround, loadAround, type Around } from './surround';
 import { buildLifts, LiftCarriers, SEAT_DROP } from './liftModels';
-import { HAZE, makeSky, SUN_DIR } from './sky';
+import { HAZE, makeSky, reflect, skyReflection, SUN_DIR } from './sky';
 import { loadWorldTerrain } from './terrainLoad';
 import {
   borderPieces,
@@ -166,7 +167,7 @@ export class GameView {
   private deps: Departure[] = [];
   private renderer?: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(60, 1, 0.5, 14000);
+  private camera = new THREE.PerspectiveCamera(60, 1, 0.5, 26000);
   private sun = new THREE.DirectionalLight('#fff2e0', 2.6);
   private tracks = new SkiTracks();
   private poles?: THREE.Group;
@@ -203,11 +204,15 @@ export class GameView {
   /** Drapeau d'arrivée du défi en cours. */
   private flag = makeFlag();
   private spray = new SnowSpray();
-  /** Ce qu'on peut percuter : canons, pylônes (x, y, rayon). */
+  /** Ce qu'on peut percuter : canons, pylônes (x, y, rayon), et les troncs des sapins. */
   private obstacles: [number, number, number][] = [];
+  private posts = new RoundIndex([]);
+  private trunks = new RoundIndex([]);
 
   private skier?: Skier;
   private start?: Departure;
+  /** Le dernier départ était un défi : recommencer le relance. */
+  private startCh?: Challenge;
   private playing = false;
   private paused = true;
   private steer = 0;
@@ -223,6 +228,10 @@ export class GameView {
   private settings: GameSettings = loadSettings(coarse());
   /** Le relief tel que l'IGN le donne, avant le damage et l'accentuation des pentes. */
   private raw?: Float32Array;
+  /** Le ciel et la neige, tels que les matières brillantes les reflètent. */
+  private env?: THREE.Texture;
+  /** Les vraies montagnes autour du domaine (si le réseau les a données). */
+  private around?: Around;
   private trickEl = el('div', { class: 'game-trick' });
   private raf = 0;
   private last = 0;
@@ -336,7 +345,10 @@ export class GameView {
           this.abort = new AbortController();
           this.showLoading('Préparation du domaine…');
           w = emptyWorld(frame, bbox, cellSize(bbox, coarse() ? 900 : 1100));
+          const around = loadAround(w, this.abort.signal);
           await loadWorldTerrain(w, this.say, this.abort.signal);
+          this.say('Montagnes alentour…');
+          this.around = await around;
           this.raw = w.h.slice();
           this.builtFor = key;
           this.playing = false;
@@ -425,10 +437,13 @@ export class GameView {
       ...this.lines.flatMap((l) => l.pylons.map((i): [number, number, number] => [l.pts[i][0], l.pts[i][1], l.type === 'tbar' ? 0.35 : 0.6])),
     ];
     this.obstacles.push(...w.signs.map((s): [number, number, number] => [s.x, s.y, 1]));
+    this.posts = new RoundIndex(this.obstacles);
+    const trees = treeSpots(w, fine.trees);
+    this.trunks = new RoundIndex(trees.map((t: Tree): [number, number, number] => [t.x, t.y, trunkRadius(t)]));
     this.fences = fenceSegments(w);
     this.decor.add(
-      buildTerrain(w, snowMaterial(tex, edgeTexture(w)), fine.step, fine.reach),
-      buildTrees(w, fine.trees, fine.treeShadow),
+      buildTerrain(w, snowMaterial(tex, edgeTexture(w), w), fine.step, fine.reach),
+      buildTrees(w, trees, fine.treeShadow),
       buildLifts(w, this.lines, fine.step),
       buildBuildings(w, fine.step),
       buildFences(w, fine.step),
@@ -437,13 +452,18 @@ export class GameView {
       cannons,
       this.carriers.group,
     );
+    reflect(this.decor, this.env);
+    if (this.around) this.decor.add(buildAround(w, this.around));
+    if (this.sky) (this.sky.material as THREE.ShaderMaterial).uniforms.painted.value = this.around ? 0 : 1;
     this.resize();
   }
 
   private setupSky(): void {
+    this.env = skyReflection(this.renderer!);
+    reflect(this.model.root, this.env);
     this.sky = makeSky();
     this.scene.add(this.sky);
-    this.scene.fog = new THREE.Fog(HAZE, 1000, 9500);
+    this.scene.fog = new THREE.FogExp2(HAZE, 0.000105);
     // Ciel bleu au-dessus, reflet bleuté de la neige dans les ombres.
     this.scene.add(new THREE.HemisphereLight('#e2eeff', '#a3b3cf', 1.6));
     const sun = this.sun;
@@ -518,7 +538,7 @@ export class GameView {
     const resume = el('button', { type: 'button', class: 'primary' }, icon('play'), 'Continuer');
     resume.addEventListener('click', () => this.resume());
     const again = el('button', { type: 'button' }, icon('rotate-ccw'), 'Recommencer ce départ');
-    again.addEventListener('click', () => this.start && this.go(this.start));
+    again.addEventListener('click', () => this.restart());
     const body =
       this.menuTab === 'defis'
         ? this.challengesTab()
@@ -563,7 +583,7 @@ export class GameView {
         'div',
         { class: 'game-actions' },
         act('play', 'Continuer', () => this.resume(), 'primary'),
-        act('rotate-ccw', 'Recommencer', () => this.start && this.go(this.start)),
+        act('rotate-ccw', 'Recommencer', () => this.restart()),
         act('menu', 'Changer de départ', () => this.openMenu()),
       ),
       this.settingsPanel(() => this.openPause()),
@@ -986,6 +1006,7 @@ export class GameView {
     this.scene.remove(this.model.root, this.model.ground);
     this.model.dispose();
     this.model = new SkierModel(this.look);
+    reflect(this.model.root, this.env);
     this.scene.add(this.model.root, this.model.ground);
     if (this.ride) this.model.setSeated(this.lines[this.ride.lift]?.type === 'chair');
     this.openMenu();
@@ -996,6 +1017,7 @@ export class GameView {
     if (!w) return;
     const ground = groundOf(w);
     this.start = d;
+    this.startCh = chrono;
     this.tracks.clear();
     this.chrono = chrono ? { c: chrono, t: 0, started: false } : undefined;
     this.chronoEl.hidden = !chrono;
@@ -1020,6 +1042,12 @@ export class GameView {
     this.resume();
   }
 
+  /** Repart du même endroit ; un défi est relancé avec son chrono. */
+  private restart(): void {
+    if (this.startCh) this.startChallenge(this.startCh);
+    else if (this.start) this.go(this.start);
+  }
+
   private resume(): void {
     if (!this.skier) return;
     this.menu.hidden = true;
@@ -1036,7 +1064,7 @@ export class GameView {
     const cam = el('button', { type: 'button', title: 'Changer de caméra (C)', 'aria-label': 'Changer de caméra' }, icon('camera'));
     cam.addEventListener('click', () => !this.paused && this.nextCamera());
     const again = el('button', { type: 'button', title: 'Repartir du même départ (R)', 'aria-label': 'Repartir du même départ' }, icon('rotate-ccw'));
-    again.addEventListener('click', () => this.start && this.go(this.start));
+    again.addEventListener('click', () => this.restart());
     return el('div', { class: 'game-hud-buttons' }, cam, again, pause);
   }
 
@@ -1079,7 +1107,7 @@ export class GameView {
       return;
     }
     if (down && e.code === 'KeyR' && this.start && this.playing) {
-      this.go(this.start);
+      this.restart();
       return;
     }
     if (down && (e.code === 'KeyE' || e.code === 'Enter') && !this.paused) {
@@ -1175,20 +1203,21 @@ export class GameView {
           this.skier.landing = undefined;
         }
         this.sprayFrom(this.skier, inp, dt);
-        this.hitObstacle(this.skier);
+        this.hitObstacle(w, this.skier);
         this.hitFence(w, before, this.skier);
       }
       this.drawSkier(w, this.skier, inp);
       const sk = this.skier;
       if (sk.air || sk.fallen || sk.speed < 0.8) this.tracks.lift();
-      else this.tracks.add(w, this.fine.step, sk.x, sk.y, sk.heading, this.look.board, this.sinkAt(w, sk) > 0, this.model.skateSteps());
+      // La trace naît aux talons des skis : elle ne passe pas dessus.
+      else this.tracks.add(w, this.fine.step, sk.x - Math.sin(sk.heading) * 0.78, sk.y - Math.cos(sk.heading) * 0.78, sk.heading, this.look.board, this.sinkAt(w, sk) > 0, this.model.skateSteps());
       if (!this.paused) this.placeCamera(false, dt);
       this.updateHud(w, this.skier);
       this.drawMinimap(w, this.skier, dt);
       this.updateBoard(this.skier);
       this.updateTrick(this.skier, this.paused ? 0 : dt);
     } else this.orbitCamera(w, dt);
-    this.carriers?.update(this.liftClock, this.ride);
+    this.carriers?.update(this.liftClock, this.camera.position, this.ride, this.ride && this.model.thighs(new THREE.Vector3()));
     this.spray.update(dt);
     const inCabin = !!this.ride && this.lines[this.ride.lift]?.type === 'cabin';
     this.model.root.visible = this.playing && !inCabin;
@@ -1299,42 +1328,41 @@ export class GameView {
     this.spray.emit(n, x, y, meshHeight(w, x, y, this.fine.step), vx, vy);
   }
 
-  /** Percuter un canon ou un pylône : on tombe (ou on s'arrête net, si on allait doucement). */
-  private hitObstacle(s: Skier): void {
-    if (s.air || s.fallen) return;
-    const house = this.world && buildingAt(this.world, s.x, s.y);
-    if (house) {
-      [s.x, s.y] = outsideRing(house.ring, s.x, s.y);
-      if (s.speed > 5) {
-        s.fallen = FALL_TIME;
-        s.speed *= 0.15;
-        s.side = 0;
-        this.toast('Aïe ! Attention aux bâtiments.');
-      } else {
-        s.speed = 0;
-        s.side = 0;
-      }
+  /**
+   * Les chocs : bâtiments, canons, pylônes, panneaux et sapins. En arrivant doucement ou en
+   * frôlant, on glisse le long ; un choc de face fait tomber.
+   */
+  private hitObstacle(w: World, s: Skier): void {
+    if (s.fallen) return;
+    const crash = (impact: number, why: string) => {
+      if (impact <= HARD_HIT) return;
+      Object.assign(s, { fallen: FALL_TIME, speed: Math.min(s.speed * 0.3, 3), side: 0, air: false, vz: 0, spin: 0, flip: 0, spinV: 0, flipV: 0, z: heightAt(w, s.x, s.y) });
+      this.toast(why);
+      this.endCombo();
+    };
+    const above = s.z - heightAt(w, s.x, s.y);
+    const house = buildingAt(w, s.x, s.y);
+    if (house && above < house.height) {
+      const [x, y] = outsideRing(house.ring, s.x, s.y);
+      const [nx, ny] = [x - s.x, y - s.y];
+      [s.x, s.y] = [x, y];
+      crash(slideAlong(s, nx, ny), 'Aïe ! Attention aux bâtiments.');
       return;
     }
-    for (const [x, y, r] of this.obstacles) {
-      const dx = s.x - x;
-      const dy = s.y - y;
-      if (dx * dx + dy * dy > (r + 0.35) ** 2) continue;
-      // On est repoussé hors de l'obstacle.
-      const d = Math.hypot(dx, dy) || 1;
-      s.x = x + (dx / d) * (r + 0.4);
-      s.y = y + (dy / d) * (r + 0.4);
-      if (s.speed > 5) {
-        s.fallen = FALL_TIME;
-        s.speed *= 0.15;
-        s.side = 0;
-        this.toast('Aïe ! Attention aux canons, aux pylônes et aux panneaux.');
-      } else {
-        s.speed = 0;
-        s.side = 0;
-      }
-      return;
-    }
+    if (above > 2.5) return;
+    const post = this.posts.hit(s.x, s.y, 0.35);
+    const o = post ?? this.trunks.hit(s.x, s.y, 0.28);
+    if (!o) return;
+    const [x, y, r] = o;
+    const d = Math.hypot(s.x - x, s.y - y);
+    // On est repoussé hors de l'obstacle.
+    const [nx, ny] = d > 0.01 ? [(s.x - x) / d, (s.y - y) / d] : [-Math.sin(s.heading), -Math.cos(s.heading)];
+    const out = r + (post ? 0.36 : 0.29);
+    [s.x, s.y] = [x + nx * out, y + ny * out];
+    const impact = slideAlong(s, nx, ny);
+    // Un sapin secoué laisse tomber sa neige.
+    if (!post && impact > 1.5) this.spray.emit(30, x, y, heightAt(w, x, y) + 3, 0, 0, 0);
+    crash(impact, post ? 'Aïe ! Attention aux canons, aux pylônes et aux panneaux.' : 'Aïe ! Un sapin.');
   }
 
   /** Les filets et les barrières arrêtent le skieur (sauf s'il passe par-dessus en sautant). */
@@ -1343,10 +1371,13 @@ export class GameView {
     const over = b.z - heightAt(w, b.x, b.y);
     for (const f of this.fences) {
       if (over > f.height || !crosses(f, [a.x, a.y], [b.x, b.y])) continue;
-      const fast = Math.hypot(b.speed, b.side) > 5;
-      Object.assign(b, { x: a.x, y: a.y, z: heightAt(w, a.x, a.y), vz: 0, air: false, spin: 0, flip: 0, spinV: 0, flipV: 0, speed: 0, side: 0 });
-      if (!fast) return;
-      b.fallen = FALL_TIME;
+      // Du côté d'où l'on vient.
+      let [nx, ny] = [f.b[1] - f.a[1], f.a[0] - f.b[0]];
+      if ((a.x - f.a[0]) * nx + (a.y - f.a[1]) * ny < 0) [nx, ny] = [-nx, -ny];
+      const impact = slideAlong(b, nx, ny);
+      Object.assign(b, { x: a.x, y: a.y, z: heightAt(w, a.x, a.y), vz: 0, air: false, spin: 0, flip: 0, spinV: 0, flipV: 0 });
+      if (impact <= HARD_HIT) return;
+      Object.assign(b, { speed: 0, side: 0, fallen: FALL_TIME });
       this.toast('Arrêté par le filet !');
       this.endCombo();
       return;
@@ -1422,16 +1453,27 @@ export class GameView {
     const cam = CAMERAS[id];
     const back = cam.back + s.speed * 0.075;
     const up = cam.up + s.speed * 0.035;
-    const tx = s.x - fx * back;
-    const ty = s.y - fy * back;
-    const want = new THREE.Vector3(tx, s.z + up, -ty);
+    // Contre un bâtiment, la caméra se rapproche et monte au lieu de passer dans les murs.
+    let k = 1;
+    while (k > 0.2 && this.walled(w, s.x - fx * back * k, s.y - fy * back * k, s.z + up)) k -= 0.1;
+    const want = new THREE.Vector3(s.x - fx * back * k, s.z + up + (1 - k) * 1.4, -(s.y - fy * back * k));
     if (snap) this.camPos.copy(want);
     else this.camPos.lerp(want, 1 - Math.exp(-dt * 5));
+    if (k < 1 && this.walled(w, this.camPos.x, -this.camPos.z, this.camPos.y)) this.camPos.copy(want);
     // Jamais sous la neige.
     const floor = meshHeight(w, this.camPos.x, -this.camPos.z, this.fine.step) + 1.4;
     if (this.camPos.y < floor) this.camPos.y = floor;
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(s.x + fx * 4, s.z + 1, -(s.y + fy * 4));
+  }
+
+  /** Ce point est-il dans un bâtiment (ou à moins d'un mètre) ? */
+  private walled(w: World, x: number, y: number, z: number): boolean {
+    for (const [dx, dy] of [[0, 0], [0.9, 0], [-0.9, 0], [0, 0.9], [0, -0.9]]) {
+      const b = buildingAt(w, x + dx, y + dy);
+      if (b && z < heightAt(w, x, y) + b.height + 1.5) return true;
+    }
+    return false;
   }
 
   /** Avant de partir : la caméra tourne lentement au-dessus du domaine. */
@@ -1654,6 +1696,11 @@ export class GameView {
   private drawRider(w: World, l: LiftLine, r: Ride): void {
     const p = cableAt(l, r.s, l.side);
     const gz = heightAt(w, p.x, p.y);
+    // Bien au fond du siège, le dos contre le dossier.
+    if (l.type === 'chair') {
+      p.x -= Math.sin(p.heading) * 0.13;
+      p.y -= Math.cos(p.heading) * 0.13;
+    }
     // Assis sur un télésiège ; debout sur la neige à la perche ou sur le tapis.
     this.model.update(
       {
@@ -1661,7 +1708,7 @@ export class GameView {
         y: p.y,
         z: gz,
         heading: p.heading,
-        ground: (x, y) => meshHeight(w, x, y, this.fine.step),
+        ground: (x, y) => meshHeight(w, x, y, this.fine.step) + (l.type === 'carpet' ? 0.17 : 0),
         speed: 0,
         turnG: 0,
         toFall: 0,
@@ -1676,6 +1723,7 @@ export class GameView {
         fallen: 0,
         sink: 0,
         ...(l.type === 'chair' ? { seat: p.z - SEAT_DROP } : {}),
+        tow: l.type === 'tbar',
       },
       this.lastDt,
     );
@@ -1690,8 +1738,9 @@ export class GameView {
     const p = cableAt(l, r.s, l.side);
     const fx = Math.sin(p.heading);
     const fy = Math.cos(p.heading);
-    const back = l.type === 'cabin' ? 14 : 7;
-    const lift = l.type === 'chair' ? -0.5 : l.type === 'cabin' ? 2 : 2.8;
+    const onSnow = l.type === 'tbar' || l.type === 'carpet';
+    const back = l.type === 'cabin' ? 14 : onSnow ? 5.2 : 7;
+    const lift = l.type === 'chair' ? -0.5 : l.type === 'cabin' ? 2 : 0.5;
     const baseZ = l.type === 'chair' || l.type === 'cabin' ? p.z - SEAT_DROP : heightAt(w, p.x, p.y);
     const want = new THREE.Vector3(p.x - fx * back, baseZ + lift + 1.5, -(p.y - fy * back));
     if (snap) this.camPos.copy(want);
@@ -1699,8 +1748,9 @@ export class GameView {
     const floor = heightAt(w, this.camPos.x, -this.camPos.z) + 1.4;
     if (this.camPos.y < floor) this.camPos.y = floor;
     this.camera.position.copy(this.camPos);
-    const ahead = cableAt(l, Math.min(l.length, r.s + 25), l.side);
-    this.camera.lookAt(ahead.x, (l.type === 'tbar' || l.type === 'carpet' ? heightAt(w, ahead.x, ahead.y) + 1 : ahead.z - SEAT_DROP), -ahead.y);
+    // Au téléski ou sur le tapis, on regarde juste devant le skieur : il reste à l'image en montée raide.
+    const ahead = cableAt(l, Math.min(l.length, r.s + (onSnow ? 3.5 : 25)), l.side);
+    this.camera.lookAt(ahead.x, onSnow ? heightAt(w, ahead.x, ahead.y) + 1.1 : ahead.z - SEAT_DROP, -ahead.y);
   }
 
   /** Pour les essais automatiques. */

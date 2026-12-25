@@ -62,7 +62,7 @@ damée** : le relief y est lissé, les fines rainures de la dameuse et les bande
 suivent la piste, et le bord est net. Les quelques mètres de neige oubliés entre deux pistes
 voisines sont damés aussi. Les zones marquées hors-piste ou randonnée restent en
 neige non damée. Autour des pistes, la neige non damée est bosselée et un peu bleutée, et une
-**bande bleu-gris** (le bourrelet laissé par la dameuse) marque le **bord de la piste**.
+**bande bleu-gris** (le bourrelet laissé par la dameuse) marque de près le **bord de la piste**.
 Si le plan n'a pas encore les zones des pistes, le menu du jeu le signale et explique comment
 importer le KMZ des pistes dans l'Éditeur (bouton Importer). La neige est damée aussi
 autour des **gares**, et jusqu'à la piste voisine. Les pistes sont **balisées par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
@@ -97,7 +97,10 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   2, 7, 32, 33, 50, 57, 92, 120, 121, 179 et 221 : des **enneigeurs ventilateurs sur mât**, dans
   le style d'un TR8 (fût blanc, couronne de buses, grille du ventilateur, armoire électrique).
   Le numéro est celui du canon dans l'Éditeur (ou dans son nom, « BP179 »). On les voit en points
-  bleus sur les plans. Rentrer dedans (ou dans un pylône) fait tomber.
+  bleus sur les plans.
+- **Obstacles** : contre un mur, un filet, un pylône, un canon ou un **tronc de sapin**, on
+  **glisse le long** en arrivant doucement ou en frôlant ; un choc de face, lancé, fait tomber.
+  Même en l'air, on ne passe pas au travers d'un bâtiment, et la caméra reste dehors.
 - **Bâtiments** : ceux de l'Éditeur (même contour, même hauteur si elle est notée), habillés
   selon leur type et leur taille : chalets en bois et pierre à toit à deux pans enneigé, balcons
   et cheminée ; résidences ; hangars ; et le **Grand Hôtel** avec ses rangées de fenêtres, son
@@ -111,13 +114,19 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   pistes (restaurants, toilettes, secours, point de vue…) et les locaux techniques ont leur
   **panneau** en bois.
 - **Le skieur** : de taille moyenne (1,70 m environ avec le casque et les chaussures), sur des
-  **skis à double spatule** (relevés devant et derrière), en **tenue rouge** par défaut. Il skie comme un moniteur : le bas du corps
+  **skis freestyle à double spatule** : le talon est **rond et relevé** comme la spatule avant,
+  la taille cintrée sous le pied. En **tenue rouge** par défaut : veste à capuche avec
+  fermeture, poches et coutures, pantalon à poche et genoux articulés, casque à aérations,
+  masque miroir qui reflète le ciel, gants, chaussures à boucles et fixations. Il skie comme un moniteur : le bas du corps
   s'incline dans le virage pendant que le buste reste droit et tourné vers la pente, il plante
   le bâton à chaque virage, se met en boule quand il accélère,
   fait le chasse-neige pour freiner doucement. Il laisse **ses traces** derrière lui. Ses gestes
   sont **souples** : chaque partie du corps suit avec son propre élan, les jambes encaissent le
   relief, le regard annonce le virage ; en l'air, il se déplie, se ramasse, puis tend les jambes
-  vers la réception, qu'il amortit.
+  vers la réception, qu'il amortit. Au téléski, il se laisse tirer, la perche entre les cuisses
+  et une main dessus.
+- **Repartir de n'importe où** : arrêté face à la montée, **Accélérer** le fait se tourner sur
+  place vers la descente.
 - **Pas du patineur** : à plat et au départ, il avance en patinant. Les skis s'ouvrent en V,
   une jambe pousse après l'autre, et les deux bâtons poussent ensemble **dans l'axe** de la
   marche, jamais de côté. La vitesse et les traces dans la neige suivent le même rythme. Dans
@@ -129,9 +138,13 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   En hors-piste, ils restent visibles à la surface, avec une trace plus large et plus de neige
   soulevée.
 - **Rendu** : lumière d'un soleil d'hiver avec de vraies **ombres** (skieur, jalons, canons,
-  bâtiments, remontées, et sapins en finesse « Fine »), relief précis autour du skieur et allégé
-  au loin, grain de la neige visible de près, sapins à
-  étages poudrés de neige, reflet bleuté de la neige dans les ombres.
+  bâtiments, remontées, et sapins sauf en finesse « Légère »), relief précis autour du skieur et
+  allégé au loin, grain de la neige et paillettes visibles de près, cristaux et voile de poudre
+  soulevés par les skis, traces en creux derrière eux.
+- **Les vraies montagnes autour** : au-delà du domaine, le relief réel de la vallée sur une
+  douzaine de kilomètres (mesures mondiales), avec ses forêts, ses crêtes enneigées et ses
+  parois. On ne peut pas y skier : c'est le décor. Sans réseau, le ciel montre des montagnes
+  peintes.
 - **Freestyle** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche pour
   sauter. Il n'y a pas de tremplin ajouté : on saute sur les bosses et les ruptures de
   pente du vrai relief. En l'air :
@@ -143,11 +156,14 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
     switch rapporte plus ;
   - la figure en cours s'affiche en haut ; en lâchant tout, le skieur finit de s'aligner seul ;
   - une nouvelle figure dans les 7 secondes fait une **série** : points multipliés, jusqu'à 4 fois ;
-  - réception de travers : c'est la chute.
+  - réception de travers : c'est la chute ;
+  - sur une simple bosse, sans avoir sauté, la direction ou l'accélération déjà tenues ne lancent
+    **pas** de figure : on la lâche puis on la reprend pour tourner en l'air.
 - **Pentes un peu plus raides** : le relief est étiré de 20 % vers le haut. Les altitudes et les
   dénivelés affichés restent les vrais. Le réglage **Pentes** permet de revenir au relief réel ou
   d'accentuer encore.
-- **Sapins** à leur vraie hauteur, rochers dans les pentes très raides.
+- **Sapins** à leur vraie hauteur, aux branches tombantes chargées de neige, rochers dans les
+  pentes très raides.
 - **Les remontées tournent** : sièges des télésièges, cabines, perches des téléskis avancent
   sur leurs câbles, et les grandes roues des gares tournent. Elles sont détaillées :
   - le **câble** est bas dans les gares et porté par des **pylônes** posés là où le relief
@@ -172,7 +188,7 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↑** (ou **Z**) pour
     **accélérer** (pousser sur les bâtons, puis se mettre en boule une fois lancé), **↓** (ou
     **S**) pour freiner, **Espace** pour sauter et faire un grab, **E** pour prendre une remontée, **R** pour
-    repartir du même départ, **C** pour changer de caméra, **Échap** pour la pause ;
+    repartir du même départ (ou recommencer le défi, chrono compris), **C** pour changer de caméra, **Échap** pour la pause ;
   - sur tablette et téléphone : de gros boutons en bas de l'écran, **Gauche** et **Droite**
     sous le pouce gauche, **Accélérer**, **Freiner** et **Sauter** sous le pouce droit ; on
     peut en tenir plusieurs à la fois, et taper deux fois vite n'agrandit pas la page ;
@@ -998,10 +1014,15 @@ src/
     lifts.ts         les remontées qui tournent (câble, sièges, trajet du skieur)
     progress.ts      pistes découvertes, défis chronométrés, médailles, figures, exploits
     terrainLoad.ts   relief et hauteur des arbres de l'IGN sur la grille du jeu
-    scene.ts         le décor 3D (relief, neige, pistes, sapins, canons, traces)
+    collide.ts       les chocs : glisser le long ou tomber
+    scene.ts         le décor 3D (relief, pistes, jalons, canons)
+    snow.ts          la matière de la neige (damée, poudreuse, rocher)
+    effects.ts       neige soulevée et traces des skis
+    trees.ts         les sapins, de près et de loin
+    surround.ts      les vraies montagnes autour du domaine
     planDetails.ts   filets, barrières à neige et panneaux du plan
     settings.ts      les réglages du menu pause (caméra, finesse, pentes…)
-    sky.ts           le ciel, le soleil et les montagnes au loin
+    sky.ts           le ciel, le soleil, les reflets
     skierModel.ts    le skieur : corps, squelette, gestes, grabs
     liftModels.ts    sièges, cabines, pylônes et gares d'après les vrais modèles
     buildings.ts     les bâtiments (chalets, résidences, Grand Hôtel)

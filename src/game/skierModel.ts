@@ -1,6 +1,6 @@
 /**
- * Le personnage du jeu : un grand skieur (près de 2 m avec casque et chaussures) ou un
- * snowboardeur, aux proportions d'un adulte.
+ * Le personnage du jeu : un skieur (1,70 m environ avec casque et chaussures) ou un snowboardeur,
+ * aux proportions d'un adulte.
  *
  * Son corps n'est pas un empilement de pièces : la veste, les manches et le pantalon sont des
  * surfaces continues, retendues à chaque image sur un squelette (bassin, dos, genoux, coudes).
@@ -85,16 +85,84 @@ export function solveLimb(a: THREE.Vector3, c: THREE.Vector3, la: number, lb: nu
   };
 }
 
-/** Un anneau d'une surface : position le long du membre (0 à 1), demi-largeur, demi-épaisseur, couleur. */
-type Ring = [at: number, rx: number, rz: number, color: string, ox?: number];
+/** Un anneau d'une surface : position le long du membre (0 à 1), demi-largeur, demi-épaisseur, couleur, décalage vers l'arrière. */
+type Ring = [at: number, rx: number, rz: number, color: string, oz?: number];
+
+interface SleeveOptions {
+  segs?: number;
+  /**
+   * Coupe du vêtement (fermetures, coutures, poches), dessinée par-dessus les bandes de couleur :
+   * `x` fait le tour (0 à 1, comme `paint`), `y` va du bas (0) au haut (1) du trajet.
+   */
+  art?: (pen: Pen) => void;
+  /** Couleur selon l'anneau et l'angle (0 à 1, 0 à droite, 0,25 derrière, 0,75 devant) : bandes, poches, empiècements. */
+  paint?: (ring: number, angle: number) => string | undefined;
+  /** Plis du tissu : force (0 : lisse) selon la position le long du membre. */
+  folds?: (at: number) => number;
+  /** Longueur du membre (m), pour la taille du grain du tissu. */
+  long?: number;
+  /** Section plutôt carrée (plus de 0) qu'ovale. */
+  square?: number;
+}
+
+/** Un crayon pour la coupe des vêtements : lignes et aplats, qui font le tour sans couture. */
+interface Pen {
+  line: (pts: [number, number][], width: number, color: string) => void;
+  fill: (pts: [number, number][], color: string) => void;
+}
+
+/** L'image d'un vêtement : ses bandes de couleur au bord net, puis sa coupe. Rien hors d'un navigateur. */
+function garment(rings: Ring[], art: (pen: Pen) => void): THREE.Texture | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const c = document.createElement('canvas');
+  const W = (c.width = 512);
+  const H = (c.height = 512);
+  const g = c.getContext('2d');
+  if (!g) return undefined;
+  const y = (v: number) => (1 - v) * H;
+  rings.forEach((r, i) => {
+    g.fillStyle = r[3];
+    const to = i + 1 < rings.length ? rings[i + 1][0] : 1;
+    g.fillRect(0, Math.floor(y(to)), W, Math.ceil(y(r[0]) - y(to)) + 1);
+  });
+  const draw = (pts: [number, number][], end: () => void) => {
+    // Trois fois, pour passer par-dessus le raccord.
+    for (const o of [-1, 0, 1]) {
+      g.beginPath();
+      pts.forEach(([u, v], i) => (i ? g.lineTo((u + o) * W, y(v)) : g.moveTo((u + o) * W, y(v))));
+      end();
+    }
+  };
+  g.lineJoin = g.lineCap = 'round';
+  art({
+    line: (pts, width, color) => {
+      g.strokeStyle = color;
+      g.lineWidth = width * W;
+      draw(pts, () => g.stroke());
+    },
+    fill: (pts, color) => {
+      g.fillStyle = color;
+      draw(pts, () => (g.closePath(), g.fill()));
+    },
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
 
 /** Une surface souple (manche, jambe de pantalon, veste) tendue sur une ligne qui se plie. */
 class Sleeve {
   readonly mesh: THREE.Mesh;
+  /** Cuisses gauche et droite levées (0 à 1) : le devant du bas de la veste se pose dessus. */
+  lap: [number, number] = [0, 0];
   private pos: Float32Array;
   private nor: Float32Array;
   private geo = new THREE.BufferGeometry();
   private centers: THREE.Vector3[];
+  /** Contour de chaque anneau, plis compris (une fois pour toutes). */
+  private outline: Float32Array;
+  private segs: number;
   private t = V();
   private b = V();
   private a = V();
@@ -102,31 +170,50 @@ class Sleeve {
   constructor(
     readonly rings: Ring[],
     mat: THREE.Material,
-    private segs = 18,
-    /** Couleur selon l'angle (0 à 1, 0 à droite, 0,25 devant ou derrière) : bandes, empiècements. */
-    paint?: (ring: number, angle: number) => string | undefined,
+    o: SleeveOptions = {},
   ) {
+    const segs = (this.segs = o.segs ?? 18);
     const n = rings.length * (segs + 1);
     this.pos = new Float32Array(n * 3);
     this.nor = new Float32Array(n * 3);
+    this.outline = new Float32Array(n * 2);
     const col = new Float32Array(n * 3);
+    const uv = new Float32Array(n * 2);
+    const weave = new Float32Array(n * 2);
     const c = new THREE.Color();
     const idx: number[] = [];
+    const p = 1 - (o.square ?? 0) * 0.5;
     rings.forEach((r, i) => {
+      const deep = o.folds?.(r[0]) ?? 0;
       for (let k = 0; k <= segs; k++) {
-        c.set(paint?.(i, (k % segs) / segs) ?? r[3]);
-        col.set([c.r, c.g, c.b], (i * (segs + 1) + k) * 3);
+        const w = ((k % segs) / segs) * Math.PI * 2;
+        const j = i * (segs + 1) + k;
+        // Des plis en travers, irréguliers, différents devant et derrière.
+        const at = r[0] * (o.long ?? 1) * 100;
+        const fold = 1 + deep * (0.6 * Math.sin(at * 1.15 + 2.1 * Math.sin(w + 0.6)) + 0.4 * Math.sin(at * 0.6 + w * 3 + 1.3));
+        const [cs, sn] = [Math.cos(w), Math.sin(w)];
+        this.outline.set([Math.sign(cs) * Math.abs(cs) ** p * r[1] * fold, Math.sign(sn) * Math.abs(sn) ** p * r[2] * fold + (r[4] ?? 0)], j * 2);
+        c.set(o.paint?.(i, (k % segs) / segs) ?? r[3]);
+        col.set([c.r, c.g, c.b], j * 3);
+        uv.set([k / segs, r[0]], j * 2);
+        weave.set([(k / segs) * Math.max(1, Math.round((r[1] + r[2]) * 12)), (r[0] * (o.long ?? 1)) / 0.32], j * 2);
         if (i && k) {
-          const p = i * (segs + 1) + k;
-          const q = p - segs - 1;
-          idx.push(q - 1, p - 1, q, q, p - 1, p);
+          const q = j - segs - 1;
+          idx.push(q - 1, j - 1, q, q, j - 1, j);
         }
       }
     });
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     this.geo.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3));
     this.geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    this.geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    this.geo.setAttribute('uv1', new THREE.BufferAttribute(weave, 2));
     this.geo.setIndex(idx);
+    const map = o.art && garment(rings, o.art);
+    if (map && mat instanceof THREE.MeshStandardMaterial) {
+      mat = mat.clone();
+      Object.assign(mat, { map, vertexColors: false });
+    }
     this.centers = rings.map(() => V());
     this.mesh = new THREE.Mesh(this.geo, mat);
     this.mesh.frustumCulled = false;
@@ -134,41 +221,55 @@ class Sleeve {
 
   /** Retend la surface : `path(t)` donne la ligne du milieu, `side(t)` la direction de la largeur. */
   fit(path: (t: number, out: THREE.Vector3) => void, side: (t: number, out: THREE.Vector3) => void): void {
-    const { rings, segs, centers, pos, nor, t, a, b } = this;
+    const { rings, segs, centers, pos, nor, outline, t, a, b } = this;
+    const row = segs + 1;
+    const last = rings.length - 1;
     rings.forEach((r, i) => path(r[0], centers[i]));
     rings.forEach((r, i) => {
-      t.copy(centers[Math.min(rings.length - 1, i + 1)]).sub(centers[Math.max(0, i - 1)]).normalize();
+      t.copy(centers[Math.min(last, i + 1)]).sub(centers[Math.max(0, i - 1)]).normalize();
       side(r[0], a);
       a.addScaledVector(t, -a.dot(t)).normalize();
       b.crossVectors(a, t).normalize();
-      const [, rx, rz] = r;
-      // La surface s'évase ou se resserre : la lumière en tient compte.
-      const next = rings[Math.min(rings.length - 1, i + 1)];
-      const prev = rings[Math.max(0, i - 1)];
-      const gap = centers[Math.min(rings.length - 1, i + 1)].distanceTo(centers[Math.max(0, i - 1)]) || 1;
-      const taper = clamp((prev[1] + prev[2] - next[1] - next[2]) / 2 / gap, -1.5, 1.5);
+      const c = centers[i];
+      const low = this.lap[0] || this.lap[1] ? Math.max(0, 1 - r[0] / 0.34) : 0;
       for (let k = 0; k <= segs; k++) {
-        const w = (k / segs) * Math.PI * 2;
-        const cs = Math.cos(w);
-        const sn = Math.sin(w);
-        const j = (i * (segs + 1) + k) * 3;
-        const c = centers[i];
-        pos[j] = c.x + a.x * cs * rx + b.x * sn * rz;
-        pos[j + 1] = c.y + a.y * cs * rx + b.y * sn * rz;
-        pos[j + 2] = c.z + a.z * cs * rx + b.z * sn * rz;
-        let nx = (a.x * cs) / rx + (b.x * sn) / rz;
-        let ny = (a.y * cs) / rx + (b.y * sn) / rz;
-        let nz = (a.z * cs) / rx + (b.z * sn) / rz;
-        const l = Math.hypot(nx, ny, nz) || 1;
-        nx = nx / l + t.x * taper;
-        ny = ny / l + t.y * taper;
-        nz = nz / l + t.z * taper;
-        const m = Math.hypot(nx, ny, nz) || 1;
-        nor[j] = nx / m;
-        nor[j + 1] = ny / m;
-        nor[j + 2] = nz / m;
+        const j = (i * row + k) * 3;
+        const u = outline[(i * row + k) * 2];
+        const v = outline[(i * row + k) * 2 + 1];
+        const right = clamp(u / r[1] / 2 + 0.5, 0, 1);
+        const thigh = low && v < 0 ? low * smooth((-v / r[2]) * 1.8) * (this.lap[0] * (1 - right) + this.lap[1] * right) : 0;
+        const up = thigh * 0.07;
+        const w = v - thigh * 0.17;
+        pos[j] = c.x + a.x * u + b.x * w + t.x * up;
+        pos[j + 1] = c.y + a.y * u + b.y * w + t.y * up;
+        pos[j + 2] = c.z + a.z * u + b.z * w + t.z * up;
       }
     });
+    // La lumière suit la surface telle qu'elle est, plis compris.
+    for (let i = 0; i <= last; i++) {
+      const lo = Math.max(0, i - 1) * row;
+      const hi = Math.min(last, i + 1) * row;
+      for (let k = 0; k <= segs; k++) {
+        const m = k % segs;
+        const p = (i * row + ((m + segs - 1) % segs)) * 3;
+        const q = (i * row + m + 1) * 3;
+        const d = (lo + m) * 3;
+        const e = (hi + m) * 3;
+        const [ux, uy, uz] = [pos[q] - pos[p], pos[q + 1] - pos[p + 1], pos[q + 2] - pos[p + 2]];
+        const [vx, vy, vz] = [pos[e] - pos[d], pos[e + 1] - pos[d + 1], pos[e + 2] - pos[d + 2]];
+        let nx = vy * uz - vz * uy;
+        let ny = vz * ux - vx * uz;
+        let nz = vx * uy - vy * ux;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        nx /= l;
+        ny /= l;
+        nz /= l;
+        const j = (i * row + k) * 3;
+        nor[j] = nx;
+        nor[j + 1] = ny;
+        nor[j + 2] = nz;
+      }
+    }
     this.geo.getAttribute('position').needsUpdate = true;
     this.geo.getAttribute('normal').needsUpdate = true;
   }
@@ -190,7 +291,7 @@ function bent(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, la: number, 
 /** Couleur par sommet d'une pièce, pour en fusionner plusieurs. */
 function tint(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
   const geo = g.index ? g.toNonIndexed() : g;
-  geo.deleteAttribute('uv');
+  if (geo.getAttribute('uv')) geo.deleteAttribute('uv');
   const c = new THREE.Color(hex);
   const n = geo.getAttribute('position').count;
   const col = new Float32Array(n * 3);
@@ -200,59 +301,210 @@ function tint(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
 }
 
 /**
- * Un ski (ou une planche) avec sa vraie forme : large devant et derrière, plus étroit sous le
- * pied, spatule relevée. Semelle à y = 0, avant vers −Z.
+ * Un ski (ou une planche) freestyle, à double spatule : le talon est arrondi et relevé comme la
+ * spatule avant, pour glisser aussi en marche arrière. Bouts en demi-cercle, relevé court et
+ * progressif, taille cintrée sous le pied. Semelle à y = 0, avant vers −Z.
  */
-function skiGeometry(o: { front: number; back: number; tip: number; waist: number; tail: number; tipRise: number; tailRise: number; color: string; dark: string }): THREE.BufferGeometry {
-  const N = 34;
-  const T = 0.017;
-  const L = o.front + o.back;
-  const rows: { z: number; w: number; y: number }[] = [];
-  for (let i = 0; i <= N; i++) {
-    const u = i / N;
-    const z = -o.front + u * L;
-    // Ligne de cotes, puis bouts arrondis.
-    const f = z < 0 ? -z / o.front : z / o.back;
-    const wide = o.waist + ((z < 0 ? o.tip : o.tail) - o.waist) * Math.min(1, f / 0.84) ** 1.9;
-    const end = Math.max(0, (f - 0.84) / 0.16);
-    const w = wide * Math.sqrt(Math.max(0.02, 1 - end * end * 0.98));
-    const lift = Math.max(0, (f - 0.78) / 0.22);
-    rows.push({ z, w, y: (z < 0 ? o.tipRise : o.tailRise) * lift * lift });
+function skiGeometry(o: { front: number; back: number; tip: number; waist: number; tail: number; tipRise: number; tailRise: number; round: number; bend: number; color: string; dark: string }): THREE.BufferGeometry {
+  const rows: { z: number; w: number; y: number; thin: number }[] = [];
+  // Des tranches serrées dans les bouts arrondis, plus larges au milieu.
+  const zs: number[] = [];
+  const END = 12;
+  for (let i = 0; i <= END; i++) zs.push(-o.front + o.round * (1 - Math.cos((i / END) * (Math.PI / 2))));
+  const MID = 26;
+  for (let i = 1; i < MID; i++) zs.push(-o.front + o.round + ((o.front + o.back - 2 * o.round) * i) / MID);
+  for (let i = END; i >= 0; i--) zs.push(o.back - o.round * (1 - Math.cos((i / END) * (Math.PI / 2))));
+  for (const z of zs) {
+    const front = z < 0;
+    const len = front ? o.front : o.back;
+    const f = Math.abs(z) / len;
+    const e = len - Math.abs(z);
+    // Ligne de cotes jusqu'au point le plus large, puis le bout bien rond.
+    const wide = o.waist + ((front ? o.tip : o.tail) - o.waist) * Math.min(1, f / (1 - o.round / len)) ** 2;
+    const k = Math.max(0, 1 - e / o.round);
+    const w = Math.max(0.002, wide * (1 - k ** 2.25) ** (1 / 2.25));
+    const lift = Math.max(0, 1 - e / o.bend);
+    rows.push({ z, w, y: (front ? o.tipRise : o.tailRise) * lift ** 2.1, thin: 1 - 0.55 * Math.max(0, 1 - e / (o.bend * 1.2)) });
   }
+  const T = 0.017;
   const pos: number[] = [];
   const col: number[] = [];
   const main = new THREE.Color(o.color);
   const deep = new THREE.Color(o.dark);
+  const pale = main.clone().lerp(new THREE.Color('#ffffff'), 0.75);
   const steel = new THREE.Color('#aab2bb');
-  const base = new THREE.Color('#16191d');
+  const black = new THREE.Color('#16191d');
   const quad = (a: number[], b: number[], c: number[], d: number[], k: THREE.Color) => {
     for (const p of [a, b, c, a, c, d]) {
       pos.push(...p);
       col.push(k.r, k.g, k.b);
     }
   };
-  for (let i = 0; i < N; i++) {
+  for (let i = 0; i + 1 < rows.length; i++) {
     const p = rows[i];
     const q = rows[i + 1];
-    const u = i / N;
-    // Dessin du dessus : bouts foncés et un filet au milieu.
-    const face = u < 0.14 || u > 0.86 || (u > 0.2 && u < 0.235) || (u > 0.765 && u < 0.8) ? deep : main;
-    const s = 0.22;
+    const z = (p.z + q.z) / 2;
+    const e = (z < 0 ? o.front : o.back) - Math.abs(z);
+    // Dessin du dessus : bouts foncés à filet clair, pareils devant et derrière.
+    const band = e < o.bend * 0.62 ? deep : e < o.bend * 0.7 ? pale : main;
+    const line = e < o.bend * 0.7 ? band : deep;
+    const [a, b] = [p.y + T * p.thin, q.y + T * q.thin];
     for (const [l, r, k] of [
-      [-1, -s, face],
-      [-s, s, deep],
-      [s, 1, face],
+      [-1, -0.3, band],
+      [-0.3, -0.12, line],
+      [-0.12, 0.12, e < o.bend * 0.62 ? main : band],
+      [0.12, 0.3, line],
+      [0.3, 1, band],
     ] as const)
-      quad([p.w * l, p.y + T, p.z], [q.w * l, q.y + T, q.z], [q.w * r, q.y + T, q.z], [p.w * r, p.y + T, p.z], k);
-    quad([-p.w, p.y, p.z], [p.w, p.y, p.z], [q.w, q.y, q.z], [-q.w, q.y, q.z], base);
-    quad([p.w, p.y, p.z], [p.w, p.y + T, p.z], [q.w, q.y + T, q.z], [q.w, q.y, q.z], steel);
-    quad([-p.w, p.y + T, p.z], [-p.w, p.y, p.z], [-q.w, q.y, q.z], [-q.w, q.y + T, q.z], steel);
+      quad([p.w * l, a, p.z], [q.w * l, b, q.z], [q.w * r, b, q.z], [p.w * r, a, p.z], k);
+    // Semelle : noire, à la couleur du ski dans les spatules (on la voit de derrière).
+    quad([-p.w, p.y, p.z], [p.w, p.y, p.z], [q.w, q.y, q.z], [-q.w, q.y, q.z], e < o.bend * 0.8 ? main : black);
+    quad([p.w, p.y, p.z], [p.w, a, p.z], [q.w, b, q.z], [q.w, q.y, q.z], steel);
+    quad([-p.w, a, p.z], [-p.w, p.y, p.z], [-q.w, q.y, q.z], [-q.w, b, q.z], steel);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.computeVertexNormals();
   return g;
+}
+
+/** Un volume lisse qui suit une ligne : [centre x, y, z, demi-largeur, demi-hauteur], bouts fermés. */
+function hull(rows: [number, number, number, number, number][], along: 'y' | 'z', segs = 14): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  rows.forEach(([x, y, z, a, b], i) => {
+    for (let k = 0; k < segs; k++) {
+      const w = (k / segs) * Math.PI * 2;
+      const [u, v] = [Math.cos(w) * a, Math.sin(w) * b];
+      if (along === 'z') pos.push(x + u, y + v, z);
+      else pos.push(x + u, y, z - v);
+      const m = (k + 1) % segs;
+      if (i) idx.push((i - 1) * segs + k, (i - 1) * segs + m, i * segs + k, i * segs + k, (i - 1) * segs + m, i * segs + m);
+    }
+  });
+  const cap = (i: number, flip: boolean) => {
+    const c = pos.length / 3;
+    pos.push(rows[i][0], rows[i][1], rows[i][2]);
+    for (let k = 0; k < segs; k++) {
+      const [a, b] = [i * segs + k, i * segs + ((k + 1) % segs)];
+      idx.push(c, flip ? b : a, flip ? a : b);
+    }
+  };
+  cap(0, true);
+  cap(rows.length - 1, false);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * La coque du casque : `L(a)` donne jusqu'où elle descend selon le côté (a = 0 : devant, π :
+ * derrière). Renvoie aussi la ligne de son bord, pour le jonc et la visière.
+ */
+function helmetShell(color: string, stripe: string): { shell: THREE.BufferGeometry; rim: THREE.Vector3[]; vents: THREE.BufferGeometry[] } {
+  const ease = (x: number, lo: number, hi: number) => smooth((x - lo) / (hi - lo));
+  const down = (a: number) => {
+    const c = Math.cos(a);
+    return Math.PI * (c > 0 ? 0.6 - 0.145 * ease(c, 0.35, 0.9) : 0.6 + 0.085 * ease(-c, 0.1, 0.9));
+  };
+  const at = (a: number, th: number) => {
+    const s = Math.sin(th);
+    const back = Math.max(0, -Math.cos(a));
+    // Un peu plus long derrière, une arête douce au sommet.
+    return V(Math.sin(a) * s * 0.116, Math.cos(th) * 0.127 + 0.02, -Math.cos(a) * s * (0.128 + back * 0.012) + 0.006);
+  };
+  const A = 36;
+  const H = 14;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const [c1, c2] = [new THREE.Color(color), new THREE.Color(stripe)];
+  for (let j = 0; j <= H; j++)
+    for (let i = 0; i <= A; i++) {
+      const a = (i / A) * Math.PI * 2;
+      const p = at(a, (down(a) * j) / H);
+      pos.push(p.x, p.y, p.z);
+      const c = Math.abs(p.x) < 0.02 && p.y > 0.06 ? c2 : c1;
+      col.push(c.r, c.g, c.b);
+      if (i && j) {
+        const q = j * (A + 1) + i;
+        idx.push(q - A - 2, q - 1, q - A - 1, q - A - 1, q - 1, q);
+      }
+    }
+  const shell = new THREE.BufferGeometry();
+  shell.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  shell.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  shell.setIndex(idx);
+  shell.computeVertexNormals();
+  const rim = Array.from({ length: A }, (_, i) => at((i / A) * Math.PI * 2, down((i / A) * Math.PI * 2)));
+  // Aérations : des fentes sombres, posées à plat sur la coque, dans le sens de la marche.
+  const vents = [-1, 1].flatMap((k) =>
+    [[0.62, 0.7], [1.35, 0.5], [2.35, 0.62]].map(([a, th]) => {
+      const p = at(k * a, th);
+      const n = p.clone().sub(V(0, 0.02, 0.006)).divide(V(0.0135, 0.0161, 0.0169)).normalize();
+      const f = V(0, 0, 1).addScaledVector(n, -n.z).normalize();
+      const g = new THREE.SphereGeometry(0.01, 10, 6).scale(0.75, 0.3, 2.3);
+      return g.applyMatrix4(new THREE.Matrix4().makeBasis(V().crossVectors(n, f), n, f).setPosition(p));
+    }),
+  );
+  return { shell, rim, vents };
+}
+
+/** Une plaque bombée devant le visage (écran du masque, monture), avec le creux du nez. */
+function visor(r: number, half: number, low: number, high: number, notch: number): THREE.BufferGeometry {
+  const A = 22;
+  const H = 6;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let j = 0; j <= H; j++)
+    for (let i = 0; i <= A; i++) {
+      const u = (i / A) * 2 - 1;
+      const a = u * half;
+      // Coins arrondis, et le bas remonte au-dessus du nez.
+      const round = Math.sqrt(Math.max(0, 1 - Math.abs(u) ** 5));
+      const mid = (low + high) / 2;
+      const b = mid + (low - mid) * round + notch * Math.exp(-((u / 0.17) ** 2));
+      const t = mid + (high - mid) * round;
+      const y = b + ((t - b) * j) / H;
+      const bulge = 1 + 0.035 * (1 - ((2 * j) / H - 1) ** 2);
+      pos.push(Math.sin(a) * r * 0.95 * bulge, y, -Math.cos(a) * r * bulge);
+      if (i && j) {
+        const q = j * (A + 1) + i;
+        idx.push(q - A - 2, q - A - 1, q - 1, q - A - 1, q, q - 1);
+      }
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Le grain du tissu et ses petits faux plis, en relief (se répète). */
+function clothTexture(size = 128): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  const tau = Math.PI * 2;
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const [u, v] = [x / size, y / size];
+      const crease = Math.sin(tau * (3 * v + 0.35 * Math.sin(tau * u) + 0.2 * Math.sin(tau * (2 * u + v)))) * 0.5 + 0.5;
+      const soft = Math.sin(tau * (u * 2 - v)) * Math.sin(tau * (v * 2 + u)) * 0.5 + 0.5;
+      const weave = ((x + y) % 4 < 2 ? 1 : 0) * 0.06;
+      data.fill(Math.round(255 * Math.min(1, crease ** 2 * 0.55 + soft * 0.35 + weave)), (y * size + x) * 4, (y * size + x) * 4 + 3);
+      data[(y * size + x) * 4 + 3] = 255;
+    }
+  const tex = new THREE.DataTexture(data, size, size);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.channel = 1;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 const ball = (r: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, segs = 14) =>
@@ -304,6 +556,8 @@ export interface Motion {
   sink: number;
   /** Assis sur un siège à cette altitude. */
   seat?: number;
+  /** Tiré par la perche d'un téléski. */
+  tow?: boolean;
   /** Avancée dans le cycle du pas de patineur (0 à 1). */
   stride?: number;
   /** Virage demandé (−1 à 1) : le regard et le buste l'annoncent. */
@@ -429,6 +683,7 @@ export class SkierModel {
   private hands: THREE.Group[] = [];
   private poles: THREE.Group[] = [];
   private head = new THREE.Group();
+  private hood = new THREE.Group();
   /** Planter de bâton : temps restant, côté, et sens du dernier virage. */
   private plant = 0;
   private plantSide = 1;
@@ -438,129 +693,217 @@ export class SkierModel {
 
   constructor(readonly look: SkierLook = DEFAULT_LOOK) {
     const board = look.board;
-    const fabric = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, side: THREE.DoubleSide });
-    const hard = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.08 });
+    const cloth = clothTexture();
+    const fabric = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0, side: THREE.DoubleSide, bumpMap: cloth, bumpScale: 1.1, envMapIntensity: 0.55 });
+    const knit = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, envMapIntensity: 0.4 });
+    const hard = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.08, envMapIntensity: 0.8 });
     const shade = (hex: string, k: number) => `#${new THREE.Color(hex).multiplyScalar(k).getHexString()}`;
+    const tinted = (hex: string, k: number) => `#${new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), k).getHexString()}`;
     const jacket = look.jacket;
-    const dark = shade(jacket, 0.42);
-    const light = `#${new THREE.Color(jacket).lerp(new THREE.Color('#ffffff'), 0.82).getHexString()}`;
+    const deepJacket = shade(jacket, 0.4);
+    const light = tinted(jacket, 0.85);
     const pants = look.pants;
-    const pantsDark = shade(pants, 0.7);
+    const pantsDark = shade(pants, 0.62);
     const black = '#1b1e23';
 
-    // --- Buste : veste ajustée, épaules plus larges que la taille, col montant ---
+    // --- Buste : veste technique, épaules larges, taille marquée, col montant et capuche ---
     const s = BODY.spine;
     const T = (h: number) => (h + 0.13) / (s + 0.2);
-    this.torso = new Sleeve(
-      [
-        [T(-0.13), 0.168, 0.128, dark],
-        [T(-0.125), 0.186, 0.142, dark],
-        [T(-0.09), 0.184, 0.14, jacket],
-        [T(-0.03), 0.178, 0.133, jacket],
-        [T(0.05), 0.168, 0.124, jacket],
-        [T(0.12), 0.163, 0.12, jacket],
-        [T(0.2), 0.17, 0.123, jacket],
-        [T(0.28), 0.184, 0.129, jacket],
-        [T(0.285), 0.186, 0.13, light],
-        [T(0.315), 0.192, 0.131, light],
-        [T(0.32), 0.193, 0.131, dark],
-        [T(0.38), 0.202, 0.13, dark],
-        [T(0.43), 0.2, 0.124, dark],
-        [T(0.47), 0.18, 0.112, dark],
-        [T(0.5), 0.142, 0.097, dark],
-        [T(0.525), 0.1, 0.085, dark],
-        [T(0.545), 0.078, 0.076, jacket],
-        [T(0.6), 0.071, 0.072, jacket],
-        [T(0.605), 0.055, 0.056, black],
-      ],
-      fabric,
-      26,
-      // Fermeture éclair sur le devant.
-      (i, a) => (i < 17 && Math.abs(a - 0.75) < 0.012 ? light : undefined),
-    );
+    const bust: Ring[] = [
+      [T(-0.13), 0.176, 0.13, black],
+      [T(-0.128), 0.197, 0.15, deepJacket],
+      [T(-0.105), 0.198, 0.151, deepJacket],
+      [T(-0.1), 0.197, 0.151, jacket],
+      [T(-0.06), 0.193, 0.148, jacket, 0.004],
+      [T(-0.01), 0.183, 0.14, jacket, 0.004],
+      [T(0.05), 0.17, 0.13, jacket],
+      [T(0.1), 0.166, 0.126, jacket, -0.003],
+      [T(0.16), 0.169, 0.127, jacket, -0.005],
+      [T(0.22), 0.178, 0.131, jacket, -0.007],
+      [T(0.275), 0.188, 0.135, jacket, -0.007],
+      [T(0.28), 0.189, 0.136, light, -0.007],
+      [T(0.297), 0.192, 0.137, light, -0.007],
+      [T(0.302), 0.193, 0.137, jacket, -0.007],
+      [T(0.36), 0.2, 0.136, jacket, -0.003],
+      [T(0.41), 0.201, 0.131, jacket, 0.002],
+      [T(0.445), 0.193, 0.124, jacket, 0.006],
+      [T(0.475), 0.17, 0.112, jacket, 0.009],
+      [T(0.5), 0.136, 0.098, jacket, 0.009],
+      [T(0.52), 0.107, 0.089, jacket, 0.006],
+      [T(0.54), 0.091, 0.085, jacket, 0.002],
+      [T(0.58), 0.086, 0.085, jacket],
+      [T(0.6), 0.082, 0.082, jacket],
+      [T(0.606), 0.072, 0.072, black],
+    ];
+    this.torso = new Sleeve(bust, fabric, {
+      segs: 32,
+      long: 0.74,
+      square: 0.24,
+      folds: (t) => 0.02 * Math.max(0, 1 - Math.abs(t - 0.3) / 0.26) + 0.006,
+      art: ({ line, fill }) => {
+        const seam = shade(jacket, 0.62);
+        for (const x of [0, 0.5]) {
+          // Panneaux sombres sous les bras.
+          fill([[x - 0.045, T(-0.1)], [x - 0.03, T(0.12)], [x - 0.012, T(0.25)], [x + 0.012, T(0.25)], [x + 0.03, T(0.12)], [x + 0.045, T(-0.1)]], deepJacket);
+        }
+        // Empiècement des épaules, devant et derrière.
+        line([[0, T(0.37)], [0.12, T(0.345)], [0.25, T(0.335)], [0.38, T(0.345)], [0.5, T(0.37)]], 0.004, seam);
+        line([[0.5, T(0.37)], [0.62, T(0.36)], [0.745, T(0.33)]], 0.004, seam);
+        line([[1, T(0.37)], [0.88, T(0.36)], [0.755, T(0.33)]], 0.004, seam);
+        // Fermeture sous rabat, poches biaisées à zip, poche de poitrine.
+        line([[0.737, T(-0.12)], [0.737, T(0.6)]], 0.003, seam);
+        line([[0.75, T(-0.12)], [0.75, T(0.6)]], 0.007, black);
+        for (const m of [-1, 1]) {
+          line([[0.75 + m * 0.075, T(0.13)], [0.75 + m * 0.115, T(0.0)]], 0.014, seam);
+          line([[0.75 + m * 0.075, T(0.13)], [0.75 + m * 0.115, T(0.0)]], 0.005, black);
+        }
+        line([[0.815, T(0.41)], [0.815, T(0.335)]], 0.005, black);
+        // Une petite montagne, sur le cœur et dans le dos.
+        const peak = (x: number, y: number, k: number) => {
+          fill([[x - 0.034 * k, T(y)], [x - 0.008 * k, T(y + 0.038 * k)], [x + 0.003 * k, T(y + 0.022 * k)], [x + 0.012 * k, T(y + 0.03 * k)], [x + 0.034 * k, T(y)]], light);
+        };
+        peak(0.67, 0.37, 0.75);
+        peak(0.25, 0.375, 1.5);
+      },
+    });
     this.seatPants = new Sleeve(
       [
         [0, 0.05, 0.05, pants],
-        [0.18, 0.13, 0.115, pants],
-        [0.45, 0.168, 0.13, pants],
-        [0.75, 0.172, 0.13, pants],
-        [1, 0.16, 0.12, pants],
+        [0.18, 0.13, 0.118, pants],
+        [0.45, 0.17, 0.134, pants, 0.006],
+        [0.75, 0.174, 0.134, pants, 0.004],
+        [1, 0.162, 0.122, pants],
       ],
       fabric,
-      20,
+      { segs: 22, long: 0.2 },
     );
     this.root.add(this.torso.mesh, this.seatPants.mesh);
+    // La capuche, posée sur le haut du dos.
+    this.hood.add(
+      new THREE.Mesh(
+        mergeGeometries([
+          tint(new THREE.TorusGeometry(0.093, 0.032, 10, 26, Math.PI * 1.36).rotateZ(-Math.PI * 0.18).rotateX(Math.PI / 2).scale(1.06, 0.92, 1), jacket),
+          tint(ball(0.08, 0, -0.035, 0.085, 1.15, 0.95, 0.5, 16), jacket),
+          tint(new THREE.TorusGeometry(0.083, 0.012, 6, 26, Math.PI * 1.36).rotateZ(-Math.PI * 0.18).rotateX(Math.PI / 2).translate(0, 0.024, 0), deepJacket),
+        ])!,
+        knit,
+      ),
+    );
+    this.root.add(this.hood);
 
     for (const side of [0, 1]) {
-      // Jambe de pantalon : cuisse, genou, mollet, puis le bas qui recouvre la chaussure.
-      const leg = new Sleeve(
-        [
-          [0, 0.098, 0.112, pants],
-          [0.09, 0.097, 0.113, pants],
-          [0.2, 0.092, 0.106, pants],
-          [0.33, 0.082, 0.093, pants],
-          [0.44, 0.071, 0.08, pants],
-          [0.485, 0.0695, 0.08, pants],
-          [0.51, 0.067, 0.076, pants],
-          [0.54, 0.069, 0.078, pants],
-          [0.62, 0.067, 0.079, pants],
-          [0.72, 0.064, 0.077, pants],
-          [0.8, 0.063, 0.074, pants],
-          [0.87, 0.069, 0.08, pants],
-          [0.915, 0.076, 0.089, pantsDark],
-          [0.92, 0.066, 0.078, black],
-        ],
-        fabric,
-        18,
-        // Une bande le long de l'extérieur de la jambe.
-        (i, a) => (i < 12 && Math.abs(a - (side ? 0 : 0.5)) < 0.05 + (side && a > 0.5 ? 1 : 0) ? shade(pants, 1.9) : undefined),
-      );
+      const m = side ? 1 : -1;
+      // Pantalon un peu ample : cuisse, genou, mollet, puis le bas qui recouvre la chaussure.
+      const legRings: Ring[] = [
+        [0, 0.086, 0.1, pants],
+        [0.06, 0.092, 0.107, pants],
+        [0.13, 0.097, 0.112, pants],
+        [0.2, 0.098, 0.112, pants],
+        [0.27, 0.093, 0.105, pants],
+        [0.34, 0.088, 0.099, pants],
+        [0.41, 0.083, 0.094, pants, -0.002],
+        [0.46, 0.081, 0.094, pants, -0.005],
+        [0.5, 0.079, 0.093, pants, -0.006],
+        [0.54, 0.078, 0.089, pants, -0.002],
+        [0.6, 0.077, 0.087, pants, 0.003],
+        [0.67, 0.077, 0.088, pants, 0.005],
+        [0.74, 0.076, 0.086, pants, 0.003],
+        [0.8, 0.077, 0.087, pants],
+        [0.85, 0.08, 0.092, pants, -0.003],
+        [0.89, 0.085, 0.1, pants, -0.006],
+        [0.92, 0.087, 0.104, pantsDark, -0.007],
+        [0.94, 0.087, 0.105, pantsDark, -0.007],
+        [0.942, 0.066, 0.078, black, -0.004],
+      ];
+      const leg = new Sleeve(legRings, fabric, {
+        segs: 22,
+        long: 0.91,
+        square: 0.1,
+        folds: (t) => 0.012 + 0.03 * Math.max(0, 1 - Math.abs(t - 0.52) / 0.12) + 0.028 * Math.max(0, 1 - Math.abs(t - 0.84) / 0.12),
+        // Zip d'aération sur le côté, poche plaquée à rabat, genou articulé, bas renforcé.
+        art: ({ line, fill }) => {
+          const o = side ? 1 : 0.5;
+          const seam = shade(pants, 0.6);
+          const x = (d: number) => o + m * d;
+          line([[o, 0.02], [o, 0.88]], 0.006, seam);
+          line([[o, 0.1], [o, 0.42]], 0.01, black);
+          fill([[x(-0.04), 0.19], [x(-0.2), 0.19], [x(-0.2), 0.36], [x(-0.04), 0.36]], shade(pants, 0.86));
+          line([[x(-0.04), 0.19], [x(-0.2), 0.19], [x(-0.2), 0.36], [x(-0.04), 0.36], [x(-0.04), 0.19]], 0.005, seam);
+          line([[x(-0.035), 0.225], [x(-0.205), 0.225]], 0.006, seam);
+          for (const y of [0.43, 0.57]) line([[0.6, y], [0.68, y + (y < 0.5 ? -0.015 : 0.015)], [0.82, y + (y < 0.5 ? -0.015 : 0.015)], [0.9, y]], 0.005, seam);
+        },
+      });
       const arm = new Sleeve(
         [
-          [0, 0.03, 0.034, dark],
-          [0.03, 0.052, 0.058, dark],
-          [0.075, 0.067, 0.074, dark],
-          [0.13, 0.069, 0.076, dark],
-          [0.135, 0.0695, 0.0765, jacket],
-          [0.24, 0.061, 0.067, jacket],
-          [0.4, 0.054, 0.059, jacket],
-          [0.5, 0.053, 0.058, jacket],
-          [0.56, 0.0515, 0.056, jacket],
-          [0.7, 0.05, 0.053, jacket],
-          [0.8, 0.0465, 0.049, jacket],
-          [0.805, 0.047, 0.0495, light],
-          [0.85, 0.045, 0.047, light],
-          [0.855, 0.0445, 0.0465, jacket],
-          [0.95, 0.044, 0.046, dark],
+          [0, 0.02, 0.022, jacket],
+          [0.025, 0.05, 0.056, jacket],
+          [0.06, 0.068, 0.076, jacket],
+          [0.11, 0.075, 0.083, jacket],
+          [0.17, 0.074, 0.08, jacket],
+          [0.24, 0.07, 0.075, jacket],
+          [0.32, 0.066, 0.071, jacket],
+          [0.4, 0.063, 0.068, jacket],
+          [0.46, 0.062, 0.068, jacket],
+          [0.51, 0.061, 0.068, jacket],
+          [0.56, 0.06, 0.065, jacket],
+          [0.63, 0.059, 0.062, jacket],
+          [0.71, 0.057, 0.059, jacket],
+          [0.715, 0.0575, 0.0595, light],
+          [0.74, 0.0565, 0.0585, light],
+          [0.745, 0.056, 0.058, jacket],
+          [0.82, 0.053, 0.054, jacket],
+          [0.88, 0.051, 0.052, jacket],
+          [0.885, 0.049, 0.05, deepJacket],
+          [0.95, 0.046, 0.047, deepJacket],
           [0.985, 0.036, 0.037, black],
-        ],
+        ].map(([t, x, z, c]) => [t, (x as number) * 0.93, (z as number) * 0.92, c] as Ring),
         fabric,
-        16,
+        {
+          art: ({ line }) => {
+            line([[0.25, 0.02], [0.25, 0.88]], 0.006, shade(jacket, 0.62));
+            line([[0.75, 0.1], [0.75, 0.88]], 0.004, shade(jacket, 0.7));
+          },
+          segs: 18, long: 0.57, folds: (t) => 0.01 + 0.034 * Math.max(0, 1 - Math.abs(t - 0.52) / 0.16) + 0.02 * Math.max(0, 1 - Math.abs(t - 0.84) / 0.1) },
       );
       this.legs.push(leg);
       this.arms.push(arm);
       this.root.add(leg.mesh, arm.mesh);
 
-      // Chaussure : coque, talon, semelle, boucles ; et le collier qui suit le tibia.
+      // Chaussure : coque galbée, semelle, boucles ; et le collier qui suit le tibia.
       const boot = new THREE.Group();
-      const shellHex = '#2c3138';
-      const steel = '#c3c9d0';
+      const shellHex = '#2b3037';
+      const steel = '#c9ced5';
       const shell = [
-        tint(ball(0.052, 0, -0.045, -0.125, 0.98, 0.78, 1.15), shellHex),
-        tint(box(0.1, 0.075, 0.19, 0, -0.055, -0.03), shellHex),
-        tint(ball(0.052, 0, -0.035, 0.05, 0.95, 1.05, 0.9), shellHex),
-        tint(ball(0.05, 0, -0.015, -0.055, 0.92, 0.9, 1.3), '#3d444d'),
-        tint(box(0.082, 0.024, 0.315, 0, -0.098, -0.045), '#101215'),
-        ...(board ? [] : [-0.07, -0.115].map((z) => tint(box(0.108, 0.011, 0.02, 0, -0.028, z), steel))),
+        tint(
+          hull(
+            [
+              [0, -0.08, -0.18, 0.018, 0.012],
+              [0, -0.073, -0.168, 0.04, 0.028],
+              [0, -0.066, -0.135, 0.05, 0.041],
+              [0, -0.056, -0.09, 0.052, 0.052],
+              [0, -0.04, -0.045, 0.051, 0.068],
+              [0, -0.026, 0.005, 0.05, 0.082],
+              [0, -0.03, 0.05, 0.047, 0.078],
+              [0, -0.042, 0.08, 0.036, 0.058],
+              [0, -0.05, 0.092, 0.014, 0.024],
+            ],
+            'z',
+          ),
+          shellHex,
+        ),
+        tint(box(0.078, 0.022, 0.31, 0, -0.1, -0.045), '#0f1114'),
+        ...(board
+          ? [tint(box(0.1, 0.012, 0.05, 0, -0.008, -0.075), '#4a525c')]
+          : [-0.06, -0.108].flatMap((z) => [tint(box(0.106, 0.01, 0.018, 0, -0.012 - (z + 0.06) * -0.5, z), steel), tint(box(0.012, 0.022, 0.034, m * 0.054, -0.026, z), steel)])),
       ];
       boot.add(new THREE.Mesh(mergeGeometries(shell)!, hard));
       const cuff = new THREE.Group();
       cuff.add(
         new THREE.Mesh(
           mergeGeometries([
-            tint(pipe(0.063, 0.055, 0.2, 0, 0.1, 0.004, 14), '#4a525c'),
-            tint(box(0.06, 0.19, 0.03, 0, 0.1, -0.05), shellHex),
-            ...(board ? [] : [0.07, 0.13].map((y) => tint(box(0.12, 0.012, 0.03, 0, y, -0.045), steel))),
+            tint(hull([[0, -0.01, 0, 0.05, 0.058], [0, 0.05, 0.002, 0.056, 0.066], [0, 0.12, 0.002, 0.06, 0.07], [0, 0.19, -0.002, 0.063, 0.075], [0, 0.2, -0.002, 0.06, 0.072]], 'y'), '#434b55'),
+            tint(hull([[0, 0.195, -0.002, 0.052, 0.063], [0, 0.225, -0.004, 0.054, 0.066], [0, 0.228, -0.004, 0.044, 0.055]], 'y'), '#14171b'),
+            ...(board ? [] : [0.06, 0.13].flatMap((y) => [tint(box(0.11, 0.012, 0.026, 0, y, -0.056), steel), tint(box(0.012, 0.026, 0.04, m * 0.062, y, -0.03), steel)])),
           ])!,
           hard,
         ),
@@ -569,34 +912,35 @@ export class SkierModel {
       this.cuffs.push(cuff);
       this.root.add(boot, cuff);
 
-      // Gant : paume, doigts refermés, pouce, manchette.
+      // Gant : manchette, paume, quatre doigts refermés sur la poignée, pouce.
       const hand = new THREE.Group();
-      const m = side ? 1 : -1;
       hand.add(
         new THREE.Mesh(
           mergeGeometries([
-            tint(ball(0.046, 0, -0.045, 0, 0.78, 1.15, 1.02), black),
-            tint(ball(0.035, 0, -0.088, -0.022, 0.95, 0.85, 1.15), black),
-            tint(ball(0.018, -m * 0.012, -0.045, -0.048, 0.9, 1.5, 1), black),
-            tint(pipe(0.043, 0.04, 0.045, 0, 0.0, 0, 12), shade(jacket, 0.75)),
+            tint(hull([[0, 0.03, 0, 0.049, 0.049], [0, 0.0, 0, 0.047, 0.047], [0, -0.022, 0, 0.038, 0.039]], 'y'), '#2b3037'),
+            tint(ball(0.047, 0, -0.056, 0.004, 0.86, 1.06, 0.92), black),
+            ...[-0.027, -0.009, 0.009, 0.027].map((x, i) => tint(ball(0.0165, x, -0.088 - (i % 3 ? 0.004 : 0), -0.022, 0.62, 1.1, 1.65, 10), black)),
+            tint(ball(0.0155, -m * 0.03, -0.06, -0.038, 0.95, 1.5, 1.1, 10), black),
+            tint(box(0.05, 0.03, 0.006, 0, -0.05, 0.046), deepJacket),
           ])!,
-          new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }),
+          knit,
         ),
       );
       this.hands.push(hand);
       this.root.add(hand);
 
       if (!board) {
-        // Bâton : poignée, dragonne, tube, rondelle, pointe.
+        // Bâton : poignée moulée, dragonne, tube, petite rondelle, pointe.
         const pole = new THREE.Group();
         pole.add(
           new THREE.Mesh(
             mergeGeometries([
-              tint(pipe(0.017, 0.015, 0.13, 0, 0.0, 0, 10), black),
-              tint(ball(0.02, 0, 0.068, 0), black),
-              tint(pipe(0.0085, 0.006, 1.06, 0, -0.59, 0, 8), '#d5dae0'),
-              tint(pipe(0.0092, 0.0088, 0.22, 0, -0.24, 0, 8), jacket),
-              tint(pipe(0.045, 0.045, 0.008, 0, -1.05, 0, 14), black),
+              tint(pipe(0.0165, 0.014, 0.13, 0, 0.0, 0, 10), black),
+              tint(ball(0.019, 0, 0.068, 0, 1.1, 0.8, 1.1, 10), black),
+              tint(new THREE.TorusGeometry(0.05, 0.005, 5, 14, Math.PI * 1.2).scale(0.55, 1, 1.6).rotateZ(-0.6).translate(0.012, 0.012, 0), '#2b3037'),
+              tint(pipe(0.008, 0.0056, 1.06, 0, -0.59, 0, 8), '#d5dae0'),
+              tint(pipe(0.0088, 0.0084, 0.2, 0, -0.22, 0, 8), jacket),
+              tint(pipe(0.036, 0.03, 0.01, 0, -1.05, 0, 14), black),
               tint(pipe(0.006, 0.002, 0.07, 0, -1.14, 0, 6), '#8d949c'),
             ])!,
             hard,
@@ -608,11 +952,11 @@ export class SkierModel {
     }
 
     // --- Skis ou planche ---
-    const deep = shade(look.skis, 0.28);
-    const glide = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.12, side: THREE.DoubleSide });
+    const deep = shade(look.skis, 0.22);
+    const glide = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.05, side: THREE.DoubleSide, envMapIntensity: 0.5 });
     if (board) {
       const g = new THREE.Group();
-      g.add(new THREE.Mesh(skiGeometry({ front: 0.79, back: 0.79, tip: 0.148, waist: 0.125, tail: 0.148, tipRise: 0.09, tailRise: 0.085, color: look.skis, dark: deep }), glide));
+      g.add(new THREE.Mesh(skiGeometry({ front: 0.79, back: 0.79, tip: 0.148, waist: 0.125, tail: 0.148, tipRise: 0.085, tailRise: 0.085, round: 0.2, bend: 0.3, color: look.skis, dark: deep }), glide));
       const parts: THREE.BufferGeometry[] = [];
       for (const z of [-0.26, 0.26]) {
         // Fixation : embase, spoiler dans le dos, sangles.
@@ -629,15 +973,17 @@ export class SkierModel {
     } else
       for (let k = 0; k < 2; k++) {
         const g = new THREE.Group();
-        g.add(new THREE.Mesh(skiGeometry({ front: 0.93, back: 0.85, tip: 0.066, waist: 0.045, tail: 0.063, tipRise: 0.13, tailRise: 0.12, color: look.skis, dark: deep }), glide));
+        // Cotes d'un ski freestyle : 120 mm aux deux spatules, 90 mm sous le pied (un peu élargi pour bien se lire).
+        g.add(new THREE.Mesh(skiGeometry({ front: 0.9, back: 0.86, tip: 0.066, waist: 0.05, tail: 0.0655, tipRise: 0.085, tailRise: 0.08, round: 0.1, bend: 0.27, color: look.skis, dark: deep }), glide));
         g.add(
           new THREE.Mesh(
             mergeGeometries([
-              tint(box(0.062, 0.016, 0.46, 0, 0.024, -0.02), '#2a2f36'),
-              tint(box(0.066, 0.045, 0.075, 0, 0.05, -0.225), '#15181c'),
-              tint(ball(0.02, 0, 0.075, -0.225), look.skis),
-              tint(box(0.062, 0.055, 0.1, 0, 0.055, 0.155), '#15181c'),
-              tint(box(0.03, 0.03, 0.06, 0, 0.09, 0.19), look.skis),
+              tint(box(0.066, 0.014, 0.44, 0, 0.024, -0.02), '#2a2f36'),
+              // Butée avant : mâchoires et ressort ; talonnière avec son levier.
+              tint(hull([[0, 0.045, -0.265, 0.018, 0.014], [0, 0.05, -0.25, 0.03, 0.024], [0, 0.052, -0.215, 0.034, 0.026], [0, 0.046, -0.19, 0.03, 0.014]], 'z', 10), '#15181c'),
+              tint(ball(0.017, 0, 0.078, -0.235, 1.2, 0.7, 1.6, 10), look.skis),
+              tint(hull([[0, 0.05, 0.105, 0.028, 0.02], [0, 0.062, 0.135, 0.034, 0.034], [0, 0.066, 0.175, 0.032, 0.036], [0, 0.05, 0.215, 0.022, 0.022]], 'z', 10), '#15181c'),
+              tint(box(0.03, 0.012, 0.085, 0, 0.104, 0.19), look.skis),
             ])!,
             hard,
           ),
@@ -646,40 +992,53 @@ export class SkierModel {
         this.root.add(g);
       }
 
-    // --- Tête : visage, tour de cou, casque avec visière et oreillettes, masque ---
-    const skin = '#dba78a';
-    const shell = new THREE.SphereGeometry(0.128, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.52).scale(0.9, 1.02, 1.08).translate(0, 0.02, 0.008);
-    const parts = [
-      tint(ball(0.094, 0, 0, 0, 0.86, 1.18, 1, 20), skin),
-      tint(new THREE.ConeGeometry(0.014, 0.036, 8).rotateX(-0.5).translate(0, -0.025, -0.098), skin),
-      tint(ball(0.076, 0, -0.082, -0.012, 0.92, 0.72, 1.06, 18), black),
-      tint(pipe(0.06, 0.066, 0.09, 0, -0.125, 0.012, 16), black),
-    ];
-    this.head.add(new THREE.Mesh(mergeGeometries(parts)!, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })));
+    // --- Tête : visage, tour de cou remonté, casque, masque à écran miroir ---
+    const skin = '#d9a386';
+    const neckHex = pantsDark;
     this.head.add(
       new THREE.Mesh(
         mergeGeometries([
-          tint(shell, look.helmet),
-          // Arrière du casque plus bas, oreillettes, liseré, aérations.
-          tint(new THREE.SphereGeometry(0.1265, 20, 8, Math.PI * 0.08, Math.PI * 0.84, Math.PI * 0.45, Math.PI * 0.2).scale(0.9, 1.02, 1.08).translate(0, 0.02, 0.008), look.helmet),
-          ...[-1, 1].map((k) => tint(ball(0.048, k * 0.09, -0.032, 0.01, 0.42, 1.15, 0.95), black)),
-          tint(new THREE.TorusGeometry(0.1235, 0.007, 6, 30).rotateX(Math.PI / 2).scale(0.9, 1, 1.08).translate(0, 0.012, 0.008), black),
-          ...[-0.045, 0, 0.045].map((x) => tint(ball(0.012, x, 0.142 - Math.abs(x) * 0.35, -0.02, 0.55, 0.35, 2.6, 8), '#2b3036')),
+          tint(ball(0.094, 0, 0.002, 0, 0.84, 1.16, 1, 22), skin),
+          // Joues, nez.
+          ...[-1, 1].map((k) => tint(ball(0.036, k * 0.036, -0.034, -0.064, 1, 0.9, 0.8, 12), skin)),
+          tint(hull([[0, -0.034, -0.088, 0.008, 0.006], [0, -0.036, -0.1, 0.012, 0.01], [0, -0.04, -0.108, 0.011, 0.009], [0, -0.042, -0.113, 0.004, 0.004]], 'z', 10), skin),
+          // Le tour de cou couvre la bouche, le menton et le cou.
+          tint(hull([[0, -0.19, 0.012, 0.064, 0.066], [0, -0.135, 0.008, 0.063, 0.067], [0, -0.1, -0.004, 0.069, 0.082], [0, -0.075, -0.01, 0.074, 0.09], [0, -0.054, -0.01, 0.077, 0.09], [0, -0.05, -0.008, 0.07, 0.082]], 'y', 20), neckHex),
         ])!,
-        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.05, side: THREE.DoubleSide }),
+        knit,
       ),
     );
-    const patch = (r: number, wide: number, top: number, high: number) =>
-      new THREE.SphereGeometry(r, 24, 8, Math.PI * (1.5 - wide / 2), Math.PI * wide, Math.PI * top, Math.PI * high).scale(0.93, 1, 1.04);
+    const { shell, rim, vents } = helmetShell(look.helmet, shade(look.helmet, 0.22));
+    const edge = new THREE.CatmullRomCurve3(rim, true);
+    const brim = new THREE.CatmullRomCurve3([-0.95, -0.6, -0.3, 0, 0.3, 0.6, 0.95].map((a) => V(Math.sin(a) * 0.119, 0.036 - 0.004 * Math.cos(a * 2), -Math.cos(a) * 0.137 + 0.006)));
+    shell.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(shell.getAttribute('position').count * 2), 2));
+    const flat = shell.toNonIndexed();
+    flat.deleteAttribute('uv');
     this.head.add(
-      new THREE.Mesh(patch(0.114, 0.64, 0.405, 0.2), new THREE.MeshStandardMaterial({ color: '#17191d', roughness: 0.6, side: THREE.DoubleSide })),
       new THREE.Mesh(
-        patch(0.1185, 0.58, 0.425, 0.158),
-        new THREE.MeshStandardMaterial({ color: '#ff9b2e', roughness: 0.06, metalness: 0.85, emissive: '#7a3200', emissiveIntensity: 0.35, side: THREE.DoubleSide }),
+        mergeGeometries([
+          flat,
+          tint(new THREE.TubeGeometry(edge, 48, 0.0058, 6, true), '#22262c'),
+          // Visière courte, oreillettes, aérations, molette de réglage derrière.
+          tint(new THREE.TubeGeometry(brim, 20, 0.0085, 6), '#22262c'),
+          ...[-1, 1].map((k) => tint(ball(0.05, k * 0.086, -0.046, 0.012, 0.4, 1.12, 0.92), '#1f2328')),
+          ...vents.map((v) => tint(v, '#15181c')),
+          tint(ball(0.016, 0, -0.062, 0.128, 1.4, 1, 0.5, 10), '#15181c'),
+        ])!,
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.26, metalness: 0.02, side: THREE.DoubleSide, envMapIntensity: 0.9 }),
+      ),
+      // Masque : monture, écran miroir, et sa sangle autour du casque.
+      new THREE.Mesh(
+        mergeGeometries([
+          tint(visor(0.114, 1.12, -0.047, 0.037, 0.022), '#17191d'),
+          tint(new THREE.CylinderGeometry(0.1305, 0.1305, 0.034, 30, 1, true, -Math.PI * 0.74, Math.PI * 1.48).scale(0.915, 1, 1.075).rotateX(0.05).translate(0, 0.004, 0.012), '#20242a'),
+          tint(box(0.05, 0.024, 0.008, 0, -0.002, 0.153), jacket),
+        ])!,
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide, envMapIntensity: 0.5 }),
       ),
       new THREE.Mesh(
-        new THREE.CylinderGeometry(0.1285, 0.1285, 0.032, 26, 1, true, -Math.PI * 0.72, Math.PI * 1.44).scale(0.92, 1, 1.09).translate(0, 0.008, 0.008),
-        new THREE.MeshStandardMaterial({ color: '#23272d', roughness: 0.8, side: THREE.DoubleSide }),
+        visor(0.12, 1.02, -0.04, 0.03, 0.021),
+        new THREE.MeshStandardMaterial({ color: '#ff9430', roughness: 0.07, metalness: 0.92, emissive: '#5a2200', emissiveIntensity: 0.15, side: THREE.DoubleSide, envMapIntensity: 1.5 }),
       ),
     );
     this.root.add(this.head);
@@ -706,6 +1065,12 @@ export class SkierModel {
   eyes(out: THREE.Vector3): THREE.Vector3 {
     this.root.updateMatrixWorld();
     return this.head.getWorldPosition(out);
+  }
+
+  /** Derrière les cuisses (repère three.js) : là où la perche du téléski le tire. */
+  thighs(out: THREE.Vector3): THREE.Vector3 {
+    this.root.updateMatrixWorld();
+    return this.root.localToWorld(out.set(0, this.shown.hip * 0.85, this.shown.back + 0.12));
   }
 
   /** La place des skis, s'il est en pas de patineur (pour ses traces). */
@@ -921,6 +1286,15 @@ export class SkierModel {
       Object.assign(p, { hip: 1, bend: 0.02, back: 0, footY: 0.42, footZ: -0.5, pitch: 0.18, gap: 0.13, sink: 0, switchYaw: 0 });
       hands(0.16, 0.1, -0.3);
       sticks(0.05, -0.35, -0.9);
+      return p;
+    }
+    if (m.tow) {
+      // Au téléski : debout, jambes souples, la perche entre les cuisses ; une main la tient,
+      // l'autre garde les bâtons.
+      const s = 0.02 * drift(this.clock * 0.6, 2);
+      Object.assign(p, { hip: BODY.hip - 0.055 + s * 0.4, bend: 0.12 - Math.atan2(up.z, up.y) * 0.75, back: 0.02 + Math.atan2(up.z, up.y) * 0.62, gap: 0.12, lean: s, look: 0.3 * drift(this.clock * 0.25, 4), chest: Math.atan2(up.x, up.y) });
+      Object.assign(p, { lx: -0.27, ly: 0.02, lz: -0.16, rx: 0.03, ry: 0.23, rz: -0.33 });
+      Object.assign(p, { lpx: -0.1, lpy: -0.5, lpz: 0.8, rpx: 0.32, rpy: -0.42, rpz: 0.8 });
       return p;
     }
     // En marche arrière, la droite du corps est à gauche de la marche.
@@ -1183,6 +1557,15 @@ export class SkierModel {
           .addScaledVector(p3, u ** 3);
       }
     };
+    // Le devant de la veste remonte avec les cuisses.
+    const knees = [0, 1].map((i) => {
+      const ahead = V(sideways ? 0 : (i ? 1 : -1) * 0.08, 0.1, -1).applyQuaternion(footQ[i]);
+      return solveLimb(joint(i), ankles[i], BODY.thigh, BODY.shin, ahead);
+    });
+    const fore = V().crossVectors(pelvisX, pelvisUp).negate();
+    this.torso.lap = [0, 1].map((i) => clamp(knees[i].mid.clone().sub(joint(i)).dot(fore) / BODY.thigh, 0, 1)) as [number, number];
+    this.hood.position.copy(neck).addScaledVector(chestUp, -0.004);
+    this.hood.quaternion.copy(chestQ);
     this.torso.fit(spineAt, (t, out) => out.lerpVectors(pelvisX, chestX, clamp((t - 0.2) / 0.45, 0, 1)));
     this.seatPants.fit(
       (t, out) => out.copy(hip).addScaledVector(pelvisUp, -0.17 + t * 0.2),
@@ -1192,8 +1575,7 @@ export class SkierModel {
     // --- Jambes ---
     for (const i of [0, 1]) {
       const from = joint(i);
-      const ahead = V(sideways ? 0 : (i ? 1 : -1) * 0.08, 0.1, -1).applyQuaternion(footQ[i]);
-      const k = solveLimb(from, ankles[i], BODY.thigh, BODY.shin, ahead);
+      const k = knees[i];
       this.legs[i].fit(
         (t, out) => bent(from, k.mid, k.end, BODY.thigh, BODY.shin, t, out, 0.085),
         (_t, out) => out.copy(k.axis),
@@ -1260,6 +1642,8 @@ export class SkierModel {
       o.traverse((m) => {
         if (m instanceof THREE.Mesh) {
           m.geometry.dispose();
+          (m.material as THREE.MeshStandardMaterial).bumpMap?.dispose();
+          (m.material as THREE.MeshStandardMaterial).map?.dispose();
           (m.material as THREE.Material).dispose();
         }
       });

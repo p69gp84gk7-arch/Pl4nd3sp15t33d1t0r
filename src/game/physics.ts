@@ -69,6 +69,21 @@ export interface Input {
   grab?: Grab;
 }
 
+/** Montée (m/s²) trop raide pour repartir en poussant depuis l'arrêt. */
+const CLIMB = 0.9;
+
+/** Sur une bosse (saut non voulu), les commandes ne font tourner qu'après ce temps en l'air (s). */
+const HOP = 0.35;
+
+/** Commandes tenues depuis le décollage (sens du virage, accélérer, freiner). */
+export interface Held {
+  /** Temps en l'air (s) avant lequel aucune figure ne part. */
+  calm: number;
+  steer: number;
+  push: boolean;
+  brake: boolean;
+}
+
 /** Les façons d'attraper ses skis en l'air (« grabs »). */
 export type Grab = 'safety' | 'mute' | 'japan' | 'tail' | 'nose';
 export const GRABS: Grab[] = ['safety', 'mute', 'japan', 'tail', 'nose'];
@@ -127,6 +142,11 @@ export interface Skier {
   charge: number;
   /** Au sol après une chute : secondes avant de se relever. */
   fallen: number;
+  /**
+   * Commandes déjà tenues au moment du décollage : elles ne lancent ni vrille ni salto tant qu'on
+   * ne les a pas relâchées. Une bosse prise en virage ou en boule ne fait donc plus tomber.
+   */
+  held?: Held;
   /**
    * Pas de patineur : avancée dans le cycle (0 à 1 : poussée de la jambe droite, puis de la
    * gauche). La vitesse et les gestes suivent le même rythme.
@@ -260,6 +280,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   const jump = !down && !!input.jump;
   let { heading, speed, side, yaw, vz, spin, flip, spinV, flipV, grabs, fakie, airTime, charge, fallen, stride } = s;
   let grab: Grab | undefined;
+  let held: Held | undefined;
   let turnG = 0;
   fallen = Math.max(0, fallen - dt);
   const surface = ground.surface(s.x, s.y);
@@ -293,6 +314,10 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
       const turn = wrap(track + away * 1.45 - heading);
       want = Math.max(-5, Math.min(5, turn * 7));
     } else if (steer) want = Math.sign(steer) * pivot;
+    else if (push && v < 1.2 && -G * (gx * dirX + gy * dirY) * k < -CLIMB) {
+      // Arrêté face à la montée, on ne peut pas avancer : on se tourne vers la descente, sur place.
+      want = (Math.sign(wrap(Math.atan2(-gx, -gy) - heading)) || 1) * 1.9;
+    }
     else if (v > 1) {
       // Sans rien demander, les skis se remettent dans la trace.
       const back = wrap(track - heading);
@@ -356,12 +381,19 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
     if (Math.abs(side) < 0.01) side = 0;
   } else {
     // En l'air : seul l'air freine ; les commandes font tourner (vrille) et basculer (salto).
-    const wantFlip = (push ? 1 : 0) - (brake ? 1 : 0);
+    // Celles que l'on tenait déjà au décollage ne comptent pas avant d'avoir été relâchées.
+    if (s.held) {
+      held = { calm: s.held.calm, steer: s.held.steer && steer * s.held.steer > 0.05 ? s.held.steer : 0, push: s.held.push && push, brake: s.held.brake && brake };
+      if (!held.steer && !held.push && !held.brake && airTime >= held.calm) held = undefined;
+    }
+    const early = !!held && airTime < held.calm;
+    const twist = early || held?.steer ? 0 : steer;
+    const wantFlip = early ? 0 : (push && !held?.push ? 1 : 0) - (brake && !held?.brake ? 1 : 0);
     const ease = (free: boolean) => 1 - Math.exp(-(free ? SETTLE_EASE : SPIN_EASE) * dt);
     // Commandes lâchées : le skieur « regarde sa réception » et finit de s'aligner tout seul.
-    const spinTo = Math.abs(steer) < 0.05 ? settle(spin, spinV, Math.PI, 1.6, SPIN_RATE) : steer * SPIN_RATE;
+    const spinTo = Math.abs(twist) < 0.05 ? settle(spin, spinV, Math.PI, 1.6, SPIN_RATE) : twist * SPIN_RATE;
     const flipTo = wantFlip ? wantFlip * FLIP_RATE : settle(flip, flipV, 2 * Math.PI, 2, FLIP_RATE);
-    spinV += (spinTo - spinV) * ease(Math.abs(steer) < 0.05);
+    spinV += (spinTo - spinV) * ease(Math.abs(twist) < 0.05);
     flipV += (flipTo - flipV) * ease(!wantFlip);
     spin += spinV * dt;
     flip += flipV * dt;
@@ -386,7 +418,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   const vy = (speed * dirY - side * dirX) * k;
   const nx = s.x + vx * dt;
   const ny = s.y + vy * dt;
-  const base = { heading, speed, side, yaw, spin, flip, spinV, flipV, fakie, grab, grabs, airTime, charge, fallen, turnG, stride, landing: undefined };
+  const base = { heading, speed, side, yaw, spin, flip, spinV, flipV, fakie, grab, grabs, airTime, charge, fallen, turnG, stride, held, landing: undefined };
   // Au sol : plus aucune rotation ni grab en cours.
   const still = { spin: 0, flip: 0, spinV: 0, flipV: 0, grab: undefined, grabs: {}, airTime: 0 };
   if (!ground.inside(nx, ny)) {
@@ -413,19 +445,21 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
     }
     return out;
   }
+  // Décollage : ce que l'on tient déjà n'est pas une figure (sauf le virage, pour un saut voulu).
+  const taken = (jumped: boolean): Held => ({ calm: jumped ? 0 : HOP, steer: jumped || Math.abs(steer) < 0.05 ? 0 : Math.sign(steer), push, brake });
   const newVz = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, (h - s.z) / dt));
   if (!jump && charge > 0) {
     // Saut ! Plus haut si on s'est bien ramassé.
     const up = gear.pop * (0.55 + 0.45 * charge);
-    return { ...base, ...still, charge: 0, x: nx, y: ny, z: h + 0.05, vz: Math.max(newVz, 0) + up, air: true };
+    return { ...base, ...still, charge: 0, x: nx, y: ny, z: h + 0.05, vz: Math.max(newVz, 0) + up, air: true, held: taken(true) };
   }
   if (speed > 3 && fly - h > 0.12) {
     // Le sol s'arrête net (le bord d'une bosse) : on part dans l'élan.
-    return { ...base, ...still, charge: 0, x: nx, y: ny, z: fly, vz: vz - G * dt, air: true };
+    return { ...base, ...still, charge: 0, x: nx, y: ny, z: fly, vz: vz - G * dt, air: true, held: taken(false) };
   }
   if (speed > 6 && fly > h && takesOff(ground, nx, ny, vx, vy, h, newVz)) {
     // La neige se dérobe (bosse, rupture de pente) : on décolle.
-    return { ...base, ...still, x: nx, y: ny, z: h, vz: newVz, air: true };
+    return { ...base, ...still, x: nx, y: ny, z: h, vz: newVz, air: true, held: taken(false) };
   }
   return { ...base, x: nx, y: ny, z: h, vz: newVz, air: false };
 }
