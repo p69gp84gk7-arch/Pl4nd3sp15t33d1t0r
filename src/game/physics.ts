@@ -104,6 +104,8 @@ export interface Skier {
   speed: number;
   /** Vitesse de côté (dérapage, m/s ; positive vers la droite). */
   side: number;
+  /** Vitesse de pivotement des skis (rad/s) : un virage se lance et s'arrête en douceur. */
+  yaw: number;
   /** Vitesse verticale (m/s), pour les sauts. */
   vz: number;
   /** En l'air (après une bosse ou un saut). */
@@ -147,11 +149,16 @@ const CARVE = 1.25;
 /** Vitesses de rotation en l'air (radians par seconde). */
 export const SPIN_RATE = 7;
 export const FLIP_RATE = 5.5;
+/** Vivacité avec laquelle les skis prennent leur vitesse de pivotement, et le corps sa rotation en l'air (par seconde). */
+const YAW_EASE = 9;
+const SPIN_EASE = 7;
+/** Commandes lâchées, il s'ouvre et s'aligne plus vivement. */
+const SETTLE_EASE = 12;
 /** Durée d'une chute (s). */
 export const FALL_TIME = 1.4;
 
 export function startSkier(x: number, y: number, heading: number, ground: Ground): Skier {
-  return { x, y, z: ground.height(x, y), heading, speed: 0, side: 0, vz: 0, air: false, spin: 0, flip: 0, spinV: 0, flipV: 0, fakie: false, grabs: {}, airTime: 0, charge: 0, fallen: 0, turnG: 0 };
+  return { x, y, z: ground.height(x, y), heading, speed: 0, side: 0, yaw: 0, vz: 0, air: false, spin: 0, flip: 0, spinV: 0, flipV: 0, fakie: false, grabs: {}, airTime: 0, charge: 0, fallen: 0, turnG: 0 };
 }
 
 /** Direction de la plus grande pente (en descente), en radians (0 = nord). */
@@ -214,10 +221,15 @@ export function judge(spin: number, flip: number, air: number): Landing {
   };
 }
 
-/** Petit retour vers le multiple de `unit` le plus proche, s'il est à moins de `within` (radians). */
-function settle(a: number, unit: number, within: number, most: number): number {
-  const off = Math.round(a / unit) * unit - a;
-  return Math.abs(off) > within ? 0 : Math.max(-most, Math.min(most, off));
+/**
+ * Commandes lâchées en l'air : la vitesse de rotation qui amène en douceur au multiple de `unit`
+ * où l'élan finirait à peu près tout seul (s'il est à moins de `within` radians). Le skieur
+ * ralentit sa rotation et s'aligne, au lieu de s'arrêter net.
+ */
+function settle(a: number, v: number, unit: number, within: number, most: number): number {
+  const rest = a + v / SETTLE_EASE;
+  const goal = Math.round(rest / unit) * unit;
+  return Math.abs(goal - rest) > within ? 0 : Math.max(-most, Math.min(most, (goal - a) * 7));
 }
 
 /** Le grab tenu le plus longtemps pendant le saut (s'il a été vraiment tenu). */
@@ -233,7 +245,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   const brake = !down && input.brake;
   const push = !down && input.push;
   const jump = !down && !!input.jump;
-  let { heading, speed, side, vz, spin, flip, spinV, flipV, grabs, fakie, airTime, charge, fallen } = s;
+  let { heading, speed, side, yaw, vz, spin, flip, spinV, flipV, grabs, fakie, airTime, charge, fallen } = s;
   let grab: Grab | undefined;
   let turnG = 0;
   fallen = Math.max(0, fallen - dt);
@@ -260,18 +272,21 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
     // ronds et conduits, comme une démonstration de moniteur, au lieu de skis jetés en travers.
     const carve = (CARVE * gear.edge[surface]) / Math.max(v, 1);
     const pivot = Math.min(carve, Math.abs(steer) * gear.turn * Math.max(0.45, Math.min(1, 1.15 - v / 40)) * (surface === 'piste' ? 1 : surface === 'snow' ? 0.85 : 0.7));
+    let want = 0;
     if (brake && v > 4) {
       // Dérapage pour s'arrêter : skis presque en travers de la trace, du côté choisi, sinon vers l'amont.
       const fall = Math.atan2(-gx, -gy);
       const away = steer ? Math.sign(steer) : Math.sign(wrap(track - fall)) || 1;
       const turn = wrap(track + away * 1.45 - heading);
-      heading += Math.max(-5 * dt, Math.min(5 * dt, turn));
-    } else if (steer) heading += Math.sign(steer) * pivot * dt;
+      want = Math.max(-5, Math.min(5, turn * 7));
+    } else if (steer) want = Math.sign(steer) * pivot;
     else if (v > 1) {
       // Sans rien demander, les skis se remettent dans la trace.
       const back = wrap(track - heading);
-      heading += Math.max(-2.5 * dt, Math.min(2.5 * dt, Math.abs(back) > Math.PI / 2 ? 0 : back));
+      if (Math.abs(back) < Math.PI / 2) want = Math.max(-2.5, Math.min(2.5, back * 6));
     }
+    yaw += (want - yaw) * (1 - Math.exp(-YAW_EASE * (brake ? 1.6 : 1) * dt));
+    heading += yaw * dt;
     dirX = Math.sin(heading);
     dirY = Math.cos(heading);
 
@@ -327,14 +342,15 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   } else {
     // En l'air : seul l'air freine ; les commandes font tourner (vrille) et basculer (salto).
     const wantFlip = (push ? 1 : 0) - (brake ? 1 : 0);
-    const ease = 1 - Math.exp(-14 * dt);
-    spinV += (steer * SPIN_RATE - spinV) * ease;
-    flipV += (wantFlip * FLIP_RATE - flipV) * ease;
+    const ease = (free: boolean) => 1 - Math.exp(-(free ? SETTLE_EASE : SPIN_EASE) * dt);
+    // Commandes lâchées : le skieur « regarde sa réception » et finit de s'aligner tout seul.
+    const spinTo = Math.abs(steer) < 0.05 ? settle(spin, spinV, Math.PI, 1.6, SPIN_RATE) : steer * SPIN_RATE;
+    const flipTo = wantFlip ? wantFlip * FLIP_RATE : settle(flip, flipV, 2 * Math.PI, 2, FLIP_RATE);
+    spinV += (spinTo - spinV) * ease(Math.abs(steer) < 0.05);
+    flipV += (flipTo - flipV) * ease(!wantFlip);
     spin += spinV * dt;
     flip += flipV * dt;
-    // Commandes lâchées : le skieur « regarde sa réception » et finit de s'aligner tout seul.
-    if (Math.abs(steer) < 0.05) spin += settle(spin, Math.PI, 1, 3 * dt);
-    if (!wantFlip) flip += settle(flip, 2 * Math.PI, 1.2, 2.6 * dt);
+    yaw = 0;
     grab = down ? undefined : input.grab;
     if (grab) grabs = { ...grabs, [grab]: (grabs[grab] ?? 0) + dt };
     airTime += dt;
@@ -355,7 +371,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   const vy = (speed * dirY - side * dirX) * k;
   const nx = s.x + vx * dt;
   const ny = s.y + vy * dt;
-  const base = { heading, speed, side, spin, flip, spinV, flipV, fakie, grab, grabs, airTime, charge, fallen, turnG, landing: undefined };
+  const base = { heading, speed, side, yaw, spin, flip, spinV, flipV, fakie, grab, grabs, airTime, charge, fallen, turnG, landing: undefined };
   // Au sol : plus aucune rotation ni grab en cours.
   const still = { spin: 0, flip: 0, spinV: 0, flipV: 0, grab: undefined, grabs: {}, airTime: 0 };
   if (!ground.inside(nx, ny)) {
@@ -397,4 +413,15 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
     return { ...base, ...still, x: nx, y: ny, z: h, vz: newVz, air: true };
   }
   return { ...base, x: nx, y: ny, z: h, vz: newVz, air: false };
+}
+
+/** Dans combien de temps (s) le skieur en l'air touchera la neige (au plus `most`). */
+export function timeToLand(s: Skier, ground: Ground, most = 2): number {
+  const vx = s.speed * Math.sin(s.heading) + s.side * Math.cos(s.heading);
+  const vy = s.speed * Math.cos(s.heading) - s.side * Math.sin(s.heading);
+  for (let t = 0.04; t < most; t += 0.04) {
+    const [x, y] = [s.x + vx * t, s.y + vy * t];
+    if (!ground.inside(x, y) || s.z + s.vz * t - 0.5 * G * t * t <= ground.height(x, y)) return t;
+  }
+  return most;
 }

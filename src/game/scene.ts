@@ -10,7 +10,7 @@ import { FUN_ZONES, PISTE_DIFFICULTIES } from '../osm/categories';
 import { SUN_DIR } from './sky';
 import { softDisc } from './skierModel';
 import { painted } from './liftModels';
-import { borderPieces, cellCenter, cellIndex, densify, EDGE_MAX, FOREST, heightAt, pisteEdges, toCell, type World } from './world';
+import { borderPieces, cellCenter, cellIndex, densify, EDGE_MAX, FOREST, heightAt, pisteEdges, toCell, YARD_KIND, type World } from './world';
 
 /** Cases par côté d'un morceau de relief (pour ne dessiner que ce qui est à l'écran). */
 const CHUNK = 64;
@@ -19,12 +19,14 @@ const SKIRT = 14;
 
 /** Couleur d'une piste ou d'un espace ludique. */
 export function pisteColor(kind: string): string {
+  if (kind === YARD_KIND) return '#a9bcd3';
   if (kind.startsWith('fun:')) return FUN_ZONES[kind.slice(4) as keyof typeof FUN_ZONES]?.color ?? '#5c6bc0';
   return PISTE_DIFFICULTIES[kind as keyof typeof PISTE_DIFFICULTIES]?.color ?? PISTE_DIFFICULTIES.inconnue.color;
 }
 
 /** Libellé d'une piste pour l'écran de jeu. */
 export function pisteLabel(kind: string): string {
+  if (kind === YARD_KIND) return 'Front de neige';
   if (kind.startsWith('fun:')) return FUN_ZONES[kind.slice(4) as keyof typeof FUN_ZONES]?.label ?? 'Espace ludique';
   const d = PISTE_DIFFICULTIES[kind as keyof typeof PISTE_DIFFICULTIES];
   return !d || kind === 'inconnue' ? 'Piste' : kind === 'horspiste' || kind === 'rando' || kind === 'debutant' ? d.label : `Piste ${d.label.toLowerCase()}`;
@@ -130,6 +132,8 @@ export function polePositions(w: World, maxPoles = 6000): { x: number; y: number
     return i >= 0 && w.piste[i] !== 0;
   };
   for (const b of borderPieces(w)) {
+    // Pas de jalons autour des gares.
+    if (w.pistes[b.piste - 1]?.kind === YARD_KIND) continue;
     const pts = b.pts;
     let walked = POLE_SPACING / 2;
     for (let i = 1; i < pts.length && out.length < maxPoles; i++) {
@@ -742,7 +746,7 @@ export class SnowSpray {
  */
 export class SkiTracks {
   readonly mesh: THREE.Mesh;
-  private pts: { x: number; y: number; hx: number; hy: number; gap: boolean; wide: number }[] = [];
+  private pts: { corners: number[]; gap: boolean }[] = [];
   private pos: Float32Array;
   private geo = new THREE.BufferGeometry();
   private lastX = NaN;
@@ -778,18 +782,24 @@ export class SkiTracks {
     if (Math.hypot(x - this.lastX, y - this.lastY) < 0.6) return;
     this.lastX = x;
     this.lastY = y;
-    this.pts.push({ x, y, hx: Math.cos(heading), hy: -Math.sin(heading), gap: this.broken, wide: deep ? 0.045 : 0 });
+    const [hx, hy] = [Math.cos(heading), -Math.sin(heading)];
+    const wide = deep ? 0.045 : 0;
+    // Reconstruit la bande : chaque ski a ses deux bords, chacun posé sur la neige.
+    const lanes = board ? [[-0.14, 0.14]] : [[-0.16, -0.08], [0.08, 0.16]];
+    const corners = lanes.flatMap(([a, b]) =>
+      [a - wide, b + wide].flatMap((o) => {
+        const [px, py] = [x + hx * o, y + hy * o];
+        return [px, meshHeight(w, px, py, step) + 0.02, -py];
+      }),
+    );
+    this.pts.push({ corners, gap: this.broken });
     this.broken = false;
     if (this.pts.length > this.max) this.pts.shift();
-    // Reconstruit la bande : chaque ski a ses deux bords.
-    const lanes = board ? [[-0.14, 0.14]] : [[-0.16, -0.08], [0.08, 0.16]];
     const idx: number[] = [];
     this.pts.forEach((p, i) => {
-      const z = meshHeight(w, p.x, p.y, step) + 0.012;
-      lanes.forEach(([a, b], l) => {
+      this.pos.set(p.corners, i * 12);
+      lanes.forEach((_, l) => {
         const k = (i * 2 + l) * 2;
-        this.pos.set([p.x + p.hx * (a - p.wide), z, -(p.y + p.hy * (a - p.wide))], k * 3);
-        this.pos.set([p.x + p.hx * (b + p.wide), z, -(p.y + p.hy * (b + p.wide))], (k + 1) * 3);
         if (i > 0 && !p.gap) {
           const q = ((i - 1) * 2 + l) * 2;
           idx.push(q, q + 1, k, k, q + 1, k + 1);

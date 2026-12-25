@@ -54,18 +54,18 @@ source brut, qu'il ne sait pas lire.)
 
 L'onglet **Jeu** fait descendre un skieur en 3D sur le **vrai relief** de la station (LiDAR
 de l'IGN), entre les **vraies bordures des pistes** (les zones de pistes du plan, par exemple
-importées d'un KMZ Google Earth). Dès que le plan a des zones de pistes, seules ces zones
-comptent : une piste qui n'a qu'un tracé (sans zone) n'est pas dessinée dans le jeu, pour ne pas
-ajouter de lignes en travers. Si le plan n'a aucune zone, chaque piste prend une bande d'une
+importées d'un KMZ Google Earth). Dès que le plan a les zones d'une bonne partie des pistes (au
+moins un quart), seules ces zones comptent : une piste qui n'a qu'un tracé (sans zone) n'est pas dessinée dans le jeu, pour ne pas
+ajouter de lignes en travers. Si le plan n'a pas ces zones (ou seulement un espace débutant), chaque piste prend une bande d'une
 trentaine de mètres autour de son tracé. Toutes les zones de pistes du KMZ sont en **neige
 damée** : le relief y est lissé, les fines rainures de la dameuse et les bandes de ses passages
 suivent la piste, et le bord est net. Les quelques mètres de neige oubliés entre deux pistes
 voisines sont damés aussi. Les zones marquées hors-piste ou randonnée restent en
 neige non damée. Autour des pistes, la neige non damée est bosselée et un peu bleutée, et une
 **bande bleu-gris** (le bourrelet laissé par la dameuse) marque le **bord de la piste**.
-Si le plan n'a encore aucune zone de piste, le menu du jeu le signale et explique comment
-importer le KMZ des pistes dans l'Éditeur (bouton Importer) : sans ces zones, il n'y a ni bord
-de piste ni jalons. Elles sont aussi **balisées par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
+Si le plan n'a pas encore les zones des pistes, le menu du jeu le signale et explique comment
+importer le KMZ des pistes dans l'Éditeur (bouton Importer). La neige est damée aussi
+autour des **gares**, et jusqu'à la piste voisine. Les pistes sont **balisées par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
 25 m juste à l'extérieur du bord ; ceux du bord droit (en descendant) ont le haut **orange
 fluo**. De loin, les jalons sont dessinés plus épais pour rester visibles. Seul le bord du
 domaine skiable est jalonné : jamais de jalon au milieu d'une piste, ni
@@ -114,10 +114,13 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   **skis à double spatule** (relevés devant et derrière), en **tenue rouge** par défaut. Il skie comme un moniteur : le bas du corps
   s'incline dans le virage pendant que le buste reste droit et tourné vers la pente, il plante
   le bâton à chaque virage, se met en boule quand il accélère, pousse sur les bâtons au départ,
-  fait le chasse-neige pour freiner doucement. Il laisse **ses traces** derrière lui.
+  fait le chasse-neige pour freiner doucement. Il laisse **ses traces** derrière lui. Ses gestes
+  sont **souples** : chaque partie du corps suit avec son propre élan, les jambes encaissent le
+  relief, le regard annonce le virage ; en l'air, il se déplie, se ramasse, puis tend les jambes
+  vers la réception, qu'il amortit.
 - **Neige damée ferme** : sur les pistes, les skis glissent **sur** la neige sans s'enfoncer.
-  En hors-piste seulement, ils s'enfoncent de quelques centimètres, spatules relevées, avec une
-  trace plus profonde et plus de neige soulevée.
+  En hors-piste, ils restent visibles à la surface, avec une trace plus large et plus de neige
+  soulevée.
 - **Rendu** : lumière d'un soleil d'hiver avec de vraies **ombres** (skieur, jalons, canons,
   bâtiments, remontées, et sapins en finesse « Fine »), relief précis autour du skieur et allégé
   au loin, grain de la neige visible de près, sapins à
@@ -141,7 +144,9 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Les remontées tournent** : sièges des télésièges, cabines, perches des téléskis avancent
   sur leurs câbles, et les grandes roues des gares tournent. Elles sont détaillées :
   - le **câble** est bas dans les gares et porté par des **pylônes** posés là où le relief
-    l'exige, avec une légère flèche entre deux pylônes ;
+    l'exige, avec une légère flèche entre deux pylônes ; les pylônes proches des gares sont plus
+    bas, et la ligne passe au-dessus des bâtiments ;
+  - si le bout de la ligne tombe sur un bâtiment du plan, la **gare est posée juste devant** ;
   - chaque remontée a l'allure de son **vrai modèle** à Superbagnères : cabines 10 places de la
     Crémaillère Express, sièges 6 places du Céciré Express, télésièges 4 et 3 places, téléskis à
     perches, fil neige, tapis ; avec leur vitesse et leur écart entre sièges réels ;
@@ -163,7 +168,7 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
     repartir du même départ, **C** pour changer de caméra, **Échap** pour la pause ;
   - sur tablette et téléphone : de gros boutons en bas de l'écran, **Gauche** et **Droite**
     sous le pouce gauche, **Accélérer**, **Freiner** et **Sauter** sous le pouce droit ; on
-    peut en tenir plusieurs à la fois ;
+    peut en tenir plusieurs à la fois, et taper deux fois vite n'agrandit pas la page ;
   - à la **manette** : stick gauche (ou croix) pour tourner, **A** pour sauter, gâchette
     droite pour accélérer, gâchette gauche pour freiner, **X** (ou
     **LB / RB**) pour un grab, **B** pour changer de caméra, **Y** pour prendre une remontée, **Start** pour la pause.

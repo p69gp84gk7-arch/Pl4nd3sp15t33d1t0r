@@ -302,6 +302,14 @@ export interface Motion {
   sink: number;
   /** Assis sur un siège à cette altitude. */
   seat?: number;
+  /** Virage demandé (−1 à 1) : le regard et le buste l'annoncent. */
+  steer?: number;
+  /** En l'air : vitesse verticale (m/s), temps depuis le décollage et avant la réception (s), vitesses de rotation (rad/s). */
+  vz?: number;
+  airTime?: number;
+  toLand?: number;
+  spinV?: number;
+  flipV?: number;
 }
 
 /** La posture : des nombres, lissés d'une image à l'autre pour des gestes fluides. */
@@ -338,10 +346,68 @@ const POSE = {
 type Pose = typeof POSE;
 const KEYS = Object.keys(POSE) as (keyof Pose)[];
 
+/**
+ * Chaque partie du corps rejoint la posture voulue comme un ressort : vivacité (rad/s) et
+ * amortissement (1 : sans dépasser ; moins : un léger élan). Les pieds réagissent d'abord, puis
+ * les hanches, le buste, et les mains en dernier : c'est ce décalage qui rend le geste naturel.
+ */
+const SPRINGS: Record<string, [number, number]> = {
+  feet: [15, 1],
+  hip: [11, 0.8],
+  lean: [9.5, 0.9],
+  trunk: [7.5, 0.82],
+  look: [7, 1],
+  hands: [8.5, 0.7],
+  poles: [9.5, 0.62],
+  hold: [15, 1],
+  slow: [8, 1],
+};
+const PART: Record<keyof Pose, string> = {
+  hip: 'hip', back: 'hip', bend: 'trunk', lean: 'lean', chest: 'trunk', twist: 'trunk', look: 'look',
+  gap: 'feet', wedge: 'feet', lead: 'feet', pitch: 'feet', footY: 'feet', footZ: 'feet', cross: 'feet',
+  lx: 'hands', ly: 'hands', lz: 'hands', rx: 'hands', ry: 'hands', rz: 'hands',
+  lpx: 'poles', lpy: 'poles', lpz: 'poles', rpx: 'poles', rpy: 'poles', rpz: 'poles',
+  hold: 'hold', gx: 'hold', gy: 'hold', gz: 'hold', switchYaw: 'slow', sink: 'slow',
+};
+
+/** Un pas de ressort (position, vitesse) vers `to`, stable quel que soit `dt`. */
+function spring(x: number, v: number, to: number, w: number, z: number, dt: number): [number, number] {
+  const n = Math.max(1, Math.ceil(dt * 240));
+  const h = dt / n;
+  for (let i = 0; i < n; i++) {
+    v = (v + (to - x) * w * w * h) / (1 + 2 * z * w * h + w * w * h * h);
+    x += v * h;
+  }
+  return [x, v];
+}
+const smooth = (t: number) => {
+  const u = clamp(t, 0, 1);
+  return u * u * (3 - 2 * u);
+};
+/** Petite oscillation irrégulière (−1 à 1), différente pour chaque `k` : un corps n'est jamais figé. */
+const drift = (t: number, k: number) => (Math.sin(t * 1.7 + k * 5.1) + 0.6 * Math.sin(t * 2.9 + k * 2.3) + 0.35 * Math.sin(t * 4.7 + k * 7.7)) / 1.95;
+
 export class SkierModel {
   readonly root = new THREE.Group();
   private shadow: THREE.Mesh;
   private pose: Pose = { ...POSE };
+  private vel = Object.fromEntries(KEYS.map((k) => [k, 0])) as Pose;
+  /** La posture dessinée : celle des gestes, plus l'élan du corps et ses petits mouvements. */
+  private shown: Pose = { ...POSE };
+  /** Le poids du corps sur les jambes : écart de hauteur (m) et sa vitesse. */
+  private bob = 0;
+  private bobV = 0;
+  private baseV = 0;
+  private lastBase = NaN;
+  private lastSpeed = 0;
+  /** Rotations de l'image d'avant, et reste de salto à finir après la réception. */
+  private lastSpin = 0;
+  private lastFlip = 0;
+  private flipRest = 0;
+  private flipRestV = 0;
+  private push = 0;
+  private down = 0;
+  private downV = 0;
   private normal = V(0, 1, 0);
   private seated = false;
   private torso: Sleeve;
@@ -652,6 +718,18 @@ export class SkierModel {
     this.fresh = false;
     const k = (rate: number) => (snap ? 1 : 1 - Math.exp(-rate * dt));
 
+    // À la réception, la rotation du saut est remise à zéro d'un coup : le corps, lui, finit son
+    // mouvement depuis l'angle où il est (180° pour un demi-tour, quelques degrés sinon).
+    if (snap) this.flipRest = this.flipRestV = 0;
+    else {
+      if (this.lastSpin && !m.spin) this.pose.switchYaw += this.lastSpin;
+      if (this.lastFlip && !m.flip) this.flipRest = Math.atan2(Math.sin(this.lastFlip), Math.cos(this.lastFlip));
+      [this.flipRest, this.flipRestV] = m.flip ? [0, 0] : spring(this.flipRest, this.flipRestV, 0, 9, 1, dt);
+    }
+    this.lastSpin = m.spin;
+    this.lastFlip = m.flip;
+    const flip = m.flip || (Math.abs(this.flipRest) > 1e-3 ? this.flipRest : 0);
+
     // 1. La neige sous les skis : la pente mesurée sous leur longueur et leur largeur.
     const sw = this.pose.switchYaw;
     const yawNow = m.heading + m.spin + sw;
@@ -668,7 +746,12 @@ export class SkierModel {
     else {
       const n = V().crossVectors(spots[2].clone().sub(spots[3]), spots[0].clone().sub(spots[1])).normalize();
       if (n.y < 0) n.negate();
-      this.normal.lerp(n, k(m.air ? 4 : 16)).normalize();
+      if (m.air && (m.toLand ?? 1) > 0.28) {
+        // En l'air, les skis suivent la trajectoire ; ils se remettent à plat sur la pente avant de toucher.
+        const a = Math.atan2(m.vz ?? 0, Math.max(3, m.speed)) * 0.55;
+        n.set(-Math.sin(a) * fx, Math.cos(a), Math.sin(a) * fy);
+      }
+      this.normal.lerp(n, k(m.air ? 7 : 16)).normalize();
     }
     // Le plan des skis passe au-dessus de tous ces points : jamais un bout de ski sous la neige damée.
     let lift = -Infinity;
@@ -681,27 +764,95 @@ export class SkierModel {
       .multiply(new THREE.Quaternion().setFromAxisAngle(Y, -yawNow));
     const up = V(0, 1, 0).applyQuaternion(q.clone().invert());
     const want = this.aim(m, up, dt);
-    const quick = m.air ? 9 : 11;
-    for (const key of KEYS) this.pose[key] += (want[key] - this.pose[key]) * k(key === 'switchYaw' ? 9 : key === 'sink' ? 5 : quick);
-    this.skeleton();
+    // Par le chemin le plus court.
+    want.switchYaw += 2 * Math.PI * Math.round((this.pose.switchYaw - want.switchYaw) / (2 * Math.PI));
+    // Planter de bâton et poussée : des gestes vifs, les mains suivent de plus près.
+    const quick = this.plant > 0 || (m.push && !m.air && m.speed < 7) ? 1.8 : 1;
+    for (const key of KEYS) {
+      if (snap) {
+        this.pose[key] = want[key];
+        this.vel[key] = 0;
+        continue;
+      }
+      const part = PART[key];
+      const [w, z] = SPRINGS[part];
+      [this.pose[key], this.vel[key]] = spring(this.pose[key], this.vel[key], want[key], part === 'hands' || part === 'poles' ? w * quick : w, z, dt);
+    }
 
     // 3. Mise en place : salto autour du centre du corps, chute couchée dans la neige.
     const base = m.seat !== undefined ? m.seat - this.pose.hip * SCALE + 0.1 : m.air ? Math.max(m.z, lift) : lift - this.pose.sink;
+    this.weight(m, base, snap, dt);
+    this.skeleton();
     this.root.position.set(m.x, base, -m.y);
-    if (m.flip) {
-      const c = V(0, this.pose.hip * 0.85 * SCALE, 0);
+    if (flip) {
+      const c = V(0, this.shown.hip * 0.85 * SCALE, 0);
       const before = c.clone().applyQuaternion(q);
-      q.multiply(new THREE.Quaternion().setFromAxisAngle(X, -m.flip * Math.cos(sw)));
+      q.multiply(new THREE.Quaternion().setFromAxisAngle(X, -flip * Math.cos(sw)));
       this.root.position.add(before).sub(c.applyQuaternion(q));
     }
-    if (m.fallen > 0) {
-      const f = Math.min(1, m.fallen);
+    // La chute et le relevé prennent leur temps.
+    if (snap) [this.down, this.downV] = [Math.min(1, m.fallen), 0];
+    else [this.down, this.downV] = spring(this.down, this.downV, Math.min(1, m.fallen), m.fallen > 0 ? 10 : 6.5, 0.85, dt);
+    const f = clamp(this.down, 0, 1.08);
+    if (f > 0.002) {
       q.multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), f * 1.3));
       this.root.position.y += f * 0.2;
     }
     this.shadow.position.set(m.x, spots[4].y + 0.05, -m.y);
     this.shadow.quaternion.setFromUnitVectors(Y, this.normal);
     (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.22 / (1 + Math.max(0, base - spots[4].y) * 0.4);
+  }
+
+  /**
+   * Le corps a du poids : quand la neige monte ou descend sous les skis, les jambes encaissent et
+   * le buste reste calme ; à la réception, il s'enfonce sur les jambes puis remonte.
+   */
+  private weight(m: Motion, base: number, snap: boolean, dt: number): void {
+    const s = Object.assign(this.shown, this.pose);
+    if (snap || m.seat !== undefined || !Number.isFinite(this.lastBase) || Math.abs(base - this.lastBase) > 3) {
+      this.bob = this.bobV = this.push = 0;
+      this.baseV = m.seat !== undefined || snap ? 0 : this.baseV;
+      if (snap) this.lastSpeed = m.speed;
+    } else if (dt > 0) {
+      const v = (base - this.lastBase) / dt;
+      this.bobV -= clamp(v - this.baseV, -7, 7) * 0.62;
+      this.baseV = v;
+      [this.bob, this.bobV] = spring(this.bob, this.bobV, 0, 10.5, 0.55, dt);
+      this.bob = clamp(this.bob, -0.34, 0.07);
+      this.push += (clamp((m.speed - this.lastSpeed) / dt, -9, 9) - this.push) * (1 - Math.exp(-6 * dt));
+      this.lastSpeed = m.speed;
+    }
+    this.lastBase = base;
+    if (m.seat !== undefined) {
+      s.look += 0.35 * drift(this.clock * 0.3, 2);
+      return;
+    }
+    const low = -this.bob;
+    s.hip = clamp(s.hip + this.bob, 0.5, 1.01);
+    s.bend += low * 0.9;
+    s.ly += low * 0.3;
+    s.ry += low * 0.3;
+    s.lx -= Math.max(0, low) * 0.35;
+    s.rx += Math.max(0, low) * 0.35;
+    // L'élan : le corps part vers l'avant quand les skis freinent.
+    s.back += this.push * 0.006;
+    if (m.fallen > 0) return;
+    // Jamais figé : la neige vibre sous les skis, on respire, on passe d'un pied sur l'autre.
+    const t = this.clock;
+    const rough = Math.min(1, m.speed / 14) * (m.air ? 0.35 : 1);
+    const calm = m.air ? 0 : 1 - Math.min(1, m.speed / 1.5);
+    s.hip += rough * 0.008 * drift(t * 6, 1);
+    s.chest += rough * 0.025 * drift(t * 1.4, 3) + calm * 0.05 * Math.sin(t * 0.6);
+    s.twist += (0.02 + rough * 0.03) * drift(t * 0.9, 4);
+    s.bend += calm * 0.02 * Math.sin(t * 1.7);
+    s.look += calm * 0.45 * drift(t * 0.35, 5);
+    if (s.hold < 0.2) {
+      const a = 0.008 + rough * 0.016;
+      s.ly += a * drift(t * 2.2, 6);
+      s.ry += a * drift(t * 2.1, 7);
+      s.lz += a * drift(t * 1.7, 8);
+      s.rz += a * drift(t * 1.9, 9);
+    }
   }
 
   /** La posture qui convient à ce que fait le skieur. `up` : la verticale vue depuis les skis. */
@@ -732,38 +883,52 @@ export class SkierModel {
     }
 
     if (m.air) {
-      Object.assign(p, { hip: 0.78, bend: 0.5, back: 0.06, gap: 0.12, pitch: 0.06 });
-      hands(0.46, 0.2, -0.22);
+      // Un saut a trois temps : on se déplie en quittant la neige, on se ramasse, puis on tend
+      // les jambes vers la réception.
+      const off = 1 - smooth((m.airTime ?? 0.6) / 0.3);
+      const land = 1 - smooth(((m.toLand ?? 1) - 0.06) / 0.34);
+      const tall = Math.max(off, land * 0.85);
+      Object.assign(p, { hip: 0.74 + 0.21 * tall, bend: 0.62 - 0.3 * tall, back: 0.05, gap: 0.115 + 0.03 * land, pitch: 0.07 * (1 - land), lead: 0.05 * drift(this.clock * 0.8, 1) });
+      hands(0.44 - 0.08 * off, 0.2 + 0.2 * off - 0.02 * land, -0.24 - 0.12 * off - 0.14 * land);
       sticks(0.35, -0.45, 0.8);
-      const rot = Math.abs(m.spin) > 0.3;
-      if (rot) {
-        // Vrille : un bras ramené devant, l'autre derrière, le regard vers la réception.
-        const s = Math.sign(m.spin);
-        p.twist = -s * 0.35;
-        p.look = -s * 0.7;
-        Object.assign(p, s > 0 ? { lx: -0.12, lz: -0.34, rx: 0.36, rz: 0.12 } : { rx: 0.12, rz: -0.34, lx: -0.36, lz: 0.12 });
+      const v = m.spinV ?? 0;
+      p.chest = clamp(v * 0.045, -0.24, 0.24);
+      // Vrille : un bras ramené devant, l'autre derrière, le regard vers la réception. On s'ouvre pour l'arrêter.
+      const s = Math.sign(v || m.spin);
+      const turning = (m.spinV === undefined ? Number(Math.abs(m.spin) > 0.3) : smooth(Math.abs(v) / 4.5)) * (1 - land * 0.7);
+      if (turning > 0.02) {
+        const to = (key: keyof Pose, x: number) => (p[key] += (x - p[key]) * turning);
+        to('twist', -s * 0.35);
+        to('look', -s * 0.75);
+        for (const [key, x] of (s > 0 ? [['lx', -0.12], ['lz', -0.34], ['rx', 0.36], ['rz', 0.08]] : [['rx', 0.12], ['rz', -0.34], ['lx', -0.36], ['lz', 0.08]]) as [keyof Pose, number][]) to(key, x);
       }
-      if (Math.abs(m.flip) > 0.3) Object.assign(p, { hip: 0.64, bend: 0.95 });
+      const tuck = (m.flipV === undefined ? Number(Math.abs(m.flip) > 0.3) : smooth(Math.abs(m.flipV) / 3.5)) * (1 - land);
+      p.hip -= (p.hip - 0.62) * tuck;
+      p.bend += (0.98 - p.bend) * tuck;
       if (m.grab) this.grabPose(p, m.grab);
       return p;
     }
 
     // --- Sur la neige ---
-    const lean = clamp(Math.atan(m.turnG * 1.25), -0.98, 0.98) * facing;
+    const lean = clamp(Math.atan(m.turnG * 1.15), -0.86, 0.86) * facing;
     const hard = Math.min(1, Math.abs(m.turnG));
     // Flexion dans la courbe, extension entre deux virages ; plus bas quand ça va vite.
-    let crouch = clamp(0.16 + hard * 0.42 + m.speed / 90, 0, 0.72);
+    let crouch = clamp(0.2 + hard * 0.4 + m.speed / 80, 0, 0.74);
     p.lean = side * 0.9 + lean;
     p.chest = side * 0.95 + lean * 0.38;
     // Buste et regard vers la pente, jambes qui tournent dessous.
     const fall = m.steep > 0.05 && m.speed > 1.5 ? clamp(m.toFall, -1.2, 1.2) : 0;
     p.twist = clamp(-fall * 0.42, -0.5, 0.5) * facing;
     p.look = clamp(-fall * 0.35 - Math.sign(lean) * hard * 0.25, -0.7, 0.7) * facing;
+    // On regarde et on tourne le buste vers le virage avant que les skis y soient.
+    const steer = (m.steer ?? 0) * facing;
+    p.look = clamp(p.look - steer * 0.28, -0.8, 0.8);
+    p.twist = clamp(p.twist - steer * 0.07, -0.55, 0.55);
     p.lead = -Math.sign(lean) * Math.min(0.11, Math.abs(lean) * 0.14);
     p.gap = 0.115 + hard * 0.035;
     p.back = tilt * 0.22 + crouch * 0.1;
     p.bend = 0.26 + crouch * 0.55;
-    hands(0.31, 0.2 - crouch * 0.02, -0.38);
+    hands(0.3, 0.17 - crouch * 0.02, -0.37);
     // Bras extérieur un peu plus bas et plus loin, bras intérieur plus haut : l'équilibre du virage.
     p.ly += lean * 0.07;
     p.ry -= lean * 0.07;
@@ -860,7 +1025,7 @@ export class SkierModel {
 
   /** Construit le squelette de la posture courante et retend les vêtements dessus. */
   private skeleton(): void {
-    const p = this.pose;
+    const p = this.shown;
     const board = this.look.board;
     const seated = this.seated;
     const sideways = board && !seated;
@@ -977,7 +1142,7 @@ export class SkierModel {
         const on = V(board ? p.gx : p.gx < 0 ? p.gx + p.gap : p.gx - p.gap, p.gy, p.gz).applyQuaternion(ski.quaternion).add(ski.position);
         goal.lerp(on, clamp(p.hold, 0, 1));
       }
-      const hint = V(m * 0.75, -0.55, 0.45).applyQuaternion(chestQ);
+      const hint = V(m * 0.5, -0.75, 0.42).applyQuaternion(chestQ);
       const a = solveLimb(from, goal, BODY.upperArm, BODY.foreArm, hint);
       const root = from.clone().lerp(chestAt(0, BODY.shoulder - 0.01, 0), 0.22);
       this.arms[i].fit(
