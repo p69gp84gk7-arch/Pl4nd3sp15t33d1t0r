@@ -10,10 +10,12 @@ import { FUN_ZONES, PISTE_DIFFICULTIES } from '../osm/categories';
 import { SUN_DIR } from './sky';
 import { softDisc } from './skierModel';
 import { painted } from './liftModels';
-import { borderPieces, cellCenter, cellIndex, FOREST, heightAt, kickerHeight, kickerProfile, PISTE, toCell, type Kicker, type World } from './world';
+import { borderPieces, cellCenter, cellIndex, densify, EDGE_MAX, FOREST, heightAt, pisteEdges, toCell, type World } from './world';
 
 /** Cases par côté d'un morceau de relief (pour ne dessiner que ce qui est à l'écran). */
 const CHUNK = 64;
+/** De la neige sombre sous les bords d'un morceau (m) : cache les fentes entre deux finesses. */
+const SKIRT = 14;
 
 /** Couleur d'une piste ou d'un espace ludique. */
 export function pisteColor(kind: string): string {
@@ -34,17 +36,15 @@ const mix = (a: [number, number, number], b: [number, number, number], t: number
   a[2] + (b[2] - a[2]) * t,
 ];
 
-const GROOMED_RGB: [number, number, number] = [253, 254, 255];
-/** Neige non damée, un peu plus grise et bleutée : le bord de la piste se voit. */
+/** Neige non damée, un peu plus grise et bleutée (la neige damée est dessinée par snowMaterial). */
 const POWDER_RGB: [number, number, number] = [242, 246, 252];
 const FOREST_RGB: [number, number, number] = [214, 224, 220];
-const ROCK_RGB: [number, number, number] = [128, 124, 120];
+const ROCK_RGB: [number, number, number] = [126, 122, 118];
 
-/** Image du sol : neige, pistes damées bordées d'un liseré à leur couleur, sous-bois, rochers. */
+/** Image du sol naturel : neige, sous-bois, rochers. Les pistes damées viennent par-dessus (edgeTexture). */
 export function groundTexture(w: World): THREE.DataTexture {
-  const { cols, rows, surf, piste, h, cell } = w;
+  const { cols, rows, surf, h, cell } = w;
   const data = new Uint8Array(cols * rows * 4);
-  // Les pistes sont en neige damée, blanche : elles sont balisées par des jalons (buildPoles).
   // Petites variations de la neige, toujours les mêmes (graine fixe).
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
@@ -52,23 +52,19 @@ export function groundTexture(w: World): THREE.DataTexture {
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
       let col: [number, number, number];
-      if (surf[i] === PISTE && piste[i]) {
-        col = GROOMED_RGB;
-      } else if (surf[i] === FOREST) col = FOREST_RGB;
+      if (surf[i] === FOREST) col = FOREST_RGB;
       else {
         // Pente très raide (plus de 42°) : le rocher apparaît.
         const c1 = Math.min(cols - 1, c + 1);
         const r1 = Math.min(rows - 1, r + 1);
-        const steep = Math.hypot(h[r * cols + c1] - h[i], h[r1 * cols + c] - h[i]) / cell;
+        const steep = Math.hypot(h[r * cols + c1] - h[i], h[r1 * cols + c] - h[i]) / cell / w.relief;
         col = steep > 1.1 ? ROCK_RGB : steep > 0.85 ? mix(POWDER_RGB, ROCK_RGB, (steep - 0.85) / 0.25) : POWDER_RGB;
       }
-      const groomed = surf[i] === PISTE && piste[i] !== 0;
-      const n = rand() * (groomed ? 2 : 12);
+      const n = rand() * 12;
       data[i * 4] = Math.max(0, Math.min(255, col[0] + n));
       data[i * 4 + 1] = Math.max(0, Math.min(255, col[1] + n));
       data[i * 4 + 2] = Math.max(0, Math.min(255, col[2] + n));
-      // Canal alpha : 255 sur la piste damée, 0 ailleurs (le relief s'en sert pour le grain).
-      data[i * 4 + 3] = groomed ? 255 : 0;
+      data[i * 4 + 3] = 255;
     }
   const tex = new THREE.DataTexture(data, cols, rows, THREE.RGBAFormat);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -76,6 +72,20 @@ export function groundTexture(w: World): THREE.DataTexture {
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
   tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * La carte des bords de piste (distance au bord en m, positive sur la piste) : interpolée, elle
+ * donne un bord net et des passages de dameuse qui suivent la piste, même tout près.
+ */
+export function edgeTexture(w: World): THREE.DataTexture {
+  const d = pisteEdges(w);
+  const half = new Uint16Array(d.length);
+  for (let i = 0; i < d.length; i++) half[i] = THREE.DataUtils.toHalfFloat(d[i]);
+  const tex = new THREE.DataTexture(half, w.cols, w.rows, THREE.RedFormat, THREE.HalfFloatType);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
 }
@@ -102,13 +112,6 @@ export function meshHeight(w: World, x: number, y: number, step: number): number
   // Mêmes triangles que buildTerrain : coupés suivant la diagonale (1, 0)–(0, 1).
   if (fx + fy <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fy;
   return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fy);
-}
-
-/** Hauteur de la neige telle qu'elle est dessinée, tremplins compris. */
-export function drawnHeight(w: World, x: number, y: number, step: number): number {
-  let z = meshHeight(w, x, y, step);
-  for (const k of w.kickers) z += kickerHeight(k, x, y);
-  return z;
 }
 
 /** Écart entre deux jalons le long d'une piste (m). */
@@ -206,59 +209,83 @@ export function buildPoles(w: World, step: number, maxPoles = 6000): THREE.Group
   return group;
 }
 
-/** Le relief, découpé en morceaux. `step` : une case sur `step` (2 = un point tous les 8 m). */
-export function buildTerrain(w: World, map: THREE.Texture, step: number): THREE.Group {
-  const group = new THREE.Group();
-  const mat = snowMaterial(map);
+/** Un morceau de relief : `n` cases de côté depuis (c0, r0), un point sur `step`, et sa jupe. */
+function terrainPiece(w: World, c0: number, r0: number, n: number, step: number): THREE.BufferGeometry {
   const { cols, rows, h, cell } = w;
   const at = (c: number, r: number) => h[Math.min(rows - 1, Math.max(0, r)) * cols + Math.min(cols - 1, Math.max(0, c))];
-  const span = CHUNK * step;
-  for (let r0 = 0; r0 < rows - 1; r0 += span)
-    for (let c0 = 0; c0 < cols - 1; c0 += span) {
-      const cs: number[] = [];
-      const rs: number[] = [];
-      for (let c = c0; c < Math.min(cols - 1, c0 + span); c += step) cs.push(c);
-      cs.push(Math.min(cols - 1, c0 + span));
-      for (let r = r0; r < Math.min(rows - 1, r0 + span); r += step) rs.push(r);
-      rs.push(Math.min(rows - 1, r0 + span));
-      const nc = cs.length;
-      const nr = rs.length;
-      const pos = new Float32Array(nc * nr * 3);
-      const nor = new Float32Array(nc * nr * 3);
-      const uv = new Float32Array(nc * nr * 2);
-      let k = 0;
-      for (const r of rs)
-        for (const c of cs) {
-          const [x, y] = cellCenter(w, c, r);
-          pos[k * 3] = x;
-          pos[k * 3 + 1] = at(c, r);
-          pos[k * 3 + 2] = -y;
-          // Normale d'après la pente (est-ouest, nord-sud).
-          const dx = (at(c + 1, r) - at(c - 1, r)) / (2 * cell);
-          const dy = (at(c, r - 1) - at(c, r + 1)) / (2 * cell);
-          const len = Math.hypot(dx, 1, dy);
-          nor[k * 3] = -dx / len;
-          nor[k * 3 + 1] = 1 / len;
-          nor[k * 3 + 2] = dy / len;
-          uv[k * 2] = (c + 0.5) / cols;
-          uv[k * 2 + 1] = (r + 0.5) / rows;
-          k++;
-        }
-      const idx: number[] = [];
-      for (let j = 0; j < nr - 1; j++)
-        for (let i = 0; i < nc - 1; i++) {
-          const a = j * nc + i;
-          idx.push(a, a + nc, a + 1, a + 1, a + nc, a + nc + 1);
-        }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      g.setIndex(idx);
-      g.computeBoundingSphere();
-      const mesh = new THREE.Mesh(g, mat);
-      mesh.receiveShadow = true;
-      group.add(mesh);
+  const ticks = (from: number, size: number) => {
+    const out: number[] = [];
+    const end = Math.min(size - 1, from + n);
+    for (let c = from; c < end; c += step) out.push(c);
+    out.push(end);
+    return out;
+  };
+  const cs = ticks(c0, cols);
+  const rs = ticks(r0, rows);
+  const nc = cs.length;
+  const nr = rs.length;
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const vert = (c: number, r: number, down: number) => {
+    const [x, y] = cellCenter(w, c, r);
+    pos.push(x, at(c, r) - down, -y);
+    // Normale d'après la pente (est-ouest, nord-sud).
+    const dx = (at(c + 1, r) - at(c - 1, r)) / (2 * cell);
+    const dy = (at(c, r - 1) - at(c, r + 1)) / (2 * cell);
+    const len = Math.hypot(dx, 1, dy);
+    nor.push(-dx / len, 1 / len, dy / len);
+    uv.push((c + 0.5) / cols, (r + 0.5) / rows);
+  };
+  for (const r of rs) for (const c of cs) vert(c, r, 0);
+  const idx: number[] = [];
+  for (let j = 0; j < nr - 1; j++)
+    for (let i = 0; i < nc - 1; i++) {
+      const a = j * nc + i;
+      idx.push(a, a + nc, a + 1, a + 1, a + nc, a + nc + 1);
+    }
+  // La jupe, tout autour, dans le sens des aiguilles : ses faces regardent dehors.
+  const rim: [number, number][] = [];
+  for (let i = 0; i < nc - 1; i++) rim.push([i, 0]);
+  for (let j = 0; j < nr - 1; j++) rim.push([nc - 1, j]);
+  for (let i = nc - 1; i > 0; i--) rim.push([i, nr - 1]);
+  for (let j = nr - 1; j > 0; j--) rim.push([0, j]);
+  const first = nc * nr;
+  for (const [i, j] of rim) vert(cs[i], rs[j], SKIRT);
+  rim.forEach(([i, j], k) => {
+    const m = (k + 1) % rim.length;
+    const a = j * nc + i;
+    const b = rim[m][1] * nc + rim[m][0];
+    idx.push(a, b, first + k, b, first + m, first + k);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+/**
+ * Le relief, découpé en morceaux : un point sur `step` cases près du skieur (jusqu'à `reach`
+ * largeurs de morceau), deux puis quatre fois moins de points au loin.
+ */
+export function buildTerrain(w: World, mat: THREE.Material, step: number, reach: number): THREE.Group {
+  const group = new THREE.Group();
+  const wide = CHUNK * w.cell;
+  for (let r0 = 0; r0 < w.rows - 1; r0 += CHUNK)
+    for (let c0 = 0; c0 < w.cols - 1; c0 += CHUNK) {
+      const lod = new THREE.LOD();
+      [1, 2, 4].forEach((k, i) => {
+        const g = terrainPiece(w, c0, r0, CHUNK, step * k);
+        if (!i) lod.position.copy(g.boundingSphere!.center);
+        const mesh = new THREE.Mesh(g, mat);
+        mesh.position.copy(lod.position).negate();
+        mesh.receiveShadow = true;
+        lod.addLevel(mesh, [0, reach, reach * 3][i] * wide);
+      });
+      group.add(lod);
     }
   return group;
 }
@@ -310,56 +337,75 @@ export function snowDetailTexture(size = 256): THREE.DataTexture {
 }
 
 /**
- * La matière du relief : l'image du sol (pistes, sous-bois, rochers) avec, de près, le grain de
- * la neige (bosses douces, paillettes) qui s'efface au loin.
+ * La matière du relief : l'image du sol naturel, et par-dessus la neige damée des pistes, au bord
+ * net : rainures fines du dameur et passages qui suivent la piste, bourrelet au bord. De près, le
+ * grain de la neige et ses paillettes.
  */
-export function snowMaterial(map: THREE.Texture): THREE.MeshLambertMaterial {
+export function snowMaterial(map: THREE.Texture, edges: THREE.Texture): THREE.MeshLambertMaterial {
   const mat = new THREE.MeshLambertMaterial({ map });
+  mat.addEventListener('dispose', () => edges.dispose());
   const detail = (snowDetail ??= snowDetailTexture());
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.detailMap = { value: detail };
+    shader.uniforms.edgeMap = { value: edges };
     shader.uniforms.sunDir = { value: SUN_DIR };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSnowPos;\nvarying vec3 vSnowNormal;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSnowPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvSnowNormal = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D detailMap;\nuniform vec3 sunDir;\nvarying vec3 vSnowPos;\nvarying vec3 vSnowNormal;')
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform sampler2D detailMap;\nuniform highp sampler2D edgeMap;\nuniform vec3 sunDir;\nvarying vec3 vSnowPos;\nvarying vec3 vSnowNormal;',
+      )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         {
-          // alpha 1 : piste damée ; alpha 0 : neige non damée. Entre les deux : le bord.
-          float a = diffuseColor.a;
-          float groomed = smoothstep(0.3, 0.7, a);
-          diffuseColor.a = 1.0;
           float dist = length(vSnowPos - cameraPosition);
-          float near = 1.0 - smoothstep(80.0, 600.0, dist);
           float g = texture2D(detailMap, vSnowPos.xz / 9.0).r * 0.6 + texture2D(detailMap, vSnowPos.xz / 41.0).r * 0.4;
           float bumps = texture2D(detailMap, vSnowPos.xz / 5.0).r;
-          // Hors piste : neige bosselée, un peu bleutée dans les creux.
-          vec3 powder = vec3(0.89, 0.93, 0.99) * (0.86 + bumps * 0.18);
-          // Piste damée : les rainures du dameur, dans le sens de la pente, par bandes de
-          // la largeur d'une fraise (environ 6 m), avec un léger joint entre deux passages.
-          vec2 fall = vSnowNormal.xz;
-          float steep = length(fall);
-          vec2 dir = steep > 1e-4 ? fall / steep : vec2(0.0, 1.0);
-          float across = dot(vSnowPos.xz, vec2(-dir.y, dir.x));
-          float ridges = 0.5 + 0.5 * sin(across * 6.2832 / 0.12);
-          float pass = smoothstep(0.0, 0.25, abs(fract(across / 6.0) - 0.5) * 2.0);
-          float cord = mix(1.0, 0.95 + ridges * 0.05, (1.0 - smoothstep(5.0, 22.0, dist)) * smoothstep(0.02, 0.12, steep));
-          cord *= mix(0.965, 1.0, pass * 0.7 + 0.3 * (1.0 - smoothstep(20.0, 160.0, dist)));
-          vec3 groomedCol = vec3(1.0, 1.0, 1.0) * (0.97 + g * 0.04) * cord;
-          vec3 snow = mix(powder, groomedCol, groomed);
-          // Le bourrelet au bord de la piste : une ligne d'ombre douce là où s'arrête le dameur.
-          float edge = 1.0 - abs(a * 2.0 - 1.0);
-          snow *= mix(vec3(1.0), vec3(0.78, 0.84, 0.94), smoothstep(0.3, 0.85, edge));
-          diffuseColor.rgb *= mix(vec3(1.0), snow, max(near, 0.55));
+          // Distance au bord de la piste (m) : positive sur la neige damée. Le bord est un peu
+          // irrégulier, comme laissé par la lame.
+          float d = texture2D(edgeMap, vMapUv).r;
+          float rim = d + (bumps - 0.5) * 0.5;
+          float soft = max(0.12, fwidth(d) * 0.75);
+          float groomed = smoothstep(-soft, soft, rim);
+          // Hors piste : neige bosselée, bleutée dans les creux, qui se lisse au loin.
+          float near = 1.0 - smoothstep(80.0, 600.0, dist);
+          vec3 powder = diffuseColor.rgb * mix(vec3(1.0), vec3(0.88, 0.925, 0.99) * (0.84 + bumps * 0.24), max(near, 0.6));
+          // Le rocher perce la neige par plaques nettes, avec ses fissures.
+          float bare = 1.0 - smoothstep(0.28, 0.72, diffuseColor.r);
+          float crack = texture2D(detailMap, vec2(vSnowPos.x + vSnowPos.z, vSnowPos.y * 2.2) / 14.0).r;
+          float rock = smoothstep(0.42, 0.56, bare * 0.95 + (g - 0.5) * 1.1 + (crack - 0.5) * 0.7);
+          vec3 stone = vec3(0.4, 0.375, 0.35) * (0.6 + crack * 0.75);
+          powder = mix(mix(powder, vec3(0.8, 0.85, 0.93) * (0.9 + bumps * 0.14), smoothstep(0.1, 0.6, bare)), stone, rock * smoothstep(0.1, 0.3, bare));
+          // Damée : des passages de 5 m le long de la piste, un sur deux un peu plus clair (la
+          // fraise couche la neige dans un sens puis dans l'autre), un cordon entre deux, et les
+          // rainures tous les 14 cm tant que l'œil peut les séparer. Au milieu des très grandes
+          // pistes (loin de tout bord), les passages suivent la pente.
+          vec2 fall = vSnowNormal.xz / max(length(vSnowNormal.xz), 1e-4);
+          float far = step(${(EDGE_MAX - 6).toFixed(1)}, d);
+          float across = mix(d, dot(vSnowPos.xz, vec2(-fall.y, fall.x)), far);
+          float grain = fwidth(across) / 0.14;
+          float ridges = sin(across * 6.2832 / 0.14) * (1.0 - smoothstep(0.18, 0.55, grain));
+          float lane = across / 5.0;
+          float blur = fwidth(lane);
+          float seen = (1.0 - smoothstep(0.15, 0.5, blur)) * (1.0 - smoothstep(45.0, 140.0, dist));
+          float side = smoothstep(-0.04 - blur, 0.04 + blur, sin(lane * 3.14159));
+          float cordon = 1.0 - smoothstep(0.02, 0.05 + blur, abs(fract(lane + 0.5) - 0.5));
+          float wear = 0.975 + g * 0.05;
+          vec3 flat_ = vec3(0.985, 0.99, 1.0) * wear;
+          flat_ *= 1.0 + ridges * 0.055 + (side - 0.5) * 0.05 * seen - cordon * 0.07 * seen;
+          diffuseColor.rgb = mix(powder, flat_, groomed);
+          // Le bourrelet au bord : une crête claire dehors, une ombre fine dedans.
+          float edge = 1.0 - smoothstep(0.0, 1.1 + soft, abs(rim + 0.35));
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.74, 0.81, 0.93), edge * 0.75);
           // Versants au soleil un peu dorés, versants à l'ombre plus bleus : le relief se lit de loin.
           float lit = clamp(dot(normalize(vSnowNormal), sunDir) * 1.3 - 0.1, 0.0, 1.0);
           diffuseColor.rgb *= mix(vec3(0.84, 0.92, 1.07), vec3(1.02, 1.0, 0.975), lit);
           // Paillettes de glace, tout près.
           float glint = texture2D(detailMap, vSnowPos.xz * 1.7 + cameraPosition.xz * 0.013).r;
-          diffuseColor.rgb += smoothstep(0.86, 0.96, glint) * 0.5 * (1.0 - smoothstep(4.0, 26.0, dist)) * lit;
+          diffuseColor.rgb += smoothstep(0.86, 0.96, glint) * 0.4 * (1.0 - smoothstep(4.0, 26.0, dist)) * lit;
         }`,
       );
   };
@@ -367,54 +413,60 @@ export function snowMaterial(map: THREE.Texture): THREE.MeshLambertMaterial {
 }
 
 /**
- * Un sapin de 1 m de haut (mis ensuite à sa vraie hauteur) : tronc, et des étages de branches
- * en cônes un peu irréguliers, verts au cœur, chargés de neige au bout. `far` : une version
- * très simple, pour les forêts au loin.
+ * Un sapin de 1 m de haut (mis ensuite à sa vraie hauteur) : un tronc et des étages de branches
+ * en étoile qui retombent, vert sombre au cœur, chargées de neige au bout. `far` : la même
+ * silhouette avec bien moins de facettes, pour les forêts au loin.
  */
 function firGeometry(far = false): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const trunk = painted(new THREE.CylinderGeometry(0.025, 0.04, 0.3, 6).translate(0, 0.15, 0), '#4a3627');
-  if (!far) parts.push(trunk);
-  const tiers = far ? 3 : 6;
-  const dark = new THREE.Color('#234a37');
-  const mid = new THREE.Color('#33624a');
-  const snow = new THREE.Color('#f3f7fc');
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const col: number[] = [];
+  const dark = new THREE.Color('#1d3f30');
+  const mid = new THREE.Color('#3a6b50');
+  const snow = new THREE.Color('#eef3fa');
+  const noise = (n: number) => Math.abs(Math.sin(n * 12.9898) * 43758.5453) % 1;
+  // `at` : place du point le long de la branche (0 : contre le tronc).
+  const put = (x: number, y: number, z: number, up: number, c: THREE.Color, at = 1) => {
+    pos.push(x * at, y, z * at);
+    const d = Math.hypot(x, z) || 1;
+    const l = Math.hypot(1, up);
+    nor.push(x / d / l, up / l, z / d / l);
+    col.push(c.r, c.g, c.b);
+  };
+  const tiers = far ? 4 : 10;
+  const segs = far ? 8 : 18;
   for (let t = 0; t < tiers; t++) {
     const f = t / (tiers - 1);
-    const r = 0.34 * (1 - f * 0.78);
-    const h = (far ? 0.5 : 0.34) - f * (far ? 0.18 : 0.1);
-    const y = 0.13 + f * (far ? 0.56 : 0.63);
-    const cone = new THREE.ConeGeometry(r, h, far ? 6 : 10, far ? 1 : 2, true).toNonIndexed();
-    cone.translate(0, y + h / 2, 0);
-    const pos = cone.getAttribute('position');
-    const col = new Float32Array(pos.count * 3);
-    const c = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      // Branches qui retombent un peu au bout, et pointes irrégulières.
-      const px = pos.getX(i);
-      const pz = pos.getZ(i);
-      const rr = Math.hypot(px, pz);
-      const wob = 1 + Math.sin(Math.atan2(pz, px) * 4 + t * 1.7) * 0.08;
-      pos.setX(i, px * wob);
-      pos.setZ(i, pz * wob);
-      pos.setY(i, pos.getY(i) - (rr / Math.max(r, 1e-3)) * 0.035);
-    }
-    // Facette par facette : la neige tient par plaques nettes, le vert se voit entre elles.
-    for (let i = 0; i < pos.count; i += 3) {
-      const patch = Math.abs(Math.sin(i * 12.9898 + t * 78.233) * 43758.5453) % 1;
-      const top = t === tiers - 1 && pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2) > (y + h * 0.55) * 3;
-      if (top || patch < (far ? 0.42 : 0.46)) c.copy(snow);
-      else c.copy(dark).lerp(mid, (patch - 0.4) / 0.6);
-      for (let k = 0; k < 3; k++) col.set([c.r, c.g, c.b], (i + k) * 3);
-    }
-    cone.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    cone.deleteAttribute('uv');
-    parts.push(cone);
+    const r = 0.25 * (1 - f) ** 0.85 + 0.035;
+    const h = (far ? 0.42 : 0.24) * (1 - f * 0.45);
+    const top = Math.min(1, 0.12 + f * (1 - 0.12 - h) + h);
+    const turn = t * 1.9;
+    // Une pointe de branche sur deux : longue et basse, puis un creux entre deux branches.
+    const ring = Array.from({ length: segs }, (_, k) => {
+      const tip = k % 2 === 0;
+      const n = noise(t * 31 + k + 1);
+      const rr = r * (tip ? 0.88 + n * 0.24 : 0.6 + n * 0.12);
+      const a = turn + (k / segs) * Math.PI * 2;
+      // Les étages du haut sont plus enneigés ; quelques branches restent vertes.
+      const white = tip ? (n > 0.35 ? 0.45 + n * 0.45 : 0.08) : 0.04 + n * 0.12;
+      return { x: Math.cos(a) * rr, y: top - h * (tip ? 1 : 0.82), z: Math.sin(a) * rr, c: mid.clone().lerp(snow, white) };
+    });
+    const heart = t === tiers - 1 ? snow : dark.clone().lerp(snow, 0.12 + 0.2 * f);
+    ring.forEach((a, k) => {
+      const b = ring[(k + 1) % segs];
+      put((a.x + b.x) / 2, top, (a.z + b.z) / 2, 0.7, heart, 0);
+      put(b.x, b.y, b.z, 0.7, b.c);
+      put(a.x, a.y, a.z, 0.7, a.c);
+    });
   }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  if (far) return g;
+  const trunk = painted(new THREE.CylinderGeometry(0.014, 0.022, 0.3, 6).translate(0, 0.15, 0), '#4a3627');
   trunk.deleteAttribute('uv');
-  const geo = mergeGeometries(parts)!;
-  geo.computeVertexNormals();
-  return geo;
+  return mergeGeometries([g, trunk])!;
 }
 
 /** Les cases sans arbres : sous les remontées, autour des gares et contre les bâtiments. */
@@ -439,6 +491,8 @@ function clearings(w: World): Uint8Array {
     for (const p of [l.pts[0], l.pts[l.pts.length - 1]]) clear(p[0], p[1], 26);
   }
   for (const b of w.buildings) for (const [x, y] of b.ring) clear(x, y, 5);
+  for (const f of w.fences) for (const [x, y] of densify(f.pts, 4, true)) clear(x, y, 3);
+  for (const p of w.signs) clear(p.x, p.y, 5);
   return free;
 }
 
@@ -459,7 +513,8 @@ export function buildTrees(w: World, max: number, shadows = true): THREE.Group {
   while (count() > max) stride++;
   const geom = firGeometry();
   const simple = firGeometry(true);
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  // Des deux côtés : on voit le dessous des branches quand on skie sous les arbres.
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   let seed = 11;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const REGION = 80;
@@ -730,7 +785,7 @@ export class SkiTracks {
     const lanes = board ? [[-0.14, 0.14]] : [[-0.16, -0.08], [0.08, 0.16]];
     const idx: number[] = [];
     this.pts.forEach((p, i) => {
-      const z = drawnHeight(w, p.x, p.y, step) + 0.012;
+      const z = meshHeight(w, p.x, p.y, step) + 0.012;
       lanes.forEach(([a, b], l) => {
         const k = (i * 2 + l) * 2;
         this.pos.set([p.x + p.hx * (a - p.wide), z, -(p.y + p.hy * (a - p.wide))], k * 3);
@@ -744,76 +799,4 @@ export class SkiTracks {
     this.geo.setIndex(idx);
     this.geo.getAttribute('position').needsUpdate = true;
   }
-}
-
-/** Les tremplins : une rampe de neige damée, ses flancs, un filet bleu au bout et deux fanions. */
-export function buildKickers(w: World, step: number): THREE.Group {
-  const group = new THREE.Group();
-  if (!w.kickers.length) return group;
-  const snow = new THREE.MeshLambertMaterial({ color: '#dbe8fa', side: THREE.DoubleSide });
-  const line = new THREE.MeshBasicMaterial({ color: '#1f6fd1' });
-  const flagMat = new THREE.MeshLambertMaterial({ color: '#ff6a00', side: THREE.DoubleSide });
-  const at = (k: Kicker, u: number, v: number): [number, number] => [k.x + Math.sin(k.dir) * u + Math.cos(k.dir) * v, k.y + Math.cos(k.dir) * u - Math.sin(k.dir) * v];
-  for (const k of w.kickers) {
-    const N = 14;
-    const M = 6;
-    const pos: number[] = [];
-    const idx: number[] = [];
-    const vert = (u: number, v: number, top: boolean) => {
-      const [x, y] = at(k, u, v);
-      const base = meshHeight(w, x, y, step);
-      pos.push(x, base + (top ? kickerProfile(k, u) : -0.4), -y);
-      return pos.length / 3 - 1;
-    };
-    const quad = (a: number, b: number, c: number, d: number) => idx.push(a, b, c, a, c, d);
-    const half = k.width / 2;
-    for (let i = 0; i < N; i++) {
-      const u0 = (i / N) * k.length;
-      const u1 = ((i + 1) / N) * k.length;
-      for (let j = 0; j < M; j++) {
-        const v0 = -half + (j / M) * k.width;
-        const v1 = -half + ((j + 1) / M) * k.width;
-        quad(vert(u0, v0, true), vert(u0, v1, true), vert(u1, v1, true), vert(u1, v0, true));
-      }
-      for (const v of [-half, half]) quad(vert(u0, v, false), vert(u0, v, true), vert(u1, v, true), vert(u1, v, false));
-    }
-    quad(vert(k.length, -half, false), vert(k.length, -half, true), vert(k.length, half, true), vert(k.length, half, false));
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    const ramp = new THREE.Mesh(g, snow);
-    ramp.castShadow = ramp.receiveShadow = true;
-    group.add(ramp);
-    // Filet bleu au bout (pour voir la fin du tremplin), et un fanion de chaque côté.
-    for (const u of [k.length - 0.12, k.length - 1.2]) {
-      const pts: THREE.Vector3[] = [];
-      for (let j = 0; j <= 8; j++) {
-        const [x, y] = at(k, u, -half + (j / 8) * k.width);
-        pts.push(new THREE.Vector3(x, meshHeight(w, x, y, step) + kickerProfile(k, u) + 0.02, -y));
-      }
-      group.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 10, 0.05, 5), line));
-    }
-    // Les bords de la rampe et deux guides, tracés en bleu comme dans un snowpark.
-    for (const v of [-half, -half / 3, half / 3, half]) {
-      const pts: THREE.Vector3[] = [];
-      for (let j = 0; j <= 8; j++) {
-        const u = (j / 8) * (k.length - 0.1);
-        const [x, y] = at(k, u, v);
-        pts.push(new THREE.Vector3(x, meshHeight(w, x, y, step) + kickerProfile(k, u) + 0.02, -y));
-      }
-      group.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, Math.abs(v) === half ? 0.06 : 0.03, 5), line));
-    }
-    for (const v of [-half - 0.4, half + 0.4]) {
-      const [x, y] = at(k, k.length, v);
-      const z = meshHeight(w, x, y, step);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 3.4, 6), flagMat);
-      pole.position.set(x, z + 1.7, -y);
-      const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.5), flagMat);
-      flag.position.set(x, z + 3.1, -y);
-      flag.rotation.y = -k.dir + (v < 0 ? 0.3 : -0.3);
-      group.add(pole, flag);
-    }
-  }
-  return group;
 }

@@ -29,8 +29,8 @@ export interface SkierLook {
 
 export const DEFAULT_LOOK: SkierLook = { board: false, jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' };
 
-/** Agrandissement de tout le personnage : un grand skieur. */
-const SCALE = 1.07;
+/** Échelle de tout le personnage : un skieur de taille moyenne (1,70 m environ, casque compris). */
+const SCALE = 0.92;
 
 /** Mesures du squelette, avant agrandissement (m). */
 export const BODY = {
@@ -234,7 +234,7 @@ function skiGeometry(o: { front: number; back: number; tip: number; waist: numbe
     const q = rows[i + 1];
     const u = i / N;
     // Dessin du dessus : bouts foncés et un filet au milieu.
-    const face = u < 0.14 || u > 0.9 || (u > 0.2 && u < 0.235) ? deep : main;
+    const face = u < 0.14 || u > 0.86 || (u > 0.2 && u < 0.235) || (u > 0.765 && u < 0.8) ? deep : main;
     const s = 0.22;
     for (const [l, r, k] of [
       [-1, -s, face],
@@ -554,7 +554,7 @@ export class SkierModel {
     } else
       for (let k = 0; k < 2; k++) {
         const g = new THREE.Group();
-        g.add(new THREE.Mesh(skiGeometry({ front: 0.98, back: 0.76, tip: 0.062, waist: 0.037, tail: 0.055, tipRise: 0.1, tailRise: 0.022, color: look.skis, dark: deep }), glide));
+        g.add(new THREE.Mesh(skiGeometry({ front: 0.93, back: 0.85, tip: 0.066, waist: 0.045, tail: 0.063, tipRise: 0.13, tailRise: 0.12, color: look.skis, dark: deep }), glide));
         g.add(
           new THREE.Mesh(
             mergeGeometries([
@@ -625,6 +625,12 @@ export class SkierModel {
   /** La tache d'ombre au sol (à ajouter à la scène). */
   get ground(): THREE.Object3D {
     return this.shadow;
+  }
+
+  /** Où sont ses yeux (repère three.js), pour la caméra « Yeux du skieur ». */
+  eyes(out: THREE.Vector3): THREE.Vector3 {
+    this.root.updateMatrixWorld();
+    return this.head.getWorldPosition(out);
   }
 
   /** Assis (sur un télésiège) ou debout : la posture change d'un coup. */

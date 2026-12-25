@@ -3612,11 +3612,6 @@ body.mode-game #map {
   width: 74px;
   height: 74px;
 }
-.game-pad.kicker {
-  width: 74px;
-  height: 74px;
-  background: rgba(214, 232, 255, 0.72);
-}
 .game-pad.on {
   background: rgba(31, 111, 209, 0.75);
   color: #fff;
@@ -3890,6 +3885,33 @@ body.mode-game #map {
 .game-seg button.on {
   background: var(--accent);
   color: #fff;
+}
+.game-pause .game-actions button {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.game-pause .game-actions button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.game-settings .game-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin: 0;
+}
+.game-settings .game-seg button {
+  padding: 9px 13px;
+}
+.game-settings .hint {
+  margin: 4px 0 0;
 }
 .game-swatch-row {
   display: flex;

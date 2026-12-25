@@ -133,7 +133,7 @@ export function challenges(w: World, src: GameSource): Challenge[] {
     if (prev && prev.drop >= zHi - zLo) continue;
     const length = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], zHi - zLo) * 1.25;
     const at = (v: number) => Math.round(length / v);
-    out.set(key, { key, name: p.name, kind: p.kind, start: hi, finish: lo, drop: zHi - zLo, medals: [at(15), at(11.5), at(8.5)] });
+    out.set(key, { key, name: p.name, kind: p.kind, start: hi, finish: lo, drop: (zHi - zLo) / w.relief, medals: [at(15), at(11.5), at(8.5)] });
   }
   return [...out.values()].sort((a, b) => b.drop - a.drop);
 }

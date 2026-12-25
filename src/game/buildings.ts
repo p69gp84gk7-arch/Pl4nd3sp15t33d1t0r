@@ -6,7 +6,8 @@
  * bardée de métal. Tous les toits portent leur neige.
  */
 import * as THREE from 'three';
-import { GRAND_HOTEL, heightAt, type World } from './world';
+import { meshHeight } from './scene';
+import { densify, GRAND_HOTEL, heightAt, type World } from './world';
 
 type P2 = [number, number];
 type P3 = [number, number, number];
@@ -157,20 +158,49 @@ interface WallLook {
   balcony?: string;
 }
 
-export function buildBuildings(w: World): THREE.Group {
+/** Profondeur des murs sous la neige (m) : même vus de loin, où le relief est simplifié. */
+const BURIED = 4;
+/** Neige du talus, un peu plus sombre que celle des toits : elle se fond dans le sol. */
+const BANK = '#dfe6f2';
+
+/**
+ * La neige poussée contre les murs : un petit talus qui part du sol et monte sur le mur, tout
+ * autour. Le bâtiment est posé dans la neige, sans jour dessous.
+ */
+function snowBank(w: World, f: Faces, ring: P2[], step: number): void {
+  const outer = inset(ring, -0.9);
+  if (!outer) return;
+  ring.forEach((a, i) => {
+    const j = (i + 1) % ring.length;
+    const n = Math.max(1, Math.ceil(Math.hypot(ring[j][0] - a[0], ring[j][1] - a[1]) / 2));
+    const at = (from: P2, to: P2, t: number, up: number): P3 => {
+      const x = from[0] + (to[0] - from[0]) * t;
+      const y = from[1] + (to[1] - from[1]) * t;
+      return [x, y, meshHeight(w, x, y, step) + up];
+    };
+    for (let k = 0; k < n; k++) {
+      const [t0, t1] = [k / n, (k + 1) / n];
+      f.quad(at(outer[i], outer[j], t0, -0.12), at(outer[i], outer[j], t1, -0.12), at(a, ring[j], t1, 0.42), at(a, ring[j], t0, 0.42), BANK);
+    }
+  });
+}
+
+export function buildBuildings(w: World, step: number): THREE.Group {
   const group = new THREE.Group();
   const f = new Faces();
   for (const b of w.buildings) {
     const ring = clean(b.ring);
     if (ring.length < 3) continue;
     const style = buildingStyle(b);
-    const grounds = ring.map(([x, y]) => heightAt(w, x, y));
-    const low = Math.min(...grounds) - 0.8;
+    // Le sol tout le long des murs, tel qu'il est dessiné : pas seulement aux angles.
+    const grounds = densify(ring, 2).map(([x, y]) => meshHeight(w, x, y, step));
+    const low = Math.min(...grounds) - BURIED;
     const ground = grounds.reduce((a, z) => a + z, 0) / grounds.length;
     const seed = Math.abs(Math.round(ring[0][0] * 7 + ring[0][1] * 13));
     const bx = tightBox(ring);
     const square = areaOf(ring) / Math.max(1, 4 * bx.hl * bx.hw);
 
+    snowBank(w, f, ring, step);
     if (style === 'hotel') {
       hotel(w, f, ring, low, ground, b.height);
       continue;
