@@ -36,18 +36,21 @@ import {
   buildPoles,
   SkiTracks,
   buildCannons,
-  buildKickers,
   buildTerrain,
   buildTrees,
-  drawnHeight,
+  edgeTexture,
   groundTexture,
+  meshHeight,
   normalAt,
   pisteColor,
   pisteLabel,
+  snowMaterial,
   SnowSpray,
 } from './scene';
 import { DEFAULT_LOOK, SkierModel, type SkierLook } from './skierModel';
 import { buildBuildings } from './buildings';
+import { buildFences, buildSigns, crosses, fenceSegments, type FenceSegment } from './planDetails';
+import { CAMERAS, loadSettings, QUALITIES, saveSettings, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
 import { buildLifts, LiftCarriers, SEAT_DROP } from './liftModels';
 import { HAZE, makeSky, SUN_DIR } from './sky';
 import { loadWorldTerrain } from './terrainLoad';
@@ -60,15 +63,16 @@ import {
   emptyWorld,
   FOREST,
   Frame,
+  groomRelief,
   groundOf,
   heightAt,
-  kickerHeight,
   landingSpot,
-  makeKicker,
   outsideRing,
   paintWorld,
   pisteAt,
   playBbox,
+  setRelief,
+  trueAltitude,
   worldBbox,
   type Departure,
   type GameSource,
@@ -104,7 +108,7 @@ function loadLook(): SkierLook {
   }
 }
 
-type MenuTab = 'departs' | 'defis' | 'decouverte' | 'tenue';
+type MenuTab = 'departs' | 'defis' | 'decouverte' | 'tenue' | 'reglages';
 
 /** Une descente en cours (pour le bilan en bas de la piste). */
 interface Run {
@@ -128,12 +132,8 @@ const KEYS = {
 };
 /** Touches directes des grabs (1 à 5, dans l'ordre de GRABS). */
 const GRAB_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'];
-/** Pas du relief dessiné (cases) : plus large sur tablette et téléphone. */
-const meshStep = () => (coarse() ? 3 : 2);
 /** Enfoncement des skis dans la neige non damée (m). */
-const POWDER_SINK = 0.09;
-/** Tremplins posés par le joueur gardés à la fois. */
-const MY_KICKERS = 6;
+const POWDER_SINK = 0.06;
 
 /** Un grand drapeau d'arrivée (mât et banderole), visible de loin. */
 function makeFlag(): THREE.Group {
@@ -201,7 +201,6 @@ export class GameView {
   /** Drapeau d'arrivée du défi en cours. */
   private flag = makeFlag();
   private spray = new SnowSpray();
-  /** La neige que crachent les canons proches. */
   /** Ce qu'on peut percuter : canons, pylônes (x, y, rayon). */
   private obstacles: [number, number, number][] = [];
 
@@ -217,9 +216,11 @@ export class GameView {
   private jumpHeld = false;
   /** Série de figures enchaînées : nombre, et temps restant pour continuer (s). */
   private combo = { n: 0, left: 0 };
-  /** Les tremplins du plan (snowparks) viennent en premier, puis ceux du joueur. */
-  private parkKickers = 0;
-  private kickerGroup = new THREE.Group();
+  /** Filets et barrières du plan, qu'on ne traverse pas. */
+  private fences: FenceSegment[] = [];
+  private settings: GameSettings = loadSettings(coarse());
+  /** Le relief tel que l'IGN le donne, avant le damage et l'accentuation des pentes. */
+  private raw?: Float32Array;
   private trickEl = el('div', { class: 'game-trick' });
   private raf = 0;
   private last = 0;
@@ -242,7 +243,7 @@ export class GameView {
     private root: HTMLElement,
     private opts: GameOptions,
   ) {
-    this.scene.add(this.decor, this.model.root, this.model.ground, this.flag, this.spray.points, this.tracks.mesh, this.kickerGroup);
+    this.scene.add(this.decor, this.model.root, this.model.ground, this.flag, this.spray.points, this.tracks.mesh);
     this.flag.visible = false;
     this.root.replaceChildren(this.stage, this.hud, this.mini, this.pads, el('div', { class: 'game-board-row' }, this.boardBtn, this.skipBtn), this.toastEl, this.menu);
     this.toastEl.hidden = true;
@@ -270,7 +271,7 @@ export class GameView {
     window.addEventListener('keyup', (e) => this.onKey(e, false));
     window.addEventListener('blur', () => this.keys.clear());
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.playing) this.openMenu();
+      if (document.hidden && this.playing && !this.paused) this.openPause();
     });
   }
 
@@ -287,7 +288,7 @@ export class GameView {
     if (!on) {
       cancelAnimationFrame(this.raf);
       this.keys.clear();
-      if (this.playing) this.openMenu();
+      if (this.playing) this.openPause();
       return;
     }
     if (this.stale && !this.building) void this.build();
@@ -322,20 +323,36 @@ export class GameView {
           this.showLoading('Préparation du domaine…');
           w = emptyWorld(frame, bbox, cellSize(bbox, coarse() ? 900 : 1100));
           await loadWorldTerrain(w, this.say, this.abort.signal);
+          this.raw = w.h.slice();
           this.builtFor = key;
           this.playing = false;
           this.skier = undefined;
         }
         this.say('Pistes, forêts et remontées…');
         await new Promise((r) => setTimeout(r, 0));
+        // On repart du relief de l'IGN : pistes damées, gares à plat, puis pentes accentuées.
+        if (this.raw) w.h.set(this.raw);
+        w.relief = 1;
         paintWorld(w, src);
+        groomRelief(w);
+        setRelief(w, SLOPES[this.settings.slopes].relief);
+        this.mapImage = this.baseCanvas = undefined;
         this.world = w;
         this.deps = departures(w, src);
         this.zones = src.pistes.filter((p) => p.areas.length).length;
         this.loadProgress(w, src);
         this.makeScene(w);
-        if (this.skier && !groundOf(w).inside(this.skier.x, this.skier.y)) this.skier = undefined;
-        this.openMenu();
+        if (this.skier && !groundOf(w).inside(this.skier.x, this.skier.y)) {
+          this.skier = undefined;
+          this.playing = false;
+        }
+        if (this.skier) {
+          this.skier = { ...this.skier, z: heightAt(w, this.skier.x, this.skier.y), vz: 0, air: false };
+          this.tracks.clear();
+          this.placeCamera(true);
+        }
+        if (this.playing && this.skier) this.openPause();
+        else this.openMenu();
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         this.showLoading(`Le jeu n’a pas pu se préparer : ${err instanceof Error ? err.message : String(err)}`);
@@ -348,10 +365,15 @@ export class GameView {
     if (this.stale && this.active) void this.build();
   }
 
+  /** Les réglages de finesse choisis. */
+  private get fine(): (typeof QUALITIES)[keyof typeof QUALITIES] {
+    return QUALITIES[this.settings.quality];
+  }
+
   private makeScene(w: World): void {
+    const fine = this.fine;
     if (!this.renderer) {
-      const r = new THREE.WebGLRenderer({ antialias: !coarse(), powerPreference: 'high-performance' });
-      r.setPixelRatio(Math.min(devicePixelRatio || 1, coarse() ? 1.5 : 2));
+      const r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       r.outputColorSpace = THREE.SRGBColorSpace;
       // Rendu plus naturel : neige blanche sans être brûlée, ombres douces portées par le soleil.
       r.toneMapping = THREE.NeutralToneMapping;
@@ -363,6 +385,8 @@ export class GameView {
       this.renderer = r;
       this.setupSky();
     }
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, fine.ratio));
+    this.setShadows();
     for (const o of [...this.decor.children]) {
       this.decor.remove(o);
       o.traverse((m) => {
@@ -386,17 +410,19 @@ export class GameView {
       ...w.cannons.map((c): [number, number, number] => [c.x, c.y, c.kind === 'snow_lance' ? 0.6 : 0.7]),
       ...this.lines.flatMap((l) => l.pylons.map((i): [number, number, number] => [l.pts[i][0], l.pts[i][1], l.type === 'tbar' ? 0.35 : 0.6])),
     ];
+    this.obstacles.push(...w.signs.map((s): [number, number, number] => [s.x, s.y, 1]));
+    this.fences = fenceSegments(w);
     this.decor.add(
-      buildTerrain(w, tex, meshStep()),
-      buildTrees(w, coarse() ? 18000 : 50000, !coarse()),
-      buildLifts(w, this.lines),
-      buildBuildings(w),
-      (this.poles = buildPoles(w, meshStep(), coarse() ? 4000 : 9000)),
+      buildTerrain(w, snowMaterial(tex, edgeTexture(w)), fine.step, fine.reach),
+      buildTrees(w, fine.trees, fine.treeShadow),
+      buildLifts(w, this.lines, fine.step),
+      buildBuildings(w, fine.step),
+      buildFences(w, fine.step),
+      buildSigns(w, fine.step),
+      (this.poles = buildPoles(w, fine.step, fine.poles)),
       cannons,
       this.carriers.group,
     );
-    this.parkKickers = w.kickers.length;
-    this.drawKickers(w);
     this.resize();
   }
 
@@ -411,18 +437,23 @@ export class GameView {
     sun.position.copy(SUN_DIR);
     // Ombres portées autour du skieur (la zone d'ombre le suit).
     sun.castShadow = true;
-    const size = coarse() ? 1024 : 2048;
-    sun.shadow.mapSize.set(size, size);
-    const cam = sun.shadow.camera;
-    cam.left = -45;
-    cam.right = 45;
-    cam.top = 45;
-    cam.bottom = -45;
-    cam.near = 10;
-    cam.far = 600;
+    sun.shadow.camera.near = 10;
+    sun.shadow.camera.far = 600;
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.04;
     this.scene.add(sun, sun.target);
+  }
+
+  /** Finesse et étendue des ombres, selon le réglage. */
+  private setShadows(): void {
+    const { shadow: size, area } = this.fine;
+    const sh = this.sun.shadow;
+    if (sh.mapSize.x === size && sh.camera.right === area) return;
+    sh.mapSize.set(size, size);
+    sh.map?.dispose();
+    sh.map = null;
+    Object.assign(sh.camera, { left: -area, right: area, top: area, bottom: -area });
+    sh.camera.updateProjectionMatrix();
   }
 
   private resize(): void {
@@ -461,6 +492,7 @@ export class GameView {
       ['defis', 'Défis'],
       ['decouverte', 'Découverte'],
       ['tenue', 'Équipement'],
+      ['reglages', 'Réglages'],
     ] as const) {
       const b = el('button', { type: 'button', role: 'tab', class: id === this.menuTab ? 'on' : '' }, label);
       b.addEventListener('click', () => {
@@ -480,7 +512,9 @@ export class GameView {
           ? this.discoveryTab()
           : this.menuTab === 'tenue'
             ? this.gearTab()
-            : this.departuresTab();
+            : this.menuTab === 'reglages'
+              ? this.settingsPanel(() => this.openMenu())
+              : this.departuresTab();
     this.menu.replaceChildren(
       el(
         'div',
@@ -491,6 +525,83 @@ export class GameView {
         body,
       ),
     );
+  }
+
+  /** Le menu pause : reprendre, recommencer, changer de départ, et tous les réglages. */
+  private openPause(): void {
+    this.paused = true;
+    this.keys.clear();
+    this.hud.hidden = false;
+    this.mini.hidden = true;
+    this.pads.hidden = true;
+    this.menu.hidden = false;
+    this.saveProgress();
+    const act = (glyph: Parameters<typeof icon>[0], label: string, run: () => void, cls = '') => {
+      const b = el('button', { type: 'button', class: cls }, icon(glyph), label);
+      b.addEventListener('click', run);
+      return b;
+    };
+    const card = el(
+      'div',
+      { class: 'game-card game-pause' },
+      el('h2', {}, icon('pause', 22), 'Pause'),
+      el(
+        'div',
+        { class: 'game-actions' },
+        act('play', 'Continuer', () => this.resume(), 'primary'),
+        act('rotate-ccw', 'Recommencer', () => this.start && this.go(this.start)),
+        act('menu', 'Changer de départ', () => this.openMenu()),
+      ),
+      this.settingsPanel(() => this.openPause()),
+    );
+    const top = this.menu.querySelector('.game-pause')?.scrollTop ?? 0;
+    this.menu.replaceChildren(card);
+    card.scrollTop = top;
+  }
+
+  /** Caméra et réglages (menu pause et onglet Réglages). `redraw` : rouvre le même écran. */
+  private settingsPanel(redraw: () => void): HTMLElement {
+    const seg = <T extends string>(list: Record<T, { label: string }>, value: T, pick: (id: T) => void) =>
+      el(
+        'div',
+        { class: 'game-seg' },
+        ...(Object.keys(list) as T[]).map((id) => {
+          const b = el('button', { type: 'button', class: id === value ? 'on' : '', 'aria-pressed': String(id === value) }, list[id].label);
+          b.addEventListener('click', () => id !== value && pick(id));
+          return b;
+        }),
+      );
+    const s = this.settings;
+    const set = (change: Partial<GameSettings>, rebuild = false) => {
+      this.settings = { ...this.settings, ...change };
+      saveSettings(this.settings);
+      if (rebuild) this.invalidate();
+      else {
+        if (this.playing && this.skier && !this.ride) this.placeCamera(true);
+        redraw();
+      }
+    };
+    const row = (title: string, control: HTMLElement, hint = '') => el('div', { class: 'game-set' }, el('h3', {}, title), control, hint ? el('p', { class: 'hint' }, hint) : '');
+    const yesNo = { on: { label: 'Affiché' }, off: { label: 'Caché' } };
+    return el(
+      'div',
+      { class: 'game-settings' },
+      row('Caméra', seg(CAMERAS, s.camera, (camera) => set({ camera })), coarse() ? 'Le bouton caméra, en haut de l’écran, la change aussi en skiant.' : 'La touche C la change aussi en skiant.'),
+      row('Virages', seg(TURNS, s.turns, (turns) => set({ turns }))),
+      row('Pentes', seg(SLOPES, s.slopes, (slopes) => set({ slopes }, true)), 'Les altitudes affichées restent les vraies.'),
+      row('Finesse du dessin', seg(QUALITIES, s.quality, (quality) => set({ quality }, true)), 'Si le jeu saccade ou si l’appareil chauffe, choisissez une finesse plus basse.'),
+      row('Petit plan des pistes', seg(yesNo, s.map ? 'on' : 'off', (v) => set({ map: v === 'on' }))),
+    );
+  }
+
+  /** Caméra suivante (touche C, bouton caméra). */
+  private nextCamera(): void {
+    const ids = Object.keys(CAMERAS) as CameraId[];
+    const camera = ids[(ids.indexOf(this.settings.camera) + 1) % ids.length];
+    this.settings = { ...this.settings, camera };
+    saveSettings(this.settings);
+    if (!this.ride) this.placeCamera(true);
+    this.toast(`Caméra : ${CAMERAS[camera].label.toLowerCase()}`);
   }
 
   private departuresTab(): HTMLElement {
@@ -511,8 +622,8 @@ export class GameView {
     const lifts = list('lift');
     const pistes = list('piste');
     const help = coarse()
-      ? 'À gauche : tourner. À droite : accélérer, freiner, et sauter (tenir pour s’élancer, lâcher pour sauter). « Tremplin » en pose un devant vous. En l’air : Gauche / Droite pour tourner sur soi, Accélérer / Freiner pour les saltos (les deux ensemble : un cork), et Sauter pour attraper ses skis (avec une direction pour changer de grab). Au départ d’une remontée, touchez « Monter ».'
-      : 'Flèches ← → (ou Q / D) pour tourner, ↑ (ou Z) pour accélérer (pousser, puis se mettre en boule), ↓ (ou S) pour freiner, Espace pour sauter (tenir pour s’élancer, lâcher pour sauter). T pose un tremplin devant vous. E pour prendre une remontée, Échap pour ce menu. Une manette marche aussi.';
+      ? 'À gauche : tourner. À droite : accélérer, freiner, et sauter (tenir pour s’élancer, lâcher pour sauter). Le bouton pause ouvre les réglages et le choix de la caméra. En l’air : Gauche / Droite pour tourner sur soi, Accélérer / Freiner pour les saltos (les deux ensemble : un cork), et Sauter pour attraper ses skis (avec une direction pour changer de grab). Au départ d’une remontée, touchez « Monter ».'
+      : 'Flèches ← → (ou Q / D) pour tourner, ↑ (ou Z) pour accélérer (pousser, puis se mettre en boule), ↓ (ou S) pour freiner, Espace pour sauter (tenir pour s’élancer, lâcher pour sauter). E pour prendre une remontée, C pour changer de caméra, Échap pour la pause et les réglages. Une manette marche aussi.';
     return el(
       'div',
       {},
@@ -561,7 +672,7 @@ export class GameView {
         row('Switch', 'un 180 (ou 540) fait continuer en marche arrière ; repartir d’un saut ainsi rapporte plus'),
         row('Série', `une nouvelle figure dans les ${COMBO_TIME} secondes multiplie les points (jusqu’à 4 fois)`),
       ),
-      el('p', { class: 'hint' }, 'Lâchez tout avant la réception : le skieur finit de s’aligner. Les snowparks du plan ont leurs tremplins.'),
+      el('p', { class: 'hint' }, 'Lâchez tout avant la réception : le skieur finit de s’aligner.'),
     );
   }
 
@@ -594,7 +705,7 @@ export class GameView {
       const x = w.west + (px / scale) * w.cell;
       const y = w.north - (py / scale) * w.cell;
       if (!groundOf(w).inside(x, y)) return;
-      this.go({ label: 'Ski libre', type: 'piste', kind: '', x, y, alt: heightAt(w, x, y) });
+      this.go({ label: 'Ski libre', type: 'piste', kind: '', x, y, alt: trueAltitude(w, heightAt(w, x, y)) });
     });
     return canvas;
   }
@@ -688,9 +799,9 @@ export class GameView {
       c.height = Math.round(cssH * ratio);
     }
     const ctx = c.getContext('2d');
-    if (!ctx || !this.mapImage) return;
+    if (!ctx) return;
     const base = this.mapBase(w);
-    const { scale } = this.mapImage;
+    const { scale } = this.mapImage!;
     const W = c.width;
     const H = c.height;
     ctx.fillStyle = '#e9eef5';
@@ -899,18 +1010,20 @@ export class GameView {
     if (!this.skier) return;
     this.menu.hidden = true;
     this.hud.hidden = false;
-    this.mini.hidden = this.hud.hidden;
+    this.mini.hidden = !this.settings.map;
     this.pads.hidden = !coarse() || !!this.ride;
     this.paused = false;
     this.last = performance.now();
   }
 
   private hudButtons(): HTMLElement {
-    const menu = el('button', { type: 'button', title: 'Choisir un autre départ (Échap)' }, icon('menu'), 'Départs');
-    menu.addEventListener('click', () => this.openMenu());
-    const again = el('button', { type: 'button', title: 'Repartir du même départ (R)' }, icon('rotate-ccw'));
+    const pause = el('button', { type: 'button', title: 'Pause, caméra et réglages (Échap)' }, icon('pause'), 'Pause');
+    pause.addEventListener('click', () => this.openPause());
+    const cam = el('button', { type: 'button', title: 'Changer de caméra (C)', 'aria-label': 'Changer de caméra' }, icon('camera'));
+    cam.addEventListener('click', () => !this.paused && this.nextCamera());
+    const again = el('button', { type: 'button', title: 'Repartir du même départ (R)', 'aria-label': 'Repartir du même départ' }, icon('rotate-ccw'));
     again.addEventListener('click', () => this.start && this.go(this.start));
-    return el('div', { class: 'game-hud-buttons' }, again, menu);
+    return el('div', { class: 'game-hud-buttons' }, cam, again, pause);
   }
 
   private buildPads(): void {
@@ -929,12 +1042,6 @@ export class GameView {
       b.addEventListener('contextmenu', (e) => e.preventDefault());
       return b;
     };
-    const kicker = el('button', { type: 'button', class: 'game-pad kicker', 'aria-label': 'Poser un tremplin' }, icon('trending-up', 24), el('span', {}, 'Tremplin'));
-    kicker.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.placeKicker();
-    });
-    kicker.addEventListener('contextmenu', (e) => e.preventDefault());
     // Pouce gauche : tourner ; pouce droit : accélérer, freiner, sauter.
     this.pads.append(
       el('div', { class: 'game-pad-group' }, pad('left', 'Gauche', 'chevron-left', 'left'), pad('right', 'Droite', 'chevron-right', 'right')),
@@ -942,7 +1049,7 @@ export class GameView {
         'div',
         { class: 'game-pad-group' },
         el('div', { class: 'game-pad-mid' }, pad('push', 'Accélérer', 'chevrons-up', 'push'), pad('brake', 'Freiner', 'chevron-down', 'brake')),
-        el('div', { class: 'game-pad-mid' }, kicker, pad('jump', 'Sauter', 'arrow-big-up', 'jump')),
+        pad('jump', 'Sauter', 'arrow-big-up', 'jump'),
       ),
     );
   }
@@ -952,8 +1059,9 @@ export class GameView {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
     if (down && e.code === 'Escape') {
+      if (!this.playing) return;
       if (this.paused) this.resume();
-      else this.openMenu();
+      else this.openPause();
       return;
     }
     if (down && e.code === 'KeyR' && this.start && this.playing) {
@@ -966,9 +1074,8 @@ export class GameView {
       else this.board();
       return;
     }
-    if (down && !e.repeat && e.code === 'KeyT' && !this.paused) {
-      e.preventDefault();
-      this.placeKicker();
+    if (down && !e.repeat && e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && !this.paused) {
+      this.nextCamera();
       return;
     }
     const known = GRAB_KEYS.includes(e.code) || Object.values(KEYS).some((k) => k.includes(e.code));
@@ -989,7 +1096,7 @@ export class GameView {
     if (pad && Math.abs(pad.steer) > Math.abs(target)) target = pad.steer;
     // Le virage s'engage progressivement (plus doux au clavier) ; en l'air, tout de suite (vrilles).
     const air = !!this.skier?.air;
-    const rate = air ? 20 : 5;
+    const rate = air ? 20 : TURNS[this.settings.turns].rate;
     this.steer += Math.max(-rate * dt, Math.min(rate * dt, target - this.steer));
     const brake = has(KEYS.brake) || this.touch.brake || !!pad?.brake;
     const push = has(KEYS.push) || this.touch.push || !!pad?.push;
@@ -1004,58 +1111,8 @@ export class GameView {
     return { steer: this.steer, brake, push, jump: jump && !air, grab: this.grab };
   }
 
-  /** Pose un tremplin devant le skieur, dans le sens de sa trace. */
-  private placeKicker(): void {
-    const w = this.world;
-    const s = this.skier;
-    if (!w || !s || this.paused || this.ride || s.air || s.fallen) return;
-    if (this.chrono) {
-      this.toast('Pas de tremplin pendant un défi.');
-      return;
-    }
-    const [dx, dy] = [Math.sin(s.heading), Math.cos(s.heading)];
-    // Libre : ni forêt ni bâtiment, et aucun canon ou pylône dans l'élan ni à la réception.
-    const free = ([x, y]: [number, number], run: number) => {
-      const i = cellIndex(w, x, y);
-      if (!groundOf(w).inside(x, y) || i < 0 || w.surf[i] === FOREST || buildingAt(w, x, y)) return false;
-      return !this.obstacles.some(([ox, oy]) => {
-        const along = (ox - x) * dx + (oy - y) * dy;
-        return along > -run && along < 24 && Math.abs((ox - x) * dy - (oy - y) * dx) < 2;
-      });
-    };
-    // Tout droit si possible, sinon un peu sur le côté ou plus loin.
-    const ahead = 16 + s.speed * 1.1;
-    let spot: [number, number] | undefined;
-    for (const side of [0, 1.5, -1.5, 5, -5, 8, -8])
-      for (const far of [0, 6, 12, 18]) {
-        const p: [number, number] = [s.x + dx * (ahead + far) + dy * side, s.y + dy * (ahead + far) - dx * side];
-        if (spot || !free(p, ahead + far)) continue;
-        spot = p;
-        if (Math.abs(side) > 2) this.toast(`Tremplin posé un peu à ${side > 0 ? 'droite' : 'gauche'} : visez-le.`);
-      }
-    if (!spot) {
-      this.toast('Pas la place pour un tremplin ici.');
-      return;
-    }
-    w.kickers.push(makeKicker(w, spot[0], spot[1], s.heading));
-    if (w.kickers.length > this.parkKickers + MY_KICKERS) w.kickers.splice(this.parkKickers, 1);
-    this.drawKickers(w);
-  }
-
-  private drawKickers(w: World): void {
-    this.scene.remove(this.kickerGroup);
-    this.kickerGroup.traverse((m) => {
-      if (m instanceof THREE.Mesh) {
-        m.geometry.dispose();
-        (m.material as THREE.Material).dispose();
-      }
-    });
-    this.kickerGroup = buildKickers(w, meshStep());
-    this.scene.add(this.kickerGroup);
-  }
-
-  /** Manette (si branchée) : stick gauche pour tourner, A sauter, gâchettes accélérer / freiner, X ou LB grab, B tremplin. */
-  private padWas = { board: false, menu: false, kicker: false };
+  /** Manette (si branchée) : stick gauche pour tourner, A sauter, gâchettes accélérer / freiner, X ou LB grab, B caméra. */
+  private padWas = { board: false, menu: false, camera: false };
   private gamepad(): { steer: number; push: boolean; brake: boolean; jump: boolean; grab: boolean } | undefined {
     const pads = navigator.getGamepads?.() ?? [];
     const g = [...pads].find((x) => x && x.connected);
@@ -1063,15 +1120,15 @@ export class GameView {
     const b = (i: number) => !!g.buttons[i]?.pressed || (g.buttons[i]?.value ?? 0) > 0.4;
     const x = g.axes[0] ?? 0;
     const board = b(3);
-    const kicker = b(1);
+    const camera = b(1);
     const menu = b(9);
     if (board && !this.padWas.board) {
       if (this.ride) this.arrive();
       else this.board();
     }
-    if (menu && !this.padWas.menu) this.openMenu();
-    if (kicker && !this.padWas.kicker) this.placeKicker();
-    this.padWas = { board, menu, kicker };
+    if (menu && !this.padWas.menu) this.openPause();
+    if (camera && !this.padWas.camera) this.nextCamera();
+    this.padWas = { board, menu, camera };
     return { steer: Math.abs(x) > 0.15 ? x : b(14) ? -1 : b(15) ? 1 : 0, push: b(7) || b(12), brake: b(6) || b(13), jump: b(0), grab: b(2) || b(4) || b(5) };
   }
 
@@ -1105,11 +1162,12 @@ export class GameView {
         }
         this.sprayFrom(this.skier, inp, dt);
         this.hitObstacle(this.skier);
+        this.hitFence(w, before, this.skier);
       }
       this.drawSkier(w, this.skier, inp);
       const sk = this.skier;
       if (sk.air || sk.fallen || sk.speed < 0.8) this.tracks.lift();
-      else this.tracks.add(w, meshStep(), sk.x, sk.y, sk.heading, this.look.board, this.sinkAt(w, sk) > 0.02);
+      else this.tracks.add(w, this.fine.step, sk.x, sk.y, sk.heading, this.look.board, this.sinkAt(w, sk) > 0.02);
       if (!this.paused) this.placeCamera(false, dt);
       this.updateHud(w, this.skier);
       this.drawMinimap(w, this.skier, dt);
@@ -1130,7 +1188,7 @@ export class GameView {
   private followSun(): void {
     const t = this.playing ? this.model.root.position : this.camera.position;
     // Calé sur une grille de texels pour que les ombres ne scintillent pas.
-    const snap = 90 / this.sun.shadow.mapSize.x;
+    const snap = (2 * this.fine.area) / this.sun.shadow.mapSize.x;
     const x = Math.round(t.x / snap) * snap;
     const z = Math.round(t.z / snap) * snap;
     this.sun.target.position.set(x, t.y, z);
@@ -1138,9 +1196,9 @@ export class GameView {
     this.sun.target.updateMatrixWorld();
   }
 
-  /** Enfoncement des skis : rien sur la neige damée (et les tremplins), un peu dans la poudreuse. */
+  /** Enfoncement des skis : rien sur la neige damée, un peu dans la poudreuse. */
   private sinkAt(w: World, s: Skier): number {
-    if (s.air || groundOf(w).surface(s.x, s.y) === 'piste' || w.kickers.some((k) => kickerHeight(k, s.x, s.y) > 0)) return 0;
+    if (s.air || groundOf(w).surface(s.x, s.y) === 'piste') return 0;
     // Avec de la vitesse, les skis « déjaugent » et remontent.
     return POWDER_SINK * (1 - Math.min(0.55, s.speed / 30));
   }
@@ -1154,7 +1212,7 @@ export class GameView {
         y: s.y,
         z: s.z,
         heading: s.heading,
-        ground: (x, y) => drawnHeight(w, x, y, meshStep()),
+        ground: (x, y) => meshHeight(w, x, y, this.fine.step),
         speed: s.speed,
         turnG: s.air || s.fallen ? 0 : s.turnG,
         toFall: wrap(fall - s.heading),
@@ -1217,7 +1275,7 @@ export class GameView {
     const off = deep ? 0 : 0.3 * right;
     const x = s.x + Math.cos(s.heading) * off;
     const y = s.y - Math.sin(s.heading) * off;
-    this.spray.emit(n, x, y, drawnHeight(w, x, y, meshStep()), vx, vy);
+    this.spray.emit(n, x, y, meshHeight(w, x, y, this.fine.step), vx, vy);
   }
 
   /** Percuter un canon ou un pylône : on tombe (ou on s'arrête net, si on allait doucement). */
@@ -1249,11 +1307,27 @@ export class GameView {
         s.fallen = FALL_TIME;
         s.speed *= 0.15;
         s.side = 0;
-        this.toast('Aïe ! Attention aux canons et aux pylônes.');
+        this.toast('Aïe ! Attention aux canons, aux pylônes et aux panneaux.');
       } else {
         s.speed = 0;
         s.side = 0;
       }
+      return;
+    }
+  }
+
+  /** Les filets et les barrières arrêtent le skieur (sauf s'il passe par-dessus en sautant). */
+  private hitFence(w: World, a: Skier, b: Skier): void {
+    if (a.x === b.x && a.y === b.y) return;
+    const over = b.z - heightAt(w, b.x, b.y);
+    for (const f of this.fences) {
+      if (over > f.height || !crosses(f, [a.x, a.y], [b.x, b.y])) continue;
+      const fast = Math.hypot(b.speed, b.side) > 5;
+      Object.assign(b, { x: a.x, y: a.y, z: heightAt(w, a.x, a.y), vz: 0, air: false, spin: 0, flip: 0, spinV: 0, flipV: 0, speed: 0, side: 0 });
+      if (!fast) return;
+      b.fallen = FALL_TIME;
+      this.toast('Arrêté par le filet !');
+      this.endCombo();
       return;
     }
   }
@@ -1297,24 +1371,46 @@ export class GameView {
     else this.camHeading += wrap(track - this.camHeading) * Math.min(1, dt * 4);
     const fx = Math.sin(this.camHeading);
     const fy = Math.cos(this.camHeading);
-    const back = 4.7 + s.speed * 0.075;
-    const up = 2.0 + s.speed * 0.035;
+    const id = this.settings.camera;
+    const fov = 56 + Math.min(16, Math.max(0, s.speed - 8) * 0.45) + (id === 'head' ? 12 : 0);
+    if (Math.abs(fov - this.camera.fov) > 0.05) {
+      // Plus on va vite, plus l'angle de vue s'ouvre (sensation de vitesse).
+      this.camera.fov += (fov - this.camera.fov) * (snap ? 1 : Math.min(1, dt * 3));
+      this.camera.updateProjectionMatrix();
+    }
+    if (id === 'head') {
+      // Dans ses yeux : la caméra suit la tête.
+      const eye = snap ? new THREE.Vector3(s.x, s.z + CAMERAS.head.up, -s.y) : this.model.eyes(new THREE.Vector3());
+      this.camPos.copy(eye);
+      this.camera.position.copy(eye);
+      const n = this.normal;
+      const slope = -(n.x * fx - n.z * fy) / Math.max(n.y, 0.3);
+      this.camera.lookAt(eye.x + fx * 10, eye.y + (s.air ? -2 : slope * 7 - 1.8), eye.z - fy * 10);
+      return;
+    }
+    if (id === 'side') {
+      // De côté, à droite et un peu devant : on voit toute la silhouette et la pente.
+      const want = new THREE.Vector3(s.x + fy * 5 + fx * 1.2, s.z + CAMERAS.side.up, -(s.y - fx * 5 + fy * 1.2));
+      if (snap) this.camPos.copy(want);
+      else this.camPos.lerp(want, 1 - Math.exp(-dt * 12));
+      this.camPos.y = Math.max(this.camPos.y, meshHeight(w, this.camPos.x, -this.camPos.z, this.fine.step) + 0.7);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(s.x, s.z + 0.85, -s.y);
+      return;
+    }
+    const cam = CAMERAS[id];
+    const back = cam.back + s.speed * 0.075;
+    const up = cam.up + s.speed * 0.035;
     const tx = s.x - fx * back;
     const ty = s.y - fy * back;
     const want = new THREE.Vector3(tx, s.z + up, -ty);
     if (snap) this.camPos.copy(want);
     else this.camPos.lerp(want, 1 - Math.exp(-dt * 5));
     // Jamais sous la neige.
-    const floor = drawnHeight(w, this.camPos.x, -this.camPos.z, meshStep()) + 1.4;
+    const floor = meshHeight(w, this.camPos.x, -this.camPos.z, this.fine.step) + 1.4;
     if (this.camPos.y < floor) this.camPos.y = floor;
     this.camera.position.copy(this.camPos);
-    this.camera.lookAt(s.x + fx * 4, s.z + 1.15, -(s.y + fy * 4));
-    // Plus on va vite, plus l'angle de vue s'ouvre (sensation de vitesse).
-    const fov = 56 + Math.min(16, Math.max(0, s.speed - 8) * 0.45);
-    if (Math.abs(fov - this.camera.fov) > 0.05) {
-      this.camera.fov += (fov - this.camera.fov) * (snap ? 1 : Math.min(1, dt * 3));
-      this.camera.updateProjectionMatrix();
-    }
+    this.camera.lookAt(s.x + fx * 4, s.z + 1, -(s.y + fy * 4));
   }
 
   /** Avant de partir : la caméra tourne lentement au-dessus du domaine. */
@@ -1335,7 +1431,7 @@ export class GameView {
   private hudKey = '';
   private updateHud(w: World, s: Skier): void {
     this.speedEl.textContent = String(Math.round(s.speed * 3.6));
-    this.altEl.textContent = `${Math.round(s.z)} m`;
+    this.altEl.textContent = `${Math.round(trueAltitude(w, s.z))} m`;
     const p = pisteAt(w, s.x, s.y);
     const i = cellIndex(w, s.x, s.y);
     const key = p ? `p:${p.kind}:${p.name}` : i >= 0 && w.surf[i] === FOREST ? 'forest' : 'snow';
@@ -1544,7 +1640,7 @@ export class GameView {
         y: p.y,
         z: gz,
         heading: p.heading,
-        ground: (x, y) => drawnHeight(w, x, y, meshStep()),
+        ground: (x, y) => meshHeight(w, x, y, this.fine.step),
         speed: 0,
         turnG: 0,
         toFall: 0,
@@ -1563,7 +1659,7 @@ export class GameView {
       this.lastDt,
     );
     if (this.skier) Object.assign(this.skier, { x: p.x, y: p.y, z: gz, heading: p.heading, speed: l.speed, vz: 0, air: false, fakie: false });
-    this.altEl.textContent = `${Math.round(gz)} m · ${Math.round((r.s / l.length) * 100)} %`;
+    this.altEl.textContent = `${Math.round(trueAltitude(w, gz))} m · ${Math.round((r.s / l.length) * 100)} %`;
   }
 
   /** Caméra derrière le siège (ou la cabine), un peu au-dessus, qui regarde vers le haut de la ligne. */

@@ -41,6 +41,10 @@ export interface GameSource {
   cannons?: { coord: Position; kind: string; height?: number; name?: string }[];
   /** Bâtiments de l'Éditeur : contour et hauteur (m) si connue. */
   buildings?: { ring: Position[]; height?: number; kind?: string; name?: string }[];
+  /** Filets de protection (« net ») et barrières à neige (« snow_fence ») de l'Éditeur. */
+  fences?: { line: Position[]; kind: string }[];
+  /** Points du plan à signaler sur place : restaurants, secours, toilettes, locaux techniques… */
+  signs?: { coord: Position; label: string; color: string }[];
 }
 
 /**
@@ -108,29 +112,6 @@ export class Frame {
   }
 }
 
-/** Un tremplin : pied de la rampe, direction (radians, 0 = nord), longueur, largeur et hauteur (m). */
-export interface Kicker {
-  x: number;
-  y: number;
-  dir: number;
-  length: number;
-  width: number;
-  height: number;
-}
-
-/** Hauteur de la rampe à `u` mètres de son pied : douce au départ, de plus en plus relevée. */
-export const kickerProfile = (k: Kicker, u: number): number => k.height * Math.max(0, Math.min(1, u / k.length)) ** 1.9;
-
-/** Ce qu'un tremplin ajoute à l'altitude de la neige en un point (0 à côté). */
-export function kickerHeight(k: Kicker, x: number, y: number): number {
-  const dx = x - k.x;
-  const dy = y - k.y;
-  if (dx * dx + dy * dy > (k.length + k.width) ** 2) return 0;
-  const u = dx * Math.sin(k.dir) + dy * Math.cos(k.dir);
-  const v = dx * Math.cos(k.dir) - dy * Math.sin(k.dir);
-  return u < 0 || u > k.length || Math.abs(v) > k.width / 2 ? 0 : kickerProfile(k, u);
-}
-
 /** Codes du sol dans la grille. */
 export const SNOW = 0;
 export const PISTE = 1;
@@ -159,8 +140,13 @@ export interface World {
   cannons: { x: number; y: number; kind: string; height: number; num?: number }[];
   /** Bâtiments (contour en m, hauteur en m). */
   buildings: { ring: [number, number][]; height: number; kind?: string; name?: string }[];
-  /** Tremplins : ceux des snowparks du plan, et ceux que pose le joueur. */
-  kickers: Kicker[];
+  /** Filets de protection et barrières à neige (lignes en m, repère local). */
+  fences: { kind: string; pts: [number, number][] }[];
+  /** Panneaux des points du plan. */
+  signs: { x: number; y: number; label: string; color: string }[];
+  /** Pentes accentuées : facteur appliqué aux altitudes, au-dessus de l'altitude `base`. */
+  relief: number;
+  base: number;
   /** Les bordures des pistes (contours des zones, en mètres) : `piste` = numéro + 1 dans `pistes`. */
   borders: { piste: number; ring: [number, number][]; open?: boolean }[];
 }
@@ -184,7 +170,10 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     lifts: [],
     cannons: [],
     buildings: [],
-    kickers: [],
+    fences: [],
+    signs: [],
+    relief: 1,
+    base: 0,
     borders: [],
   };
 }
@@ -241,11 +230,7 @@ export function groundOf(w: World): Ground {
   const [W, S, E, N] = worldBbox(w);
   const m = w.cell * 3;
   return {
-    height: (x, y) => {
-      let z = heightAt(w, x, y);
-      for (const k of w.kickers) z += kickerHeight(k, x, y);
-      return z;
-    },
+    height: (x, y) => heightAt(w, x, y),
     surface: (x, y): Surface => {
       const i = cellIndex(w, x, y);
       const s = i < 0 ? SNOW : w.surf[i];
@@ -367,7 +352,7 @@ export function paintWorld(w: World, src: GameSource): void {
         if (!w.piste[i]) w.piste[i] = n + 1;
       });
   });
-  w.kickers = parkKickers(w);
+  joinPistes(w);
   w.lifts = src.lifts
     .filter((l) => l.line.length >= 2)
     .map((l) => ({ name: l.name, kind: l.kind, pts: local(l.line), ...(l.seats ? { seats: l.seats } : {}) }));
@@ -381,6 +366,11 @@ export function paintWorld(w: World, src: GameSource): void {
     // La hauteur notée ne vaut que pour le type noté.
     const height = c.kind === kind && c.height && c.height > 0 ? c.height : CANNON_HEIGHT[kind];
     return [{ x, y, kind, height, ...(num !== undefined ? { num } : {}) }];
+  });
+  const inside = ([x, y]: [number, number]) => x >= W && x <= E && y >= S && y <= N;
+  w.fences = (src.fences ?? []).flatMap((f) => {
+    const pts = local(f.line);
+    return pts.length > 1 && pts.some(inside) ? [{ kind: f.kind, pts }] : [];
   });
   // Les toits de gare du plan font double emploi avec les gares du jeu (dessinées avec la remontée).
   const ends = w.lifts.flatMap((l) => [l.pts[0], l.pts[l.pts.length - 1]]);
@@ -399,41 +389,180 @@ export function paintWorld(w: World, src: GameSource): void {
     const height = b.height && b.height > 0 ? Math.min(60, b.height) : GRAND_HOTEL.test(b.name ?? '') ? 22 : usualHeight(ring);
     return [{ ring, height, ...(b.kind ? { kind: b.kind } : {}), ...(b.name ? { name: b.name } : {}) }];
   });
-}
-
-/** Un tremplin posé dans le sens de la pente (ou vers `dir`). */
-export function makeKicker(w: World, x: number, y: number, dir?: number, size = 1): Kicker {
-  const e = 6;
-  const fall = Math.atan2(heightAt(w, x - e, y) - heightAt(w, x + e, y), heightAt(w, x, y - e) - heightAt(w, x, y + e));
-  return { x, y, dir: dir ?? fall, length: 8.5 * size, width: 5, height: 1.75 * size };
-}
-
-/** Les snowparks du plan reçoivent une ligne de tremplins, dans le sens de la pente. */
-function parkKickers(w: World): Kicker[] {
-  const out: Kicker[] = [];
-  w.pistes.forEach((p, n) => {
-    if (p.kind !== 'fun:snowpark') return;
-    let top = -1;
-    for (let i = 0; i < w.piste.length; i++) if (w.piste[i] === n + 1 && (top < 0 || w.h[i] > w.h[top])) top = i;
-    if (top < 0) return;
-    let [x, y] = cellCenter(w, top % w.cols, Math.floor(top / w.cols));
-    // On descend la pente depuis le haut du parc : un tremplin tous les 55 m, trois au plus.
-    let run = 0;
-    for (let s = 0; s < 260 && out.length < 12; s++) {
-      const k = makeKicker(w, x, y);
-      if (run >= 40 && cellIndex(w, x, y) >= 0 && w.piste[cellIndex(w, x, y)] === n + 1) {
-        out.push(makeKicker(w, x, y, undefined, 0.85 + 0.15 * (out.length % 3)));
-        run = -15;
-      }
-      x += Math.sin(k.dir) * 2;
-      y += Math.cos(k.dir) * 2;
-      run += 2;
-      const i = cellIndex(w, x, y);
-      if (i < 0 || w.piste[i] !== n + 1) break;
-    }
+  w.signs = (src.signs ?? []).flatMap((s) => {
+    const p = frame.toLocal(s.coord[0], s.coord[1]);
+    if (!inside(p) || !nearPiste(w, p[0], p[1])) return [];
+    // Un service situé dans un bâtiment : le panneau est planté devant.
+    const house = buildingAt(w, p[0], p[1]);
+    const [x, y] = house ? outsideRing(house.ring, p[0], p[1], 2.5) : p;
+    return [{ x, y, label: s.label, color: s.color }];
   });
-  return out;
 }
+
+/** Largeur (m) des langues de neige entre deux pistes que le dameur passe aussi. */
+const JOIN = 9;
+
+/**
+ * Les quelques mètres de neige oubliés entre deux zones de pistes voisines sont damés eux aussi :
+ * sur le terrain, la dameuse ne laisse pas de bande de poudreuse au milieu.
+ */
+function joinPistes(w: World): void {
+  const { cols, rows } = w;
+  const from = w.piste.slice();
+  const reach = Math.max(1, Math.round(JOIN / w.cell));
+  const dirs = [
+    [1, 0],
+    [0, 1],
+    [1, 1],
+    [1, -1],
+  ];
+  for (let r = reach; r < rows - reach; r++)
+    for (let c = reach; c < cols - reach; c++) {
+      const i = r * cols + c;
+      if (from[i] || w.surf[i] !== SNOW) continue;
+      for (const [dc, dr] of dirs) {
+        let a = 0;
+        let b = 0;
+        let gap = 0;
+        for (let k = 1; k <= reach && !a; k++) if ((a = from[(r + dr * k) * cols + c + dc * k])) gap += k;
+        for (let k = 1; k <= reach && a && !b; k++) if ((b = from[(r - dr * k) * cols + c - dc * k])) gap += k;
+        if (!a || !b || gap > reach + 1) continue;
+        w.surf[i] = PISTE;
+        w.piste[i] = a;
+        break;
+      }
+    }
+}
+
+/** Distance (m) au bord des pistes gardée dans la carte des bords, au plus. */
+export const EDGE_MAX = 60;
+
+/**
+ * Pour chaque case, la distance au bord de la piste (m) : positive sur la piste, négative dehors.
+ * Entre deux cases, elle s'interpole en ligne droite : le bord dessiné suit exactement la vraie
+ * bordure du plan, et les passages du dameur la longent.
+ */
+export function pisteEdges(w: World): Float32Array {
+  const { cols, rows, cell } = w;
+  const n = cols * rows;
+  const seg: number[] = [];
+  const near = new Int32Array(n).fill(-1);
+  const best = new Float32Array(n).fill(Infinity);
+  const dist = (s: number, i: number) => {
+    const [px, py] = [(i % cols) + 0.5, Math.floor(i / cols) + 0.5];
+    const [ax, ay, bx, by] = [seg[s], seg[s + 1], seg[s + 2], seg[s + 3]];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+  };
+  const tryAt = (s: number, i: number) => {
+    const d = dist(s, i);
+    if (d >= best[i]) return;
+    best[i] = d;
+    near[i] = s;
+  };
+  // Les bords eux-mêmes, en cases, puis de proche en proche (deux balayages).
+  for (const b of borderPieces(w))
+    for (let k = 1; k < b.pts.length; k++) {
+      const s = seg.length;
+      const [ax, ay] = b.pts[k - 1];
+      const [bx, by] = b.pts[k];
+      seg.push((ax - w.west) / cell, (w.north - ay) / cell, (bx - w.west) / cell, (w.north - by) / cell);
+      const c0 = Math.max(0, Math.floor(Math.min(seg[s], seg[s + 2])) - 1);
+      const c1 = Math.min(cols - 1, Math.floor(Math.max(seg[s], seg[s + 2])) + 1);
+      const r0 = Math.max(0, Math.floor(Math.min(seg[s + 1], seg[s + 3])) - 1);
+      const r1 = Math.min(rows - 1, Math.floor(Math.max(seg[s + 1], seg[s + 3])) + 1);
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) tryAt(s, r * cols + c);
+    }
+  const look = (i: number, c: number, r: number) => {
+    if (c < 0 || r < 0 || c >= cols || r >= rows) return;
+    const s = near[r * cols + c];
+    if (s >= 0 && s !== near[i]) tryAt(s, i);
+  };
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      look(i, c - 1, r);
+      look(i, c - 1, r - 1);
+      look(i, c, r - 1);
+      look(i, c + 1, r - 1);
+    }
+    for (let c = cols - 1; c >= 0; c--) look(r * cols + c, c + 1, r);
+  }
+  for (let r = rows - 1; r >= 0; r--) {
+    for (let c = cols - 1; c >= 0; c--) {
+      const i = r * cols + c;
+      look(i, c + 1, r);
+      look(i, c + 1, r + 1);
+      look(i, c, r + 1);
+      look(i, c - 1, r + 1);
+    }
+    for (let c = 0; c < cols; c++) look(r * cols + c, c - 1, r);
+  }
+  for (let i = 0; i < n; i++) best[i] = Math.min(EDGE_MAX, best[i] * cell) * (w.piste[i] ? 1 : -1);
+  return best;
+}
+
+/** Y a-t-il une piste à moins de `reach` mètres ? */
+function nearPiste(w: World, x: number, y: number, reach = 120): boolean {
+  for (let dy = -reach; dy <= reach; dy += 12)
+    for (let dx = -reach; dx <= reach; dx += 12) {
+      const i = cellIndex(w, x + dx, y + dy);
+      if (i >= 0 && w.piste[i]) return true;
+    }
+  return false;
+}
+
+/** Autour d'une gare : rayon plat, puis rayon où l'on retrouve la pente (m). */
+const YARD = [13, 30];
+
+/**
+ * Le travail de la dameuse sur le relief : les pistes sont lissées (plus de petites bosses) et la
+ * neige est aplanie au pied et en haut des remontées, pour que les gares soient posées à plat.
+ */
+export function groomRelief(w: World): void {
+  const { cols, rows, h } = w;
+  for (let pass = 0; pass < 3; pass++) {
+    const from = h.slice();
+    for (let r = 1; r < rows - 1; r++)
+      for (let c = 1; c < cols - 1; c++) {
+        const i = r * cols + c;
+        if (!w.piste[i]) continue;
+        let sum = 0;
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) sum += from[i + dr * cols + dc];
+        h[i] = sum / 9;
+      }
+  }
+  for (const l of w.lifts)
+    for (const p of [l.pts[0], l.pts[l.pts.length - 1]]) {
+      if (cellIndex(w, p[0], p[1]) < 0) continue;
+      const z = heightAt(w, p[0], p[1]);
+      const [c0, r0] = toCell(w, p[0], p[1]);
+      const n = Math.ceil(YARD[1] / w.cell);
+      for (let r = Math.max(0, Math.round(r0) - n); r <= Math.min(rows - 1, Math.round(r0) + n); r++)
+        for (let c = Math.max(0, Math.round(c0) - n); c <= Math.min(cols - 1, Math.round(c0) + n); c++) {
+          const d = Math.hypot(c - c0, r - r0) * w.cell;
+          const t = Math.max(0, Math.min(1, (YARD[1] - d) / (YARD[1] - YARD[0])));
+          h[r * cols + c] += (z - h[r * cols + c]) * t * t * (3 - 2 * t);
+        }
+    }
+}
+
+/** Accentue (ou rend réelles, avec 1) les pentes du domaine : les altitudes sont étirées vers le haut. */
+export function setRelief(w: World, relief: number): void {
+  if (w.relief === 1) {
+    let low = Infinity;
+    for (const z of w.h) if (z < low) low = z;
+    w.base = Number.isFinite(low) ? low : 0;
+  }
+  const k = relief / w.relief;
+  for (let i = 0; i < w.h.length; i++) w.h[i] = w.base + (w.h[i] - w.base) * k;
+  w.relief = relief;
+}
+
+/** La vraie altitude (m) d'un point du jeu, sans l'accentuation des pentes. */
+export const trueAltitude = (w: World, z: number): number => w.base + (z - w.base) / w.relief;
 
 /** Points d'un contour (fermé, ou ouvert : une ligne) tous les `step` mètres environ. */
 export function densify(ring: [number, number][], step: number, open = false): [number, number][] {
@@ -596,10 +725,11 @@ export function departures(w: World, src: GameSource): Departure[] {
     // Deux tronçons d'une même remontée : un seul départ, le plus haut.
     const same = out.find((o) => o.type === 'lift' && l.name && norm(o.label) === norm(l.name));
     if (same) {
-      if (heightAt(w, x, y) > same.alt) Object.assign(same, { x, y, alt: heightAt(w, x, y) });
+      const alt = trueAltitude(w, heightAt(w, x, y));
+      if (alt > same.alt) Object.assign(same, { x, y, alt });
       continue;
     }
-    out.push({ label: l.name || 'Remontée', type: 'lift', kind: l.kind, x, y, alt: heightAt(w, x, y) });
+    out.push({ label: l.name || 'Remontée', type: 'lift', kind: l.kind, x, y, alt: trueAltitude(w, heightAt(w, x, y)) });
   }
   const seen = new Set<string>();
   for (const p of usedPistes(src)) {
@@ -620,7 +750,7 @@ export function departures(w: World, src: GameSource): Departure[] {
     if (!best) continue;
     seen.add(norm(p.name));
     const [x, y] = intoSlope(w, best);
-    out.push({ label: p.name, type: 'piste', kind: p.kind, x, y, alt: heightAt(w, x, y) });
+    out.push({ label: p.name, type: 'piste', kind: p.kind, x, y, alt: trueAltitude(w, heightAt(w, x, y)) });
   }
   return out.sort((a, b) => b.alt - a.alt);
 }

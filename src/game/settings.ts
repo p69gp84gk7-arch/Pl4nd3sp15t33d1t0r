@@ -1,0 +1,68 @@
+/** Les réglages du jeu (menu pause), gardés dans l'appareil. */
+
+/** Les caméras : distance derrière le skieur et hauteur (m) ; `head` : dans ses yeux ; `side` : de côté. */
+export const CAMERAS = {
+  near: { label: 'Proche', back: 3.6, up: 1.7 },
+  normal: { label: 'Normale', back: 5.4, up: 2.2 },
+  far: { label: 'Éloignée', back: 11, up: 4.6 },
+  head: { label: 'Yeux du skieur', back: 0, up: 1.5 },
+  side: { label: 'De côté', back: 0, up: 1.6 },
+} as const;
+export type CameraId = keyof typeof CAMERAS;
+
+/**
+ * Finesse du dessin. `step` : pas du relief près du skieur (cases) ; `reach` : distance (en
+ * largeurs de morceau) jusqu'où il reste fin ; `area` : demi-largeur de la zone des ombres (m).
+ */
+export const QUALITIES = {
+  light: { label: 'Légère', ratio: 1.25, step: 2, reach: 1.2, trees: 12000, treeShadow: false, shadow: 1024, area: 40, poles: 4000 },
+  normal: { label: 'Normale', ratio: 1.75, step: 1, reach: 1.5, trees: 20000, treeShadow: false, shadow: 2048, area: 50, poles: 5000 },
+  fine: { label: 'Fine', ratio: 2, step: 1, reach: 3, trees: 50000, treeShadow: true, shadow: 4096, area: 80, poles: 9000 },
+} as const;
+export type QualityId = keyof typeof QUALITIES;
+
+export const SLOPES = {
+  real: { label: 'Réelles', relief: 1 },
+  steep: { label: 'Un peu plus raides', relief: 1.2 },
+  extreme: { label: 'Très raides', relief: 1.4 },
+} as const;
+export type SlopeId = keyof typeof SLOPES;
+
+/** Vivacité des virages : vitesse à laquelle le skieur répond à la commande. */
+export const TURNS = {
+  soft: { label: 'Doux', rate: 3 },
+  normal: { label: 'Normaux', rate: 5 },
+  quick: { label: 'Vifs', rate: 9 },
+} as const;
+export type TurnId = keyof typeof TURNS;
+
+export interface GameSettings {
+  camera: CameraId;
+  quality: QualityId;
+  slopes: SlopeId;
+  turns: TurnId;
+  /** Petit plan des pistes à l'écran. */
+  map: boolean;
+}
+
+const KEY = 'plan-des-pistes:jeu-reglages';
+
+/** Relit des réglages enregistrés ; ce qui manque ou n'existe plus reprend sa valeur de départ. */
+export function parseSettings(raw: string | null, touch: boolean): GameSettings {
+  const out: GameSettings = { camera: 'normal', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', map: true };
+  try {
+    const o = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    const pick = <T extends string>(v: unknown, list: Record<T, unknown>, d: T): T => (typeof v === 'string' && Object.hasOwn(list, v) ? (v as T) : d);
+    out.camera = pick(o.camera, CAMERAS, out.camera);
+    out.quality = pick(o.quality, QUALITIES, out.quality);
+    out.slopes = pick(o.slopes, SLOPES, out.slopes);
+    out.turns = pick(o.turns, TURNS, out.turns);
+    if (typeof o.map === 'boolean') out.map = o.map;
+  } catch {
+    /* réglages illisibles : ceux de départ */
+  }
+  return out;
+}
+
+export const loadSettings = (touch: boolean): GameSettings => parseSettings(localStorage.getItem(KEY), touch);
+export const saveSettings = (s: GameSettings): void => localStorage.setItem(KEY, JSON.stringify(s));

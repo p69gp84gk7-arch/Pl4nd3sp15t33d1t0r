@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cableAt, carriersAt, type LiftLine, type LiftModel } from './lifts';
+import { meshHeight } from './scene';
 import { heightAt, type World } from './world';
 
 const GALVA = '#a3abb3';
@@ -36,8 +37,24 @@ export function painted(g: THREE.BufferGeometry, hex: string): THREE.BufferGeome
 
 /** Une pièce : une géométrie tournée vers `heading` (0 = nord) puis posée en (x, y, z). */
 function placed(g: THREE.BufferGeometry, x: number, y: number, z: number, heading: number, hex: string): THREE.BufferGeometry {
-  return painted(g.rotateY(-heading).translate(x, z, -y), hex);
+  return painted(placedAt(g, x, y, z, heading), hex);
 }
+
+/** Une pièce posée au sol : son pied est prolongé jusque sous la neige, même en pleine pente. */
+function planted(w: World, step: number, g: THREE.BufferGeometry, x: number, y: number, z: number, heading: number, hex: string): THREE.BufferGeometry {
+  g.computeBoundingBox();
+  const foot = g.boundingBox!.min.y;
+  const src = g.getAttribute('position');
+  const low: boolean[] = [];
+  for (let i = 0; i < src.count; i++) low.push(foot < 0.4 && src.getY(i) < foot + 0.01);
+  placedAt(g, x, y, z, heading);
+  const p = g.getAttribute('position');
+  low.forEach((yes, i) => {
+    if (yes) p.setY(i, Math.min(p.getY(i), meshHeight(w, p.getX(i), -p.getZ(i), step) - 1.5));
+  });
+  return painted(g, hex);
+}
+const placedAt = (g: THREE.BufferGeometry, x: number, y: number, z: number, heading: number) => g.rotateY(-heading).translate(x, z, -y);
 
 const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 const rod = (r1: number, r2: number, h: number, x = 0, y = 0, z = 0, segs = 8) => new THREE.CylinderGeometry(r1, r2, h, segs).translate(x, y, z);
@@ -343,7 +360,7 @@ function stationParts(l: LiftLine, top: boolean): Part[] {
 }
 
 /** Les remontées fixes : câbles, pylônes, gares (et le tapis des tapis roulants). */
-export function buildLifts(w: World, lines: LiftLine[]): THREE.Group {
+export function buildLifts(w: World, lines: LiftLine[], step: number): THREE.Group {
   const group = new THREE.Group();
   const cable = new THREE.LineBasicMaterial({ color: '#2a2e33' });
   const parts: THREE.BufferGeometry[] = [];
@@ -384,14 +401,14 @@ export function buildLifts(w: World, lines: LiftLine[]): THREE.Group {
     for (const i of l.pylons) {
       const [x, y, cz] = l.pts[i];
       const gz = heightAt(w, x, y);
-      for (const [g, hex] of pylonParts(cz - gz, l)) parts.push(placed(g, x, y, gz, heading(i), hex));
+      for (const [g, hex] of pylonParts(cz - gz, l)) parts.push(planted(w, step, g, x, y, gz, heading(i), hex));
     }
     for (const top of l.cut ? [true] : [false, true]) {
       const i = top ? l.pts.length - 1 : 0;
       const [x, y] = l.pts[i];
       // La gare regarde vers la ligne : en bas vers le haut, en haut vers le bas.
       const h = heading(i) + (top ? Math.PI : 0);
-      for (const [g, hex] of stationParts(l, top)) parts.push(placed(g, x, y, heightAt(w, x, y) - 0.2, h, hex));
+      for (const [g, hex] of stationParts(l, top)) parts.push(planted(w, step, g, x, y, heightAt(w, x, y) - 0.2, h, hex));
     }
   }
   if (parts.length) {

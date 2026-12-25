@@ -5,6 +5,8 @@ import { downhill, judge, SKI, SNOWBOARD, SPIN_RATE, startSkier, step, type Grou
 import { meshHeight, polePositions } from '../src/game/scene';
 import { buildingStyle, tightBox } from '../src/game/buildings';
 import { carrierGeometry } from '../src/game/liftModels';
+import { crosses, fenceSegments } from '../src/game/planDetails';
+import { parseSettings } from '../src/game/settings';
 import { SKIER_HEIGHT, SkierModel, solveLimb, type Motion } from '../src/game/skierModel';
 import * as THREE from 'three';
 import {
@@ -21,7 +23,11 @@ import {
   Frame,
   groundOf,
   heightAt,
-  kickerHeight,
+  groomRelief,
+  heightAt as altitudeAt,
+  pisteEdges,
+  setRelief,
+  trueAltitude,
   landingSpot,
   PISTE,
   pisteAt,
@@ -183,10 +189,17 @@ describe('jeu : glisse du skieur', () => {
     expect(s.fallen).toBe(0);
   });
 
-  it('un tremplin : on part dans l’élan au bout, on peut tenir un grab, et le salto est jugé', () => {
-    const kick = { x: 0, y: -30, dir: south, length: 9, width: 6, height: 2 };
+  it('une image de durée nulle (reprise après une pause) ne change rien', () => {
+    const g = slopeGround(0.35);
+    const s: Skier = { ...startSkier(0, 0, south, g), speed: 10 };
+    expect(step(s, none, 0, g)).toEqual(s);
+  });
+
+  it('une bosse nette : on part dans l’élan au bout, on peut tenir un grab, et le salto est jugé', () => {
+    // Une rampe de neige de 9 m qui s'arrête net, vers le sud.
+    const bump = (y: number) => (y > -30 || y < -39 ? 0 : 2 * ((-30 - y) / 9) ** 1.9);
     const base = slopeGround(0.35);
-    const g: Ground = { ...base, height: (x, y) => base.height(x, y) + kickerHeight(kick, x, y) };
+    const g: Ground = { ...base, height: (x, y) => base.height(x, y) + bump(y) };
     let s: Skier = { ...startSkier(0, 0, south, g), speed: 14 };
     let landing: Landing | undefined;
     let flight = 0;
@@ -198,9 +211,6 @@ describe('jeu : glisse du skieur', () => {
     expect(flight).toBeGreaterThan(0.7);
     expect(landing).toMatchObject({ clean: true, grab: 'mute' });
     expect(landing!.grabTime).toBeGreaterThan(0.5);
-    // De côté ou à côté, le tremplin ne change pas le relief.
-    expect(kickerHeight(kick, 5, -30)).toBe(0);
-    expect(kickerHeight(kick, 0, -45)).toBe(0);
   });
 
   it('un 180 fait continuer en marche arrière (switch), et un autre en ressort', () => {
@@ -734,12 +744,12 @@ describe('jeu : le personnage', () => {
     return new THREE.Box3().setFromObject(k.root, true);
   };
 
-  it('est grand, comme un adulte debout', () => {
-    expect(SKIER_HEIGHT).toBeGreaterThan(1.85);
-    expect(SKIER_HEIGHT).toBeLessThan(2.05);
+  it('a la taille d’un adulte moyen, debout', () => {
+    expect(SKIER_HEIGHT).toBeGreaterThan(1.62);
+    expect(SKIER_HEIGHT).toBeLessThan(1.78);
     const b = lowest({});
-    expect(b.max.y).toBeGreaterThan(1.75);
-    expect(b.max.y).toBeLessThan(2.05);
+    expect(b.max.y).toBeGreaterThan(1.5);
+    expect(b.max.y).toBeLessThan(1.8);
   });
 
   it('sur la neige damée, les skis ne passent jamais sous la surface', () => {
@@ -780,5 +790,64 @@ describe('jeu : bâtiments', () => {
     expect(b.hl).toBeCloseTo(10, 5);
     expect(b.hw).toBeCloseTo(4, 5);
     expect(Math.abs(b.ux * Math.cos(0.6) + b.uy * Math.sin(0.6))).toBeCloseTo(1, 5);
+  });
+});
+
+describe('relief, filets et réglages', () => {
+  const frame = new Frame(0.6, 42.8);
+  const square = (r: number): [number, number][] =>
+    [[-r, -r], [r, -r], [r, r], [-r, r], [-r, -r]].map(([x, y]) => frame.toLngLat(x, y));
+  const paint = (extra: Partial<GameSource> = {}) => {
+    const w = emptyWorld(frame, [-200, -200, 200, 200], 4);
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 1500 + r * 1.2 + ((r + c) % 2) * 0.6;
+    paintWorld(w, { area: [0.59, 42.79, 0.61, 42.81], pistes: [{ kind: 'bleue', name: 'Test', lines: [], areas: [[square(60)]] }], lifts: [], forests: [], ...extra } as GameSource);
+    return w;
+  };
+  const at = (w: ReturnType<typeof paint>, x: number, y: number) => Math.floor((w.north - y) / w.cell) * w.cols + Math.floor((x - w.west) / w.cell);
+
+  it('la distance au bord est positive sur la piste et négative dehors', () => {
+    const w = paint();
+    const d = pisteEdges(w);
+    expect(d[at(w, 0, 0)]).toBeGreaterThan(54);
+    expect(Math.abs(d[at(w, 40, 0)] - 20)).toBeLessThan(3);
+    expect(Math.abs(d[at(w, 80, 0)] + 20)).toBeLessThan(3);
+  });
+
+  it('la piste damée est lisse, la neige autour garde ses bosses', () => {
+    const w = paint();
+    groomRelief(w);
+    const rough = (x: number) => Math.abs(w.h[at(w, x, 0)] - w.h[at(w, x + 4, 0)]);
+    expect(rough(0)).toBeLessThan(0.05);
+    expect(rough(120)).toBeCloseTo(0.6, 1);
+  });
+
+  it('accentue les pentes mais sait redonner les vraies altitudes', () => {
+    const w = paint();
+    const before = altitudeAt(w, 10, 10);
+    const slope = altitudeAt(w, 100, -100) - altitudeAt(w, 100, 100);
+    setRelief(w, 1.2);
+    expect(altitudeAt(w, 100, -100) - altitudeAt(w, 100, 100)).toBeCloseTo(slope * 1.2, 2);
+    expect(trueAltitude(w, altitudeAt(w, 10, 10))).toBeCloseTo(before, 2);
+  });
+
+  it('les filets du plan arrêtent celui qui les traverse', () => {
+    const w = paint({ fences: [{ kind: 'net', line: [frame.toLngLat(-20, 0), frame.toLngLat(20, 0)] }] });
+    const [f] = fenceSegments(w);
+    expect(f.height).toBe(2);
+    expect(crosses(f, [0, 1], [0, -1])).toBe(true);
+    expect(crosses(f, [30, 1], [30, -1])).toBe(false);
+    expect(crosses(f, [0, 3], [0, 1])).toBe(false);
+  });
+
+  it('un panneau situé dans un bâtiment est planté devant', () => {
+    const w = paint({ buildings: [{ ring: square(10) }], signs: [{ coord: frame.toLngLat(0, 8), label: 'Restaurant', color: '#c0392b' }] });
+    expect(w.signs).toHaveLength(1);
+    expect(w.signs[0].y).toBeGreaterThan(11);
+  });
+
+  it('relit les réglages et ignore ce qui n’existe pas', () => {
+    expect(parseSettings(null, false)).toMatchObject({ camera: 'normal', slopes: 'steep', quality: 'fine' });
+    expect(parseSettings('{"camera":"far","quality":"toString","map":false}', true)).toMatchObject({ camera: 'far', quality: 'normal', map: false });
+    expect(parseSettings('pas du json', true).camera).toBe('normal');
   });
 });

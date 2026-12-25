@@ -167,6 +167,8 @@ export function downhill(ground: Ground, x: number, y: number, d = 4): number {
  * Une réception pendant le pas est gardée dans `landing`.
  */
 export function step(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear = SKI): Skier {
+  // Deux images au même instant (juste après une pause) : rien n'a bougé.
+  if (!(dt > 0)) return s;
   let out = s;
   let landing = s.landing;
   const n = Math.max(1, Math.ceil(dt / (1 / 120)));
@@ -387,7 +389,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
     return { ...base, ...still, charge: 0, x: nx, y: ny, z: h + 0.05, vz: Math.max(newVz, 0) + up, air: true };
   }
   if (speed > 3 && fly - h > 0.12) {
-    // Le sol s'arrête net (le bout d'un tremplin) : on part dans l'élan.
+    // Le sol s'arrête net (le bord d'une bosse) : on part dans l'élan.
     return { ...base, ...still, charge: 0, x: nx, y: ny, z: fly, vz: vz - G * dt, air: true };
   }
   if (speed > 6 && fly > h && takesOff(ground, nx, ny, vx, vy, h, newVz)) {

@@ -49,6 +49,7 @@ import type { TrackPlan, TrackWay } from './tracker/track';
 import { bySector, EXTRA_MAX, extraSpot, type OpsTarget, sectorNames, sectorsOf, snapToLines, statusLabel, targetKey } from './ops/status';
 import { shapeOf, statusImg } from './ops/bubbles';
 import { button, el } from './ui/dom';
+import { EQUIPMENT, POI_CATEGORIES } from './osm/categories';
 import { icon } from './ui/glyphs';
 import { OrientSection } from './orienteering/orientSection';
 import { adminSession, logOut } from './auth/admin';
@@ -1015,6 +1016,26 @@ function gameSource(): GameSource | undefined {
       // Le numéro du canon (« 57 ») est gardé à part ; sinon dans son nom (« BP179 »).
       const label = ref !== undefined && ref !== '' ? String(ref) : typeof name === 'string' ? name : undefined;
       return [{ coord: f.geometry.coordinates, kind, height: typeof height === 'number' ? height : undefined, name: label }];
+    }),
+    // Les filets de protection et les barrières à neige dessinés sur le plan.
+    fences: fc.features.flatMap((f) => {
+      const { layer, kind } = f.properties;
+      if (layer !== 'equipment' || (kind !== 'net' && kind !== 'snow_fence')) return [];
+      const g = f.geometry;
+      const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : g.type === 'Polygon' ? g.coordinates : [];
+      return lines.filter((l) => l.length > 1).map((line) => ({ line, kind }));
+    }),
+    // Les services et locaux techniques du plan : un panneau à leur emplacement.
+    signs: fc.features.flatMap((f) => {
+      const { layer, kind, name } = f.properties;
+      if (f.geometry.type !== 'Point') return [];
+      const type =
+        layer === 'pois'
+          ? (POI_CATEGORIES as Record<string, { label: string; color: string }>)[kind]
+          : layer === 'equipment' && (kind === 'snow_plant' || kind === 'transformer')
+            ? EQUIPMENT[kind]
+            : undefined;
+      return type ? [{ coord: f.geometry.coordinates, label: name || type.label, color: type.color }] : [];
     }),
     // Les bâtiments de l'Éditeur, avec leur hauteur.
     buildings: fc.features
