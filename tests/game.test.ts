@@ -22,6 +22,7 @@ import {
   FOREST,
   Frame,
   groundOf,
+  hasPisteZones,
   heightAt,
   groomRelief,
   heightAt as altitudeAt,
@@ -522,10 +523,20 @@ describe('jeu : remontées', () => {
     expect(above(0)).toBeCloseTo(l.station, 1);
     expect(above(l.pts.length - 1)).toBeCloseTo(l.station, 1);
     expect(l.pylons.length).toBeGreaterThan(2);
-    for (const i of l.pylons) expect(above(i)).toBeCloseTo(l.height, 1);
-    for (let i = 3; i < l.pts.length - 3; i++) expect(above(i)).toBeGreaterThan(5.9);
+    // Les premiers pylônes sont plus bas (le câble descend en douceur vers la gare), les autres à leur hauteur.
+    const toEnd = (i: number) => Math.min(l.dist[i], l.length - l.dist[i]);
+    for (const i of l.pylons) {
+      if (toEnd(i) > 70) expect(above(i)).toBeCloseTo(l.height, 1);
+      else expect(above(i)).toBeGreaterThan(l.station);
+    }
+    for (let i = 0; i < l.pts.length; i++) if (toEnd(i) > 75) expect(above(i)).toBeGreaterThan(5.9);
     const tops = [0, ...l.pylons, l.pts.length - 1];
     for (let i = 1; i < tops.length; i++) expect(l.dist[tops[i]] - l.dist[tops[i - 1]]).toBeLessThan(320);
+    // Pas de cassure : à chaque pylône, le câble change de pente sans à-coup.
+    for (const i of l.pylons) {
+      const slope = (a: number, b: number) => Math.atan2(l.pts[b][2] - l.pts[a][2], Math.hypot(l.pts[b][0] - l.pts[a][0], l.pts[b][1] - l.pts[a][1]));
+      expect(Math.abs(slope(i - 1, i) - slope(i, i + 1))).toBeLessThan(0.3);
+    }
     const mid = cableAt(l, l.length / 2);
     expect(Math.abs(mid.y)).toBeLessThan(10);
     expect(Math.cos(mid.heading)).toBeCloseTo(1, 5);
@@ -734,6 +745,56 @@ describe('jeu : découverte, défis, exploits', () => {
   });
 });
 
+describe('jeu : cohérence du décor', () => {
+  const f = new Frame(0.58, 42.76);
+  const box = (x0: number, y0: number, x1: number, y1: number) => [f.toLngLat(x0, y0), f.toLngLat(x1, y0), f.toLngLat(x1, y1), f.toLngLat(x0, y1), f.toLngLat(x0, y0)];
+  const area = [...f.toLngLat(-600, -600), ...f.toLngLat(600, 600)] as [number, number, number, number];
+  const make = (src: Partial<Parameters<typeof paintWorld>[1]>) => {
+    const w = emptyWorld(f, [-600, -600, 600, 600], 4);
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 2000 - r * 1.2;
+    paintWorld(w, { area, pistes: [], lifts: [], forests: [], ...src });
+    return w;
+  };
+  const line = (x: number) => [f.toLngLat(x, 300), f.toLngLat(x, -300)];
+
+  it('un seul espace débutant dessiné n’efface pas les autres pistes', () => {
+    const pistes = [
+      { name: 'Espace débutant', kind: 'verte', areas: [[box(200, 0, 260, 60)]], lines: [] },
+      ...[-300, -200, -100, 0].map((x, i) => ({ name: `P${i}`, kind: 'bleue', areas: [], lines: [line(x)] })),
+    ];
+    expect(hasPisteZones({ pistes })).toBe(false);
+    const w = make({ pistes });
+    expect(groundOf(w).surface(-100, 0)).toBe('piste');
+    expect(groundOf(w).surface(230, 30)).toBe('piste');
+    // Avec les vraies bordures de presque toutes les pistes, les tracés seuls sont des doublons.
+    expect(hasPisteZones({ pistes: pistes.map((p, i) => (i < 4 ? { ...p, areas: [[box(i * 50, 0, i * 50 + 30, 60)]] } : p)) })).toBe(true);
+  });
+
+  it('la gare se pose à côté du bâtiment, jamais dedans, et sur de la neige damée', () => {
+    const w = make({
+      lifts: [{ name: 'Lac', kind: 'chair_lift', line: [f.toLngLat(0, -300), f.toLngLat(0, 300)] }],
+      buildings: [{ ring: box(-8, 290, 8, 306) }],
+    });
+    const top = w.lifts[0].pts[1];
+    expect(top[1]).toBeLessThan(285);
+    expect(top[1]).toBeGreaterThan(235);
+    expect(w.lifts[0].pts[0][1]).toBeCloseTo(-300, 3);
+    expect(groundOf(w).surface(top[0] + 12, top[1])).toBe('piste');
+    // Pas de jalons autour des gares.
+    expect(polePositions(w).length).toBe(0);
+  });
+
+  it('le câble passe au-dessus des bâtiments, et aucun pylône n’est planté dedans', () => {
+    const w = make({
+      lifts: [{ name: 'Lac', kind: 'chair_lift', line: [f.toLngLat(0, -300), f.toLngLat(0, 300)] }],
+      buildings: [{ ring: box(-10, -20, 10, 20), height: 9 }],
+    });
+    const [l] = liftLines(w);
+    l.pts.forEach(([x, y, z]) => Math.abs(y) < 20 && expect(z - heightAt(w, x, y)).toBeGreaterThan(11));
+    for (const i of l.pylons) expect(buildingAt(w, l.pts[i][0], l.pts[i][1])).toBeUndefined();
+  });
+});
+
 describe('jeu : le personnage', () => {
   const still: Motion = { x: 0, y: 0, z: 0, heading: 0, ground: () => 0, speed: 0, turnG: 0, toFall: 0, steep: 0, air: false, spin: 0, flip: 0, fakie: false, charge: 0, brake: false, push: false, fallen: 0, sink: 0 };
   /** Point le plus bas du personnage (tout compris) après une seconde dans cette posture. */
@@ -743,6 +804,56 @@ describe('jeu : le personnage', () => {
     k.root.updateMatrixWorld(true);
     return new THREE.Box3().setFromObject(k.root, true);
   };
+
+  it('bouge sans à-coup : ni saut de posture, ni arrêt net', () => {
+    const k = new SkierModel();
+    const head = new THREE.Vector3();
+    const speeds: number[] = [];
+    let last: THREE.Vector3 | undefined;
+    // Tout droit, puis un virage serré d'un coup, puis un freinage.
+    for (let i = 0; i < 240; i++) {
+      const m = i < 60 ? {} : i < 150 ? { turnG: 0.9, steer: 1 } : { brake: true };
+      k.update({ ...still, speed: 12, steep: 0.3, ...m }, 1 / 60);
+      k.eyes(head);
+      if (last) speeds.push(head.distanceTo(last) * 60);
+      last = head.clone();
+    }
+    for (let i = 1; i < speeds.length; i++) expect(Math.abs(speeds[i] - speeds[i - 1])).toBeLessThan(1);
+    expect(Math.max(...speeds)).toBeLessThan(6);
+  });
+
+  it('après un demi-tour en l’air, le corps ne pivote pas d’un coup à la réception', () => {
+    const k = new SkierModel();
+    const yaw = () => new THREE.Euler().setFromQuaternion(k.root.quaternion, 'YXZ').y;
+    for (let i = 0; i < 40; i++) k.update({ ...still, speed: 8, air: true, z: 1, spin: Math.min(Math.PI, i * 0.1) }, 1 / 60);
+    const before = yaw();
+    for (let i = 0; i < 60; i++) {
+      k.update({ ...still, speed: 8, fakie: true }, 1 / 60);
+      expect(Math.cos(yaw() - before)).toBeGreaterThan(0.99);
+    }
+  });
+
+  it('à la réception, le corps s’enfonce sur les jambes puis remonte', () => {
+    const k = new SkierModel();
+    const eye = new THREE.Vector3();
+    let z = 3;
+    let vz = 0;
+    for (let i = 0; i < 90; i++) {
+      vz -= 9.81 / 60;
+      z = Math.max(0, z + vz / 60);
+      if (z === 0) break;
+      k.update({ ...still, speed: 10, air: true, z, vz, airTime: 0.3 + i / 60, toLand: z / -vz }, 1 / 60);
+    }
+    const heights: number[] = [];
+    for (let i = 0; i < 90; i++) {
+      k.update({ ...still, speed: 10 }, 1 / 60);
+      heights.push(k.eyes(eye).y);
+    }
+    const low = Math.min(...heights);
+    expect(heights.indexOf(low)).toBeGreaterThan(3);
+    expect(heights.indexOf(low)).toBeLessThan(30);
+    expect(heights[89] - low).toBeGreaterThan(0.12);
+  });
 
   it('a la taille d’un adulte moyen, debout', () => {
     expect(SKIER_HEIGHT).toBeGreaterThan(1.62);

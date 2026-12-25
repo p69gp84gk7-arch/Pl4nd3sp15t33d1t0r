@@ -313,6 +313,23 @@ export const TREE_MIN = 3;
 /** Pistes qui ne sont pas damées (itinéraires hors-piste, randonnée). */
 const UNGROOMED = new Set(['horspiste', 'rando']);
 
+/**
+ * Le plan a-t-il les vraies bordures des pistes ? Une ou deux zones isolées (un espace débutant)
+ * ne suffisent pas : les autres pistes ne sont connues que par leur tracé, il faut les garder.
+ */
+export function hasPisteZones(src: Pick<GameSource, 'pistes'>): boolean {
+  const real = src.pistes.filter((p) => !p.kind.startsWith('fun:') && !UNGROOMED.has(p.kind));
+  const zones = real.filter((p) => p.areas.length).length;
+  return zones > 0 && zones * 3 >= real.length - zones;
+}
+
+/** Sorte de « piste » : la neige damée au pied et en haut des remontées. */
+export const YARD_KIND = 'gare';
+/** Rayon damé autour d'une gare, demi-largeur de l'accès à la piste, et distance de cette piste au plus (m). */
+const YARD_RADIUS = 36;
+const YARD_WAY = 11;
+const YARD_REACH = 110;
+
 export function paintWorld(w: World, src: GameSource): void {
   const { frame } = w;
   const local = (ring: Position[]) => ring.map((p) => frame.toLocal(p[0], p[1]));
@@ -335,10 +352,10 @@ export function paintWorld(w: World, src: GameSource): void {
       });
   });
   // Une piste qui a ses bordures n'est que ses bordures. Les tracés seuls ne comptent que si le
-  // plan n'a aucune bordure (sinon ce sont des doublons des zones, qui brouilleraient tout).
+  // plan n'a pas ces bordures (sinon ce sont des doublons des zones, qui brouilleraient tout).
   const zoned = new Uint8Array(w.piste.length);
   for (let i = 0; i < zoned.length; i++) zoned[i] = w.piste[i] ? 1 : 0;
-  const anyZone = src.pistes.some((p) => p.areas.length);
+  const anyZone = hasPisteZones(src);
   src.pistes.forEach((p, n) => {
     if (p.areas.length || anyZone || UNGROOMED.has(p.kind)) return;
     for (const line of p.lines) {
@@ -389,6 +406,13 @@ export function paintWorld(w: World, src: GameSource): void {
     const height = b.height && b.height > 0 ? Math.min(60, b.height) : GRAND_HOTEL.test(b.name ?? '') ? 22 : usualHeight(ring);
     return [{ ring, height, ...(b.kind ? { kind: b.kind } : {}), ...(b.name ? { name: b.name } : {}) }];
   });
+  clearStations(w);
+  // Un canon noté dans un bâtiment est planté juste devant.
+  for (const c of w.cannons) {
+    const house = buildingAt(w, c.x, c.y);
+    if (house) [c.x, c.y] = outsideRing(house.ring, c.x, c.y, 1.5);
+  }
+  groomYards(w);
   w.signs = (src.signs ?? []).flatMap((s) => {
     const p = frame.toLocal(s.coord[0], s.coord[1]);
     if (!inside(p) || !nearPiste(w, p[0], p[1])) return [];
@@ -397,6 +421,95 @@ export function paintWorld(w: World, src: GameSource): void {
     const [x, y] = house ? outsideRing(house.ring, p[0], p[1], 2.5) : p;
     return [{ x, y, label: s.label, color: s.color }];
   });
+}
+
+/** Place prise par une gare : demi-largeur, puis avant (vers la ligne) et arrière (m). */
+export const STATION_ROOM = { half: 5, front: 24, back: 9 };
+const STATION_SHIFT = 60;
+
+/** Un rectangle posé en (x, y), tourné vers `(ux, uy)`, touche-t-il un bâtiment ? */
+export function roomTaken(w: World, x: number, y: number, ux: number, uy: number, x0: number, x1: number, z0: number, z1: number): boolean {
+  const near = w.buildings.filter((b) => b.ring.some(([a, c]) => Math.hypot(a - x, c - y) < 90));
+  for (const b of near) {
+    for (const [a, c] of b.ring) {
+      const along = (a - x) * ux + (c - y) * uy;
+      const across = (a - x) * uy - (c - y) * ux;
+      if (along > z0 && along < z1 && across > x0 && across < x1) return true;
+    }
+    for (let l = z0; l <= z1; l += 2) for (let s = x0; s <= x1; s += 1.5) if (inRing(b.ring, x + ux * l + uy * s, y + uy * l - ux * s)) return true;
+  }
+  return false;
+}
+
+/**
+ * Sur le plan, le bout d'une remontée tombe souvent sur un bâtiment : la gare serait dessinée
+ * dedans et les sièges traverseraient les murs. On recule alors la gare le long de sa ligne,
+ * juste devant le bâtiment.
+ */
+function clearStations(w: World): void {
+  const { half, front, back } = STATION_ROOM;
+  for (const l of w.lifts) {
+    if (/carpet|rope/.test(l.kind)) continue;
+    for (const end of [0, 1]) {
+      const pts = end ? [...l.pts].reverse() : l.pts;
+      if (cellIndex(w, pts[0][0], pts[0][1]) < 0) continue;
+      const length = pts.reduce((a, p, i) => (i ? a + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0);
+      let walked = 0;
+      search: for (let i = 0; i + 1 < pts.length; i++) {
+        const [a, b] = [pts[i], pts[i + 1]];
+        const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (!d) continue;
+        const [ux, uy] = [(b[0] - a[0]) / d, (b[1] - a[1]) / d];
+        for (let t = 0; t < d; t += 2) {
+          if (walked + t > Math.min(STATION_SHIFT, length / 3)) break search;
+          const [x, y] = [a[0] + ux * t, a[1] + uy * t];
+          if (roomTaken(w, x, y, ux, uy, -half, half, -back, front)) continue;
+          if (walked + t > 0) {
+            const rest: [number, number][] = [[x, y], ...pts.slice(i + 1)];
+            l.pts = end ? rest.reverse() : rest;
+          }
+          break search;
+        }
+        walked += d;
+      }
+    }
+  }
+}
+
+/** La neige est damée autour des gares, et jusqu'à la piste voisine : on n'y arrive jamais dans la poudreuse. */
+function groomYards(w: World): void {
+  const ends = w.lifts.flatMap((l) => [l.pts[0], l.pts[l.pts.length - 1]]).filter(([x, y]) => cellIndex(w, x, y) >= 0);
+  if (!ends.length) return;
+  w.pistes.push({ name: '', kind: YARD_KIND });
+  const id = w.pistes.length;
+  const from = w.piste.slice();
+  const paint = (i: number) => {
+    if (w.piste[i]) return;
+    w.surf[i] = PISTE;
+    w.piste[i] = id;
+  };
+  for (const [x, y] of ends) {
+    const ring = Array.from({ length: 24 }, (_, k): [number, number] => [x + Math.cos((k * Math.PI) / 12) * YARD_RADIUS, y + Math.sin((k * Math.PI) / 12) * YARD_RADIUS]);
+    fillPolygon(w, [ring], paint);
+    w.borders.push({ piste: id, ring });
+    // L'accès à la piste la plus proche.
+    let best: [number, number] | undefined;
+    let bestD = YARD_REACH;
+    for (let a = 0; a < 48; a++)
+      for (let d = 0; d < bestD; d += w.cell) {
+        const p: [number, number] = [x + Math.cos((a * Math.PI) / 24) * d, y + Math.sin((a * Math.PI) / 24) * d];
+        const i = cellIndex(w, p[0], p[1]);
+        if (i < 0 || buildingAt(w, p[0], p[1])) break;
+        if (!from[i]) continue;
+        best = p;
+        bestD = d;
+        break;
+      }
+    if (!best || bestD < YARD_RADIUS) continue;
+    const way: [number, number][] = [[x, y], best];
+    strokeLine(w, way, YARD_WAY, paint);
+    for (const side of [-1, 1]) w.borders.push({ piste: id, ring: offsetLine(way, YARD_WAY * side), open: true });
+  }
 }
 
 /** Largeur (m) des langues de neige entre deux pistes que le dameur passe aussi. */
@@ -708,7 +821,7 @@ export interface Departure {
  * ont (les tracés seuls sont alors des doublons) ; sinon toutes.
  */
 export function usedPistes(src: GameSource): GamePiste[] {
-  return src.pistes.some((p) => p.areas.length) ? src.pistes.filter((p) => p.areas.length) : src.pistes;
+  return hasPisteZones(src) ? src.pistes.filter((p) => p.areas.length) : src.pistes;
 }
 
 export function departures(w: World, src: GameSource): Departure[] {

@@ -16,6 +16,8 @@ html,
 body {
   margin: 0;
   height: 100%;
+  /* Taper deux fois vite n'agrandit pas la page. */
+  touch-action: manipulation;
 }
 
 body {
@@ -3411,6 +3413,11 @@ body.mode-game #map {
   background: #fff4e5;
   color: #6b4100;
   font-size: 13px;
+}
+.game-hud,
+.game-minimap,
+.game-board-row {
+  touch-action: manipulation;
 }
 .game-minimap {
   position: absolute;

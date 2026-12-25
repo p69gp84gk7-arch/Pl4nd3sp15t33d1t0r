@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cableAt, carriersAt, type LiftLine, type LiftModel } from './lifts';
 import { meshHeight } from './scene';
-import { heightAt, type World } from './world';
+import { heightAt, roomTaken, type World } from './world';
 
 const GALVA = '#a3abb3';
 const STEEL = '#8a949f';
@@ -257,7 +257,8 @@ function rail(x: number, z0: number, z1: number): Part[] {
   return p;
 }
 
-function stationParts(l: LiftLine, top: boolean): Part[] {
+/** Une gare. `cabin` : de quel côté est la cabane du conducteur (1 à droite, −1 à gauche, 0 : pas de place). */
+function stationParts(l: LiftLine, top: boolean, cabin: -1 | 0 | 1 = 1): Part[] {
   const p: Part[] = [];
   const s = l.side;
   const hs = l.station;
@@ -274,8 +275,8 @@ function stationParts(l: LiftLine, top: boolean): Part[] {
     p.push([box(s * 2 + 0.5, 0.2, 0.3, 0, hs + 0.45, 1), DARK]);
     if (!top) {
       p.push([box(0.9, 0.7, 1.5, 0, hs + 0.9, 1), '#c9ced4']);
-      p.push(...hut(s + 3.6, 1.5, { wall: DARK_WOOD, base: DARK_WOOD, size: 2.5 }));
-      p.push(...rail(s + 1.1, -7, 0));
+      if (cabin) p.push(...hut(cabin * (s + 3.6), 1.5, { wall: DARK_WOOD, base: DARK_WOOD, size: 2.5 }));
+      if (cabin) p.push(...rail(cabin * (s + 1.1), -7, 0));
     }
     return p;
   }
@@ -322,9 +323,9 @@ function stationParts(l: LiftLine, top: boolean): Part[] {
     p.push([box(1.5, y - 0.7, 3.2, 0, (y - 0.7) / 2, z + 3.5), CONCRETE]);
     for (const x of [-0.7, 0.7]) p.push([rod(0.2, 0.26, y - 0.6, x, (y - 0.6) / 2, z - 7, 10), GALVA]);
     // Quai de neige bordé, portillons, tapis d'embarquement et cabane.
-    p.push(...rail(h + 1.1, z - 4, z + 9));
+    if (cabin) p.push(...rail(cabin * (h + 1.1), z - 4, z + 9));
     if (!top) for (let i = 0; i < 7; i++) p.push([box(0.08, 1.05, 0.5, s - 1.75 + i * 0.58, 0.6, z + 6.5), '#d23b32']);
-    p.push(...hut(h + 3.2, top ? 1 : 4, { size: 3.6 }));
+    if (cabin) p.push(...hut(cabin * (h + 3.2), top ? 1 : 4, { size: 3.6 }));
     return p;
   }
   if (l.model === 'quad') {
@@ -335,8 +336,8 @@ function stationParts(l: LiftLine, top: boolean): Part[] {
     p.push([loft([[hs + 2.25, 1.0, 2.0], [hs + 1.9, 1.25, 2.4], [hs + 1.2, 1.3, 2.5]]).translate(0, 0, 1.2), top ? '#8b949c' : '#e9ecef']);
     p.push([box(1.6, 0.18, 3.4, 0, hs + 2.34, 1.2), SNOW]);
     if (!top) p.push([box(s * 1.2 + 0.6, 0.12, 5.5, s, 0.3, 3.4), '#f07f1a']);
-    p.push(...rail(s + 2, 0, 9));
-    p.push(...hut(s + 4.4, top ? 0 : 3, { size: 3 }));
+    if (cabin) p.push(...rail(cabin * (s + 2), 0, 9));
+    if (cabin) p.push(...hut(cabin * (s + 4.4), top ? 0 : 3, { size: 3 }));
     return p;
   }
   // Fixe plus ancien : cabine blanche vitrée sur une seule colonne de béton, long train de galets.
@@ -354,8 +355,8 @@ function stationParts(l: LiftLine, top: boolean): Part[] {
     p.push([box(2.0, 0.85, 0.06, 0, hs + 2.0, -0.52), GLASS]);
     p.push([box(2.8, 0.22, 4.3, 0, hs + 3.2, 1.7), SNOW]);
   }
-  p.push(...rail(s + 2, 0, 9));
-  p.push(...hut(s + 4.2, top ? 0 : 3, { base: DARK_WOOD, wall: WOOD, size: 2.9 }));
+  if (cabin) p.push(...rail(cabin * (s + 2), 0, 9));
+  if (cabin) p.push(...hut(cabin * (s + 4.2), top ? 0 : 3, { base: DARK_WOOD, wall: WOOD, size: 2.9 }));
   return p;
 }
 
@@ -384,13 +385,11 @@ export function buildLifts(w: World, lines: LiftLine[], step: number): THREE.Gro
       [l.side, false],
       [-l.side, true],
     ] as const) {
-      const pts: THREE.Vector3[] = [];
-      for (let s = 0; s <= l.length + 0.01; s += Math.min(10, l.length)) {
+      // Le câble passe exactement par ses points d'appui : il repose sur les galets des pylônes.
+      const pts = l.dist.map((s) => {
         const p = cableAt(l, s, side, down);
-        pts.push(new THREE.Vector3(p.x, p.z, -p.y));
-      }
-      const end = cableAt(l, l.length, side, down);
-      pts.push(new THREE.Vector3(end.x, end.z, -end.y));
+        return new THREE.Vector3(p.x, p.z, -p.y);
+      });
       group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cable));
     }
     const heading = (i: number) => {
@@ -408,7 +407,11 @@ export function buildLifts(w: World, lines: LiftLine[], step: number): THREE.Gro
       const [x, y] = l.pts[i];
       // La gare regarde vers la ligne : en bas vers le haut, en haut vers le bas.
       const h = heading(i) + (top ? Math.PI : 0);
-      for (const [g, hex] of stationParts(l, top)) parts.push(planted(w, step, g, x, y, heightAt(w, x, y) - 0.2, h, hex));
+      // La cabane se met du côté libre ; s'il y a des bâtiments des deux côtés, c'est l'un d'eux qui sert.
+      const [ux, uy] = [Math.sin(h), Math.cos(h)];
+      const taken = (s: number) => roomTaken(w, x, y, ux, uy, s > 0 ? l.side + 1.5 : -l.side - 8, s > 0 ? l.side + 8 : -l.side - 1.5, -8, 3);
+      const cabin = !taken(1) ? 1 : !taken(-1) ? -1 : 0;
+      for (const [g, hex] of stationParts(l, top, cabin)) parts.push(planted(w, step, g, x, y, heightAt(w, x, y) - 0.2, h, hex));
     }
   }
   if (parts.length) {

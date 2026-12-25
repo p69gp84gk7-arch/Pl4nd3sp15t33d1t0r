@@ -4,7 +4,7 @@
  *
  * Positions en mètres : x vers l'est, y vers le nord, z l'altitude.
  */
-import { heightAt, worldBbox, type World } from './world';
+import { heightAt, inRing, worldBbox, type World } from './world';
 
 export type CarrierType = 'chair' | 'cabin' | 'tbar' | 'carpet';
 
@@ -66,7 +66,9 @@ export interface LiftLine extends LiftSpec {
   pylons: number[];
 }
 
-const SAMPLE = 20;
+const SAMPLE = 10;
+/** Écart minimal entre une gare et le premier pylône, ou entre deux pylônes (m). */
+const MIN_SPAN = 18;
 /** Flèche du câble au milieu d'une portée (part de la portée). */
 const SAG = 0.012;
 
@@ -74,18 +76,23 @@ const SAG = 0.012;
  * Le profil du câble : bas dans les gares, porté par des pylônes ailleurs. Les pylônes sont
  * posés au plus loin possible, tant que le câble (droit, avec sa flèche) reste assez haut
  * au-dessus de la neige. Renvoie les numéros des points porteurs (gares comprises) et les
- * hauteurs du câble.
+ * hauteurs du câble. `roofs` : hauteur des bâtiments sous la ligne, à survoler ; on n'y plante
+ * pas de pylône.
  */
-export function cableProfile(flat: [number, number][], ground: number[], spec: LiftSpec): { tops: number[]; z: number[] } {
+export function cableProfile(flat: [number, number][], ground: number[], spec: LiftSpec, roofs: number[] = []): { tops: number[]; z: number[] } {
   const n = flat.length;
   const along = [0];
   for (let i = 1; i < n; i++) along.push(along[i - 1] + Math.hypot(flat[i][0] - flat[i - 1][0], flat[i][1] - flat[i - 1][1]));
   const total = along[n - 1];
-  const topZ = (i: number) => ground[i] + (i === 0 || i === n - 1 ? spec.station : spec.height);
+  // À côté d'un bâtiment à survoler, il faut un pylône plus haut que son toit.
+  const roofNear = (i: number) => roofs.reduce((top, r, k) => (r && Math.abs(along[k] - along[i]) < 45 ? Math.max(top, r + 5) : top), 0);
+  // Les pylônes proches des gares sont plus bas : le câble y descend en pente douce, sans cassure.
+  const topZ = (i: number) => ground[i] + (i === 0 || i === n - 1 ? spec.station : Math.max(roofNear(i), Math.min(spec.height, spec.station + 1.2 + Math.min(along[i], total - along[i]) * 0.14)));
   // Près des gares, le câble descend : on y demande moins de hauteur.
   const need = (k: number) => {
     const d = Math.min(along[k], total - along[k]);
-    return Math.min(spec.clearance, spec.station - 0.3 + d * 0.12);
+    const roof = roofs[k] ?? 0;
+    return Math.max(Math.min(spec.clearance, spec.station - 0.3 + d * 0.09), roof ? roof + 3.5 : 0);
   };
   const cableZ = (a: number, b: number, k: number) => {
     const t = (along[k] - along[a]) / (along[b] - along[a] || 1);
@@ -107,14 +114,33 @@ export function cableProfile(flat: [number, number][], ground: number[], spec: L
   }
   let a = 0;
   while (a < n - 1) {
+    // Au plus près : à une bonne distance du pylône d'avant et de la gare du haut, hors des bâtiments.
     let b = a + 1;
-    for (let j = a + 2; j < n && along[j] - along[a] <= spec.span; j++) if (ok(a, j)) b = j;
+    while (b < n - 1 && (along[b] - along[a] < MIN_SPAN || total - along[b] < MIN_SPAN || roofs[b])) b++;
+    for (let j = b + 1; j < n && along[j] - along[a] <= spec.span; j++) if ((j === n - 1 || (total - along[j] >= MIN_SPAN && !roofs[j])) && ok(a, j)) b = j;
     tops.push(b);
     a = b;
   }
   const z = new Array<number>(n);
   for (let t = 0; t + 1 < tops.length; t++) for (let k = tops[t]; k <= tops[t + 1]; k++) z[k] = cableZ(tops[t], tops[t + 1], k);
   return { tops, z };
+}
+
+/** Hauteur du bâtiment sous chaque point de la ligne (0 : aucun), à `half` mètres de part et d'autre. */
+function roofsUnder(w: World, flat: [number, number][], half: number): number[] {
+  return flat.map(([x, y], i) => {
+    const a = flat[Math.max(0, i - 1)];
+    const b = flat[Math.min(flat.length - 1, i + 1)];
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const [ux, uy] = [(b[0] - a[0]) / d, (b[1] - a[1]) / d];
+    let top = 0;
+    for (const h of w.buildings) {
+      if (h.height <= top || !h.ring.some(([p, q]) => Math.hypot(p - x, q - y) < 90)) continue;
+      const over = [-5, 0, 5].some((l) => [-half, 0, half].some((s) => inRing(h.ring, x + ux * l + uy * s, y + uy * l - ux * s)));
+      if (over) top = h.height;
+    }
+    return top;
+  });
 }
 
 /**
@@ -149,7 +175,8 @@ export function liftLines(w: World): LiftLine[] {
     }
     if (flat.length < 2) continue;
     const ground = flat.map(([x, y]) => heightAt(w, x, y));
-    const { tops, z } = cableProfile(flat, ground, spec);
+    const side = { cabin10: 3, six: 3, quad: 2.4, quadOld: 2.4, triple: 2.1, platter: 1.4, rope: 1, carpet: 0 }[spec.model];
+    const { tops, z } = cableProfile(flat, ground, spec, spec.type === 'carpet' || spec.type === 'tbar' ? [] : roofsUnder(w, flat, side + 2));
     const p3 = flat.map(([x, y], i): [number, number, number] => [x, y, z[i]]);
     const dist = [0];
     for (let i = 1; i < p3.length; i++)
@@ -164,7 +191,7 @@ export function liftLines(w: World): LiftLine[] {
       pts: p3,
       dist,
       length,
-      side: { cabin10: 3, six: 3, quad: 2.4, quadOld: 2.4, triple: 2.1, platter: 1.4, rope: 1, carpet: 0 }[spec.model],
+      side,
       pylons: tops.slice(1, -1),
     });
   }

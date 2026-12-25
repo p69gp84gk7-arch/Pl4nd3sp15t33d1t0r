@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { el } from '../panorama/panoramaEditor';
 import { icon } from '../ui/glyphs';
-import { downhill, FALL_TIME, GRABS, SKI, SNOWBOARD, startSkier, step, wrap, type Grab, type Input, type Landing, type Skier } from './physics';
+import { downhill, FALL_TIME, GRABS, SKI, SNOWBOARD, startSkier, step, timeToLand, wrap, type Grab, type Input, type Landing, type Skier } from './physics';
 import {
   ACHIEVEMENTS,
   challenges,
@@ -65,6 +65,7 @@ import {
   Frame,
   groomRelief,
   groundOf,
+  hasPisteZones,
   heightAt,
   landingSpot,
   outsideRing,
@@ -133,7 +134,7 @@ const KEYS = {
 /** Touches directes des grabs (1 à 5, dans l'ordre de GRABS). */
 const GRAB_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'];
 /** Enfoncement des skis dans la neige non damée (m). */
-const POWDER_SINK = 0.06;
+const POWDER_SINK = 0.012;
 
 /** Un grand drapeau d'arrivée (mât et banderole), visible de loin. */
 function makeFlag(): THREE.Group {
@@ -267,12 +268,24 @@ export class GameView {
     this.hud.hidden = true;
     this.mini.hidden = this.hud.hidden;
     this.pads.hidden = true;
+    this.noZoom();
     window.addEventListener('keydown', (e) => this.onKey(e, true));
     window.addEventListener('keyup', (e) => this.onKey(e, false));
     window.addEventListener('blur', () => this.keys.clear());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.playing && !this.paused) this.openPause();
     });
+  }
+
+  /** Taper vite sur l'écran ne doit ni agrandir la page, ni sélectionner du texte (Safari sur iPhone). */
+  private noZoom(): void {
+    const stop = (e: Event) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) this.root.addEventListener(ev, stop, { passive: false });
+    // Les menus gardent leur défilement et leurs boutons ; les autres boutons, leur clic.
+    const free = (e: Event) => !!(e.target as Element | null)?.closest?.('.game-menu, .game-minimap, button:not(.game-pad)');
+    for (const ev of ['touchstart', 'touchend']) this.root.addEventListener(ev, (e) => !free(e) && stop(e), { passive: false });
   }
 
   /** Le plan a changé (pistes, forêts, remontées) : le domaine sera repeint. */
@@ -339,7 +352,7 @@ export class GameView {
         this.mapImage = this.baseCanvas = undefined;
         this.world = w;
         this.deps = departures(w, src);
-        this.zones = src.pistes.filter((p) => p.areas.length).length;
+        this.zones = hasPisteZones(src) ? src.pistes.filter((p) => p.areas.length).length : 0;
         this.loadProgress(w, src);
         this.makeScene(w);
         if (this.skier && !groundOf(w).inside(this.skier.x, this.skier.y)) {
@@ -1167,7 +1180,7 @@ export class GameView {
       this.drawSkier(w, this.skier, inp);
       const sk = this.skier;
       if (sk.air || sk.fallen || sk.speed < 0.8) this.tracks.lift();
-      else this.tracks.add(w, this.fine.step, sk.x, sk.y, sk.heading, this.look.board, this.sinkAt(w, sk) > 0.02);
+      else this.tracks.add(w, this.fine.step, sk.x, sk.y, sk.heading, this.look.board, this.sinkAt(w, sk) > 0);
       if (!this.paused) this.placeCamera(false, dt);
       this.updateHud(w, this.skier);
       this.drawMinimap(w, this.skier, dt);
@@ -1227,6 +1240,12 @@ export class GameView {
         push: inp.push,
         fallen: s.fallen > 0 ? Math.min(1, s.fallen * 3) : 0,
         sink: this.sinkAt(w, s),
+        steer: inp.steer,
+        vz: s.vz,
+        airTime: s.airTime,
+        toLand: s.air ? timeToLand(s, groundOf(w)) : 0,
+        spinV: s.spinV,
+        flipV: s.flipV,
       },
       this.lastDt,
     );
@@ -1263,7 +1282,7 @@ export class GameView {
   private sprayFrom(s: Skier, inp: Input, dt: number): void {
     if (s.air) return;
     const w = this.world!;
-    const deep = this.sinkAt(w, s) > 0.02;
+    const deep = this.sinkAt(w, s) > 0;
     const g = Math.abs(s.turnG);
     const hard = Math.abs(s.side) * 1.5 + (inp.brake ? s.speed : 0) + (g > 0.25 ? s.speed * g * 0.7 : 0) + (deep ? s.speed * 0.8 : 0);
     if (hard < 3 || s.speed < 3) return;
