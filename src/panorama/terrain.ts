@@ -133,16 +133,15 @@ export function gridSize(b: Bbox, max: number): [number, number] {
   return [Math.max(8, Math.round(w * k)), Math.max(8, Math.round(h * k))];
 }
 
-/** Relief mondial (tuiles Terrarium) rééchantillonné sur une grille régulière. */
-export async function terrariumGrid(b: Bbox, cols: number, rows: number, z: number, signal?: AbortSignal): Promise<Grid> {
-  const n = 2 ** z;
+/** Lit le relief mondial (tuiles Terrarium) d'une emprise, au niveau de détail `z`. */
+async function terrariumSampler(b: Bbox, z: number, signal?: AbortSignal): Promise<(X: number, Y: number) => number> {
   const half = Math.PI * EARTH;
-  const tile = (2 * half) / n;
+  const tile = (2 * half) / 2 ** z;
   const x0 = Math.floor((b[0] + half) / tile);
   const x1 = Math.floor((b[2] + half) / tile);
   const y0 = Math.floor((half - b[3]) / tile);
   const y1 = Math.floor((half - b[1]) / tile);
-  const tiles = new Map<string, { bbox: Bbox; data: Float32Array }>();
+  const tiles = new Map<string, Grid>();
   const jobs: Promise<void>[] = [];
   for (let x = x0; x <= x1; x++)
     for (let y = y0; y <= y1; y++)
@@ -159,21 +158,34 @@ export async function terrariumGrid(b: Bbox, cols: number, rows: number, z: numb
           const px = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
           const data = new Float32Array(bmp.width * bmp.height);
           for (let i = 0; i < data.length; i++) data[i] = decodeTerrarium(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]);
-          tiles.set(`${x}/${y}`, { bbox: tileBounds3857(z, x, y), data });
+          tiles.set(`${x}/${y}`, { bbox: tileBounds3857(z, x, y), cols: bmp.width, rows: bmp.height, h: data });
         })(),
       );
   await Promise.all(jobs);
+  return (X, Y) => {
+    const t = tiles.get(`${Math.floor((X + half) / tile)}/${Math.floor((half - Y) / tile)}`);
+    return t ? sample(t, X, Y) : NaN;
+  };
+}
+
+/** Relief mondial rééchantillonné sur une grille régulière ; `inner` : une emprise lue plus finement. */
+export async function terrariumGrid(b: Bbox, cols: number, rows: number, z: number, signal?: AbortSignal, inner?: Bbox): Promise<Grid> {
+  const [far, near] = await Promise.all([
+    terrariumSampler(b, z, signal),
+    inner ? terrariumSampler(inner, z + 1, signal).catch(() => undefined) : undefined,
+  ]);
   const g: Grid = { bbox: b, cols, rows, h: new Float32Array(cols * rows).fill(NaN) };
   for (let r = 0; r < rows; r++)
     for (let c = 0; c < cols; c++) {
       const [X, Y] = cellCenter(g, c, r);
-      const tx = Math.floor((X + half) / tile);
-      const ty = Math.floor((half - Y) / tile);
-      const t = tiles.get(`${tx}/${ty}`);
-      if (!t) continue;
-      const side = Math.sqrt(t.data.length);
-      const sub: Grid = { bbox: t.bbox, cols: side, rows: side, h: t.data };
-      g.h[r * cols + c] = sample(sub, X, Y);
+      let v = NaN;
+      if (near && inner && X > inner[0] && X < inner[2] && Y > inner[1] && Y < inner[3]) {
+        v = near(X, Y);
+        // Raccord en douceur au bord de la partie fine (sur 1,5 km).
+        const edge = Math.min(X - inner[0], inner[2] - X, Y - inner[1], inner[3] - Y) / 1500;
+        if (edge < 1) v = v * edge + far(X, Y) * (1 - edge);
+      }
+      g.h[r * cols + c] = Number.isFinite(v) ? v : far(X, Y);
     }
   return g;
 }
@@ -194,7 +206,7 @@ export interface PanoramaTerrain {
 
 /** Points sur le grand côté de la grille principale et de celle des montagnes autour. */
 const MAIN_MAX = 900;
-const BACK_MAX = 640;
+const BACK_MAX = 900;
 
 /**
  * Télécharge le relief d'une zone (emprise en longitudes, latitudes).
@@ -244,7 +256,9 @@ export async function loadTerrain(area: Bbox, surroundings: boolean, say: (msg: 
     const bb = surroundingsBox(area);
     const [bc, br] = gridSize(bb, BACK_MAX);
     try {
-      back = await terrariumGrid(bb, bc, br, 11, signal);
+      // Plus fin à moins de 16 km : ce sont les versants que l'on voit derrière les pistes.
+      const [mx, my] = [(bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2];
+      back = await terrariumGrid(bb, bc, br, 11, signal, [mx - 16000, my - 16000, mx + 16000, my + 16000]);
       fillHoles(back);
     } catch {
       back = undefined;
@@ -254,66 +268,51 @@ export async function loadTerrain(area: Bbox, surroundings: boolean, say: (msg: 
 }
 
 /**
- * Ombres portées : pour chaque case, 1 si le soleil est caché par le relief, sinon 0.
+ * Ombres portées : 1 là où le relief cache le soleil, 0 au soleil, entre les deux au bord.
  * `hd` : altitudes (rehaussées) ; `cw`, `ch` : taille d'une case en mètres (est, nord) ;
  * `sun` : direction vers le soleil (est, nord, haut), de longueur quelconque.
+ *
+ * On balaie la grille en s'éloignant du soleil : chaque case reçoit de sa voisine côté soleil
+ * la hauteur de l'ombre, qui baisse avec la distance. Un seul passage, quelle que soit la
+ * longueur des ombres : c'est ce qui permet de tourner la vue du doigt.
  */
 export function castShadows(hd: Float32Array, cols: number, rows: number, cw: number, chh: number, sun: [number, number, number]): Float32Array {
-  const out = new Float32Array(cols * rows);
+  const n = cols * rows;
+  const out = new Float32Array(n);
   const horiz = Math.hypot(sun[0], sun[1]);
   if (horiz < 1e-6 || sun[2] <= 0) return out;
-  // Un pas d'une case dans la direction du soleil (en cases), et la montée du rayon par pas.
-  const ex = sun[0] / horiz;
-  const ny = sun[1] / horiz;
-  const stepM = Math.min(cw, chh);
-  const dc = (ex * stepM) / cw;
-  const dr = (-ny * stepM) / chh;
-  const rise = (sun[2] / horiz) * stepM;
-  const maxSteps = Math.ceil(Math.hypot(cols, rows) * 1.5);
-  let hmax = -Infinity;
-  for (const v of hd) hmax = Math.max(hmax, v);
-  const at = (x: number, y: number) => {
-    const x0 = Math.floor(x);
-    const y0 = Math.floor(y);
-    const fx = x - x0;
-    const fy = y - y0;
-    const i = y0 * cols + x0;
-    const a = hd[i] + (hd[i + 1] - hd[i]) * fx;
-    const b = hd[i + cols] + (hd[i + cols + 1] - hd[i + cols]) * fx;
-    return a + (b - a) * fy;
-  };
-  const raw = new Float32Array(cols * rows);
-  for (let r = 0; r < rows; r++)
-    for (let c = 0; c < cols; c++) {
-      const i = r * cols + c;
-      let z = hd[i] + 0.5;
-      let x = c;
-      let y = r;
-      for (let s = 0; s < maxSteps; s++) {
-        x += dc;
-        y += dr;
-        z += rise;
-        if (z > hmax || x < 0 || y < 0 || x >= cols - 1 || y >= rows - 1) break;
-        if (at(x, y) > z) {
-          raw[i] = 1;
-          break;
-        }
-      }
+  // Vers le soleil, en cases par mètre (les lignes descendent vers le sud).
+  const dc = sun[0] / horiz / cw;
+  const dr = -sun[1] / horiz / chh;
+  const byCol = Math.abs(dc) >= Math.abs(dr);
+  const lead = byCol ? dc : dr;
+  const dir = lead > 0 ? 1 : -1;
+  // Un pas d'une case sur l'axe principal : décalage sur l'autre axe, et baisse de l'ombre.
+  const slide = (byCol ? dr : dc) / Math.abs(lead);
+  const drop = sun[2] / horiz / Math.abs(lead);
+  const [N, M] = byCol ? [cols, rows] : [rows, cols];
+  const [sa, sb] = byCol ? [1, cols] : [cols, 1];
+  const soft = Math.max(1, Math.min(cw, chh) * 0.35);
+  const NONE = -1e9;
+  // Hauteur jusqu'où l'ombre monte (relief compris), colonne après colonne.
+  let prev = new Float32Array(M).fill(NONE);
+  let next = new Float32Array(M);
+  const k0 = Math.floor(slide);
+  const f = slide - k0;
+  for (let a = dir > 0 ? N - 1 : 0; a >= 0 && a < N; a -= dir) {
+    for (let b = 0; b < M; b++) {
+      const j = b + k0;
+      const p = j >= 0 && j < M ? prev[j] : NONE;
+      const q = f > 0 ? (j + 1 >= 0 && j + 1 < M ? prev[j + 1] : NONE) : p;
+      const top = p + (q - p) * f - drop;
+      const i = a * sa + b * sb;
+      const h = hd[i];
+      if (top > h) {
+        out[i] = Math.min(1, (top - h) / soft);
+        next[b] = top;
+      } else next[b] = h;
     }
-  // Bords adoucis d'une case : l'ombre reste nette à l'échelle du plan, sans marches d'escalier.
-  for (let r = 0; r < rows; r++)
-    for (let c = 0; c < cols; c++) {
-      let sum = 0;
-      let n = 0;
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dx = -1; dx <= 1; dx++) {
-          const rr = r + dy;
-          const cc = c + dx;
-          if (rr < 0 || cc < 0 || rr >= rows || cc >= cols) continue;
-          sum += raw[rr * cols + cc] * (dx || dy ? 1 : 2);
-          n += dx || dy ? 1 : 2;
-        }
-      out[r * cols + c] = sum / n;
-    }
+    [prev, next] = [next, prev];
+  }
   return out;
 }

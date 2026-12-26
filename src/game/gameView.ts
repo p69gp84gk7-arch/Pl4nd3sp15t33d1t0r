@@ -7,7 +7,7 @@
  */
 import { userKey } from '../auth/space';
 import * as THREE from 'three';
-import { el } from '../panorama/panoramaEditor';
+import { el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
 import { downhill, FALL_TIME, GRABS, SKI, SNOWBOARD, startSkier, step, timeToLand, wrap, type Grab, type Input, type Landing, type Skier } from './physics';
 import {

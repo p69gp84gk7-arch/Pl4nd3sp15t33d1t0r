@@ -3471,7 +3471,7 @@ button.rpl-seg.on {
   color: var(--muted);
 }
 
-/* ---------- Panorama peint ---------- */
+/* ---------- Perspective peinte ---------- */
 .pano-dialog {
   z-index: 41;
 }
@@ -3480,25 +3480,36 @@ button.rpl-seg.on {
   align-items: center;
   justify-content: center;
   /* Les outils restent au-dessus de l'image, sans cacher le ciel et les noms des sommets. */
-  padding-top: 52px;
-  box-sizing: border-box;
+  padding: 52px 8px 8px;
   position: relative;
   overflow: hidden;
   touch-action: none;
   cursor: grab;
   user-select: none;
+  -webkit-user-select: none;
 }
 .pano-stage:active {
   cursor: grabbing;
 }
+.pano-stage.over-label {
+  cursor: move;
+}
+.pano-stage.dropping {
+  outline: 3px dashed var(--accent);
+  outline-offset: -6px;
+  border-radius: 10px;
+}
+.pano-stage.exporting .pano-preview {
+  opacity: 0.55;
+}
 .pano-tools {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  z-index: 2;
+  top: 6px;
+  left: 8px;
   display: flex;
   gap: 4px;
   align-items: center;
-  flex-wrap: wrap;
   padding: 4px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.92);
@@ -3527,6 +3538,10 @@ button.rpl-seg.on {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
+}
+.pano-tools button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .pano-minus {
   font-size: 20px;
@@ -3559,50 +3574,281 @@ button.rpl-seg.on {
   border-right: 4px solid transparent;
   border-bottom: 7px solid #c62828;
 }
-.pano-fine summary {
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--muted);
-  margin: 4px 0;
-}
 .flat-stage canvas.pano-preview {
   position: static;
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: auto;
+  flex: none;
 }
-.pano-side h3 {
-  margin: 14px 0 4px;
-  font-size: 13px;
+/* Ce qui est sélectionné sur l'image, avec ses poignées. */
+.pano-sel {
+  position: absolute;
+  z-index: 1;
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8);
+  pointer-events: none;
 }
-.pano-status {
-  margin: 10px 0;
-  font-size: 12px;
-  color: var(--muted);
-  min-height: 2.6em;
+.pano-grip {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: #fff;
+  pointer-events: auto;
+}
+/* La zone à toucher est plus grande que la poignée dessinée. */
+.pano-grip::after {
+  content: '';
+  position: absolute;
+  inset: -13px;
+}
+.pano-grip.size {
+  right: -9px;
+  bottom: -9px;
+  cursor: nwse-resize;
+}
+.pano-grip.turn {
+  left: calc(50% - 8px);
+  top: -30px;
+  cursor: grab;
+}
+.pano-grip.turn::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 14px;
+  height: 14px;
+  border-left: 1.5px solid var(--accent);
+}
+.pano-guide {
+  position: absolute;
+  width: 0;
+  border-left: 1px dashed #d61f69;
+  pointer-events: none;
 }
 
-/* Réglages du panorama rangés en groupes repliables */
+/* Panneau : les onglets restent en haut, les boutons d'impression en bas, le milieu défile. */
+.flat-side.pano-side {
+  width: 340px;
+  flex: none;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.pano-side > h2,
+.pano-side > .hint {
+  margin: 10px 14px 6px;
+}
+.pano-side > .flat-buttons {
+  padding: 10px 14px;
+}
+.pano-side > .pano-status {
+  margin: 6px 14px 0;
+}
+.pano-status {
+  margin: 0;
+  min-height: 1.3em;
+  font-size: 12px;
+  color: var(--muted);
+}
 .pano-controls {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pano-controls .subtabs {
+  padding: 6px 4px 0;
+}
+.pano-controls .subtabs button {
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 1px 5px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 7px 7px 0 0;
+  background: transparent;
+  font-size: 11.5px;
+}
+.pano-controls .subtabs button.on {
+  border-color: var(--line);
+  background: #fff;
+}
+.pano-controls .subpane {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 12px 14px 18px;
+}
+.pano-controls .subpane[hidden],
+.pano-controls [hidden] {
+  display: none !important;
+}
+.pano-controls .hint {
+  margin: 0;
+  font-size: 12px;
+}
+.pf-inspector {
+  flex: none;
+  max-height: 55%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 14px 12px;
+  background: #eaf2fc;
+  border-bottom: 1px solid #c5d9f2;
+}
+.pf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pf-stack,
+.pf-block {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+.pf-in {
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+.pf-block + .pf-block {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.pano-controls .flat-row {
+  gap: 3px;
+  font-size: 13px;
+}
+.pf-slide > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pf-slide output {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pano-controls input[type='range'] {
+  width: 100%;
+  margin: 2px 0;
+  accent-color: var(--accent);
+}
+.pano-controls input[type='text'],
+.pano-controls textarea,
+.pano-controls select {
+  width: 100%;
+  padding: 7px;
+  font: inherit;
+  /* 16 px : l'iPhone n'agrandit pas la page quand on écrit. */
+  font-size: max(16px, 1em);
+  border: 1px solid #c9d3df;
+  border-radius: 7px;
+  background: #fff;
+}
+@media (pointer: fine) {
+  .pano-controls input[type='text'],
+  .pano-controls textarea,
+  .pano-controls select {
+    font-size: 13px;
+  }
+}
+.pano-controls textarea {
+  resize: vertical;
+}
+.pano-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.pano-controls .subpanes button:not(.pf-mini):not(.pf-name),
+.pf-inspector button:not(.pf-mini) {
+  padding: 7px 10px;
+}
+.pano-controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pano-controls .flat-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+}
+.pano-controls .flat-check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+}
+.pf-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pf-pair > * {
+  flex: 1 1 0;
+  min-width: max-content;
+}
+.pf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pf-chips button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.pf-sub {
+  margin: 4px 0 -4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pf-corners {
+  display: flex;
+  gap: 6px;
+}
+.pf-corners button {
+  position: relative;
+  width: 40px;
+  height: 30px;
+  padding: 0 !important;
+}
+.pf-corners i {
+  position: absolute;
+  width: 11px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.pf-corners [data-corner^='t'] i {
+  top: 4px;
+}
+.pf-corners [data-corner^='b'] i {
+  bottom: 4px;
+}
+.pf-corners [data-corner$='l'] i {
+  left: 4px;
+}
+.pf-corners [data-corner$='r'] i {
+  right: 4px;
+}
 .pano-group {
   border-top: 1px solid var(--line);
-  padding-top: 8px;
+  padding-top: 9px;
 }
 .pano-group > summary {
   cursor: pointer;
   font-weight: 700;
   font-size: 13px;
-  margin-bottom: 8px;
 }
-.pano-group[open] > summary {
-  margin-bottom: 10px;
-}
-.pano-group > :not(summary) + :not(summary) {
+.pano-group > :not(summary) {
   margin-top: 10px;
 }
 .pano-colors {
@@ -3614,9 +3860,9 @@ button.rpl-seg.on {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
 }
-.pano-color input[type='color'] {
+.pano-side input[type='color'] {
   width: 34px;
   height: 28px;
   padding: 0;
@@ -3625,44 +3871,94 @@ button.rpl-seg.on {
   background: none;
   flex: none;
 }
-.pano-names {
-  max-height: 170px;
+.pano-names,
+.pf-legend {
+  max-height: 260px;
   overflow-y: auto;
-  padding: 4px 6px;
+  padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 7px;
   background: #fff;
-  font-size: 12px;
 }
-.pano-names .flat-check {
-  display: block;
+.pano-names .hint {
+  padding: 6px;
+}
+.pf-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 0;
 }
-/* Une case par ligne, le texte bien aligné à côté. */
-.pano-side details .flat-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 3px 0;
+.pf-row.off {
+  opacity: 0.7;
 }
-.pano-side details .flat-check input {
+.pf-row.off button.pf-name:disabled {
+  opacity: 0.7;
+}
+.pf-row input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+}
+.pano-controls button.pf-mini {
   flex: none;
-  margin: 1px 0 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.pano-controls button.pf-mini:hover:not(:disabled) {
+  background: #e4ebf3;
+  color: var(--ink);
+}
+.pf-legend .pf-mini:nth-last-of-type(-n + 2) {
+  width: 22px;
+}
+.pano-controls button.pf-name {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 5px 6px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  overflow: hidden;
+}
+.pano-controls button.pf-name:hover:not(:disabled) {
+  background: #eef4fb;
+}
+.pano-controls button.pf-name.on {
+  background: #dbe9fb;
+}
+.pf-name small {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pf-items img {
+  width: 34px;
+  height: 24px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: #e4ebf3;
 }
 @media (pointer: coarse) {
-  .pano-side details .flat-check {
-    padding: 7px 0;
+  .pano-controls .flat-check {
+    padding: 4px 0;
   }
-}
-.pano-stage.over-label {
-  cursor: move;
-}
-.pano-ghost {
-  position: absolute;
-  border: 2px dashed #1d4f9c;
-  border-radius: 4px;
-  background: rgba(29, 79, 156, 0.12);
-  pointer-events: none;
+  .pano-controls button.pf-mini {
+    width: 34px;
+    height: 34px;
+  }
+  .pf-legend .pf-mini:nth-last-of-type(-n + 2) {
+    width: 28px;
+  }
+  .pano-controls input[type='range'] {
+    height: 30px;
+  }
 }
 
 /* ---------- Onglet Perspective ---------- */
@@ -3681,39 +3977,83 @@ body.mode-perspective #side,
 body.mode-perspective #map {
   display: none;
 }
-.persp .pano-side {
-  width: 320px;
-  flex: none;
-}
 .persp-buttons {
+  flex: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  position: sticky;
-  bottom: -14px;
-  margin: 0 -16px -14px;
-  padding: 10px 16px 14px;
+  gap: 6px;
+  padding: 8px 14px 12px;
   background: #fff;
   border-top: 1px solid var(--line);
+}
+.persp-buttons .pano-status:empty {
+  display: none;
+}
+.persp-buttons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 .persp-wait {
   margin: auto;
   color: var(--muted);
 }
-@media (max-width: 800px) {
-  .persp {
+/* Écran étroit ou tablette tenue droite : l'image en haut sur toute la largeur, les réglages dessous. */
+@media (max-width: 800px), (max-width: 1100px) and (orientation: portrait) {
+  .persp,
+  .pano-dialog {
     flex-direction: column;
   }
-  .persp .pano-side {
+  .persp .flat-side.pano-side,
+  .pano-dialog .flat-side.pano-side {
     width: auto;
     flex: 1;
     min-height: 0;
     max-height: none;
   }
-  .persp .pano-stage {
+  .persp .pano-stage,
+  .pano-dialog .pano-stage {
     flex: none;
-    height: 48%;
-    margin: 6px;
+    height: 44%;
+    margin: 0;
+    padding: 46px 6px 6px;
+  }
+  .pano-tools {
+    top: 4px;
+    left: 6px;
+  }
+  .persp-buttons {
+    padding: 6px 12px 8px;
+  }
+}
+@media (min-width: 700px) and (max-width: 1100px) and (orientation: portrait) {
+  .persp .pano-stage,
+  .pano-dialog .pano-stage {
+    height: 56%;
+  }
+  /* Assez large pour deux colonnes de réglages. */
+  .pano-controls .subpane {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+    gap: 12px 24px;
+  }
+  .pano-controls .subpane > .hint,
+  .pano-controls .subpane > .pf-chips {
+    grid-column: 1 / -1;
+  }
+  .pf-inspector {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+    gap: 9px 24px;
+  }
+  .pf-inspector[hidden] {
+    display: none;
+  }
+  .pf-head {
+    grid-column: 1 / -1;
   }
 }
 
@@ -4619,10 +4959,15 @@ details.more summary {
   user-select: all;
 }
 
-/* Téléphone : les outils de l'aperçu tiennent sur deux lignes, au-dessus de l'image. */
+/* Téléphone : les outils de l'aperçu tiennent sur une ligne, au-dessus de l'image. */
 @media (max-width: 520px) {
-  .pano-stage {
-    padding-top: 96px;
+  .pano-tools button span:not(.pano-minus) {
+    display: none;
+  }
+  .pano-tools button {
+    width: 34px;
+    justify-content: center;
+    padding: 0;
   }
 }
 

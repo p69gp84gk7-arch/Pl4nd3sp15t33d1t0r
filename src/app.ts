@@ -429,6 +429,8 @@ async function openStation(s: Station): Promise<void> {
     panel.setStatus(err instanceof Error ? err.message : String(err), 'error');
   } finally {
     loading = false;
+    // La vue en perspective attendait peut-être la station.
+    perspective.invalidate();
   }
   // Le plan de la station a peut-être changé sur un autre appareil : on le reprend du tableur.
   await syncWithSheet();
@@ -990,6 +992,7 @@ viewSection.panoramaSource = () => ({
   mapBearing: () => (planMap.map.getPitch() > 5 ? planMap.map.getBearing() : 180),
   // Le domaine skiable : l'emprise des pistes et remontées, avec une petite marge.
   skiArea: () => {
+    syncTargets();
     let [w, so, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
     const [W, S, E, N] = station.bbox;
     for (const t of opsModel.targets) {
@@ -1074,7 +1077,7 @@ const perspective = new LazyTab(
     const { PerspectiveView } = await import('./panorama/perspectiveView');
     return () => {
       const view = new PerspectiveView(document.getElementById('perspective')!, {
-        source: () => viewSection.panoramaSource(),
+        source: () => (loading ? undefined : viewSection.panoramaSource()),
         onChange: (s) => (viewSection.perspective = s),
         onCompose: (s) => {
           viewSection.perspective = s;
@@ -1239,10 +1242,20 @@ const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
 opsModel.onChange(() => bubbles.update(opsModel.targets, opsModel.state));
 // La liste des pistes suit le plan ; chaque modification d'une piste est notée au registre.
 let targetsTimer: number | undefined;
+const readTargets = () => {
+  targetsTimer = undefined;
+  opsModel.setFeatures(store.toCollection().features);
+};
 store.onChange(() => {
   window.clearTimeout(targetsTimer);
-  targetsTimer = window.setTimeout(() => opsModel.setFeatures(store.toCollection().features), 150);
+  targetsTimer = window.setTimeout(readTargets, 150);
 });
+/** Met la liste des pistes à jour tout de suite, si le plan vient de changer. */
+function syncTargets(): void {
+  if (targetsTimer === undefined) return;
+  window.clearTimeout(targetsTimer);
+  readTargets();
+}
 store.onEdit((changes) => opsModel.logEdits(changes));
 
 // ---------- Page d'accueil ----------

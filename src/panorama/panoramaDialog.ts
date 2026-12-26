@@ -5,8 +5,10 @@
  */
 import { icon } from '../ui/glyphs';
 import { loadLandmarks } from './landmarks';
-import { paintPanorama, type PanoramaFrame, type PanoramaScene } from './painter';
-import { createPanoramaEditor, el } from './panoramaEditor';
+import { loadLogos } from './pageItems';
+import { paintPanorama, type PaintRequest, type PanoramaScene } from './painter';
+import { el } from '../ui/dom';
+import { createPanoramaEditor } from './panoramaEditor';
 import { DEFAULT_PANORAMA, normalizePanorama, type PanoramaSettings } from './projection';
 import { loadTerrain, surroundingsBox, toLngLatBbox, type Bbox, type PanoramaTerrain } from './terrain';
 
@@ -40,23 +42,26 @@ function terrainFor(area: Bbox, surroundings: boolean, say: (m: string) => void)
 const areaOf = (src: PanoramaSource, s: PanoramaSettings): Bbox =>
   s.area === 'view' && s.bbox ? s.bbox : s.area === 'pistes' ? (src.skiArea?.() ?? src.domain) : src.domain;
 
-/** Peint un panorama avec des réglages enregistrés (nouvelle image, même cadrage). */
-export async function renderPanorama(
-  src: PanoramaSource,
-  s: PanoramaSettings,
-  say: (m: string) => void,
-  width = s.width,
-  frame?: PanoramaFrame,
-): Promise<HTMLCanvasElement> {
+/** Les réglages qui demandent de relire le relief ou le plan. */
+export const requestKey = (s: PanoramaSettings): string => JSON.stringify([s.area, s.area === 'view' ? s.bbox : 0, s.surroundings, s.peakLabels || s.placeLabels]);
+
+/** Relief, sommets et villages, puis ce qu'il y a sur le plan : tout pour peindre avec ces réglages. */
+export async function loadRequest(src: PanoramaSource, s: PanoramaSettings, say: (m: string) => void, width = s.width): Promise<PaintRequest> {
   const area = areaOf(src, s);
-  const terrain = await terrainFor(area, s.surroundings, say);
+  const [terrain, landmarks] = await Promise.all([
+    terrainFor(area, s.surroundings, say),
+    // Sommets et villages : lus une fois dans OpenStreetMap (sans connexion, il n'y en a simplement pas).
+    s.peakLabels || s.placeLabels ? loadLandmarks(toLngLatBbox(surroundingsBox(area))) : undefined,
+    loadLogos(s.items),
+  ]);
   const scene = src.scene(area);
-  // Sommets et villages : lus une fois dans OpenStreetMap (sans connexion, il n'y en a simplement pas).
-  if (s.peakLabels || s.placeLabels) {
-    say('Sommets et villages…');
-    scene.landmarks = await loadLandmarks(toLngLatBbox(surroundingsBox(area)));
-  }
-  return paintPanorama(terrain, scene, s, width, say, frame);
+  if (landmarks) scene.landmarks = landmarks;
+  return { terrain, scene, S: s, width };
+}
+
+/** Peint un panorama avec des réglages enregistrés (nouvelle image, même cadrage). */
+export async function renderPanorama(src: PanoramaSource, s: PanoramaSettings, say: (m: string) => void, width = s.width): Promise<HTMLCanvasElement> {
+  return paintPanorama({ ...(await loadRequest(src, s, say, width)), bare: true }, say);
 }
 
 /**
@@ -93,8 +98,8 @@ export function openPanoramaDialog(
     document.body.append(dialog);
 
     const close = (result?: { canvas: HTMLCanvasElement; settings: PanoramaSettings }) => {
-      ed.stop();
       dialog.remove();
+      ed.stop();
       document.removeEventListener('keydown', onKey);
       resolve(result);
     };
@@ -104,16 +109,15 @@ export function openPanoramaDialog(
     document.addEventListener('keydown', onKey);
     cancel.addEventListener('click', () => close());
     add.addEventListener('click', async () => {
-      ed.stop();
       add.disabled = true;
       try {
-        const canvas = await renderPanorama(src, s, ed.say);
+        const canvas = await ed.exporting(async (painter, r) => painter.whole((await painter.prepareSlowly({ ...r, bare: true }, ed.say))!, ed.say));
         close({ canvas, settings: { ...s } });
       } catch (err) {
         ed.say(`Panorama impossible : ${err instanceof Error ? err.message : String(err)}`);
         add.disabled = false;
       }
     });
-    ed.refresh(0);
+    ed.reload();
   });
 }
