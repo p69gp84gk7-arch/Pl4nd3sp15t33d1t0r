@@ -9,7 +9,7 @@ import { carrierGeometry, farCarrier } from '../src/game/liftModels';
 import { aroundHeight } from '../src/game/surround';
 import { treeSpots, trunkRadius } from '../src/game/trees';
 import { crosses, fenceSegments } from '../src/game/planDetails';
-import { parseSettings } from '../src/game/settings';
+import { parseSettings, SIZES } from '../src/game/settings';
 import { skateLeg } from '../src/game/skate';
 import { SKIER_HEIGHT, SkierModel, solveLimb, type Motion } from '../src/game/skierModel';
 import * as THREE from 'three';
@@ -611,13 +611,38 @@ describe('jeu : remontées', () => {
   });
 
   it('sur une bosse, il faut plus de pylônes que sur une pente régulière', () => {
-    const spec = liftSpec('chair_lift');
+    const spec = { ...liftSpec('chair_lift'), span: 220 };
     const flat = Array.from({ length: 41 }, (_, i): [number, number] => [0, i * 20]);
     const even = cableProfile(flat, flat.map(([, y]) => y * 0.4), spec);
     const bump = cableProfile(flat, flat.map(([, y]) => y * 0.4 + 60 * Math.sin((Math.PI * y) / 800)), spec);
     expect(bump.tops.length).toBeGreaterThan(even.tops.length);
     const g = flat.map(([, y]) => y * 0.4 + 60 * Math.sin((Math.PI * y) / 800));
     for (let i = 3; i < 38; i++) expect(bump.z[i] - g[i]).toBeGreaterThan(5.9);
+  });
+
+  it('les pylônes relevés sur le plan sont tous dans le jeu, au bon endroit', () => {
+    // Les sommets du tracé : une gare, sept pylônes (dont deux jumeaux près du départ), une gare.
+    const ys = [-400, -380, -368, -250, -120, 10, 150, 290, 400];
+    const w = world([{ name: 'Céciré', kind: 'chair_lift', line: ys.map((y) => ll(0, y)) }]);
+    const [l] = liftLines(w);
+    const at = l.pylons.map((i) => l.pts[i][1]);
+    for (const y of ys.slice(1, -1)) expect(at.some((v) => Math.abs(v - y) < 0.5)).toBe(true);
+    // Un téléski aussi a les siens.
+    const [t] = liftLines(world([{ name: 'Baby', kind: 'drag_lift', line: [ll(0, -200), ll(0, -140), ll(0, -30), ll(0, 60)] }]));
+    expect(t.pylons.map((i) => Math.round(t.pts[i][1]))).toEqual([-140, -30]);
+    // Sans pylône sur le plan : un tous les cent mètres environ.
+    const [auto] = liftLines(world([{ name: 'Lac', kind: 'chair_lift', line: [ll(0, -400), ll(0, 400)] }]));
+    expect(auto.pylons.length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('dans un creux, le pylône est plus haut : le câble ne casse pas', () => {
+    const spec = liftSpec('chair_lift');
+    const flat = Array.from({ length: 41 }, (_, i): [number, number] => [0, i * 10]);
+    const g = flat.map(([, y]) => 0.3 * y + 18 * Math.abs(y / 200 - 1));
+    const { tops, z } = cableProfile(flat, g, spec, [], [10, 20, 30]);
+    expect(tops).toContain(20);
+    expect(z[20] - g[20]).toBeGreaterThan(spec.height + 3);
+    for (const i of tops.slice(1, -1)) expect(z[i] - g[i]).toBeLessThan(spec.height + 9.1);
   });
 
   it('les sièges sont répartis sur la boucle et avancent avec le temps', () => {
@@ -1006,8 +1031,10 @@ describe('jeu : le personnage', () => {
   });
 
   it('a la taille d’un adulte moyen, debout', () => {
-    expect(SKIER_HEIGHT).toBeGreaterThan(1.62);
-    expect(SKIER_HEIGHT).toBeLessThan(1.78);
+    expect(SKIER_HEIGHT * SIZES.normal.scale).toBeGreaterThan(1.62);
+    expect(SKIER_HEIGHT * SIZES.normal.scale).toBeLessThan(1.78);
+    // Au départ, il est plus petit : le domaine paraît plus grand.
+    expect(SKIER_HEIGHT * SIZES[parseSettings(null, true).size].scale).toBeLessThan(1.6);
     const b = lowest({});
     expect(b.max.y).toBeGreaterThan(1.5);
     expect(b.max.y).toBeLessThan(1.8);

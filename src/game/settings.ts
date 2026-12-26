@@ -2,9 +2,9 @@
 
 /** Les caméras : distance derrière le skieur et hauteur (m) ; `head` : dans ses yeux ; `side` : de côté. */
 export const CAMERAS = {
-  near: { label: 'Proche', back: 3.6, up: 1.7 },
-  normal: { label: 'Normale', back: 5.4, up: 2.2 },
-  far: { label: 'Éloignée', back: 11, up: 4.6 },
+  near: { label: 'Proche', back: 4.4, up: 1.9 },
+  normal: { label: 'Normale', back: 7.2, up: 2.8 },
+  far: { label: 'Éloignée', back: 13, up: 5.4 },
   head: { label: 'Yeux du skieur', back: 0, up: 1.5 },
   side: { label: 'De côté', back: 0, up: 1.6 },
 } as const;
@@ -36,8 +36,17 @@ export const TURNS = {
 } as const;
 export type TurnId = keyof typeof TURNS;
 
+/** Taille du skieur : `scale` agrandit tout le personnage (1,85 m à l'échelle 1). */
+export const SIZES = {
+  small: { label: 'Petit', scale: 0.82 },
+  normal: { label: 'Moyen', scale: 0.92 },
+  tall: { label: 'Grand', scale: 1 },
+} as const;
+export type SizeId = keyof typeof SIZES;
+
 export interface GameSettings {
   camera: CameraId;
+  size: SizeId;
   quality: QualityId;
   slopes: SlopeId;
   turns: TurnId;
@@ -49,11 +58,12 @@ const KEY = 'plan-des-pistes:jeu-reglages';
 
 /** Relit des réglages enregistrés ; ce qui manque ou n'existe plus reprend sa valeur de départ. */
 export function parseSettings(raw: string | null, touch: boolean): GameSettings {
-  const out: GameSettings = { camera: 'normal', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', map: true };
+  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', map: true };
   try {
     const o = JSON.parse(raw ?? '{}') as Record<string, unknown>;
     const pick = <T extends string>(v: unknown, list: Record<T, unknown>, d: T): T => (typeof v === 'string' && Object.hasOwn(list, v) ? (v as T) : d);
     out.camera = pick(o.camera, CAMERAS, out.camera);
+    out.size = pick(o.size, SIZES, out.size);
     out.quality = pick(o.quality, QUALITIES, out.quality);
     out.slopes = pick(o.slopes, SLOPES, out.slopes);
     out.turns = pick(o.turns, TURNS, out.turns);

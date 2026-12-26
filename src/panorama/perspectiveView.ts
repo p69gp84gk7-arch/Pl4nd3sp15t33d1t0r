@@ -1,11 +1,14 @@
 /**
- * Onglet « Perspective » : un atelier à part pour régler la grande vue peinte de toute la station
- * (angle, multi-perspective, sommets du fond, noms des secteurs et des villages, couleurs)
- * avant la mise en page et l'impression. Le réglage est gardé avec le projet.
+ * Onglet « Perspective » : l'atelier de la grande vue peinte de toute la station, jusqu'à la
+ * feuille imprimée (légende, logos, textes, PDF). Le réglage est gardé avec le projet.
  */
+import { PAPER_LABELS } from '../flatten/page';
+import { printImage } from '../flatten/printImage';
+import { el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
-import { renderPanorama, type PanoramaSource } from './panoramaDialog';
-import { createPanoramaEditor, el, type PanoramaEditor } from './panoramaEditor';
+import { printWidth, saveBlob, sheetMm, sheetPdf, sheetPng } from './exportSheet';
+import type { PanoramaSource } from './panoramaDialog';
+import { createPanoramaEditor, type PanoramaEditor } from './panoramaEditor';
 import { DEFAULT_PANORAMA, normalizePanorama, PERSPECTIVE_PRESET, type PanoramaSettings } from './projection';
 
 export interface PerspectiveOptions {
@@ -13,7 +16,7 @@ export interface PerspectiveOptions {
   source: () => PanoramaSource | undefined;
   /** Le réglage a changé (à enregistrer avec le projet). */
   onChange: (s: PanoramaSettings) => void;
-  /** « Mettre en page et imprimer » : ouvrir le Composer avec cette vue. */
+  /** « Assembler plusieurs vues » : ouvrir le Composer avec cette vue. */
   onCompose: (s: PanoramaSettings) => void;
   /** Nom de fichier de l'image (sans extension). */
   fileName: () => string;
@@ -26,9 +29,8 @@ export class PerspectiveView {
   private settings: PanoramaSettings = perspectiveDefaults();
   private editor?: PanoramaEditor;
   private active = false;
-  /** Il faut repeindre l'aperçu la prochaine fois que l'onglet s'affiche. */
-  private stale = true;
   private saveTimer: number | undefined;
+  private reloadTimer: number | undefined;
 
   constructor(
     private root: HTMLElement,
@@ -38,33 +40,45 @@ export class PerspectiveView {
   /** Réglages enregistrés dans le projet (ou ceux de départ). */
   apply(saved: PanoramaSettings | undefined): void {
     this.settings = saved ? normalizePanorama(saved) : perspectiveDefaults();
+    this.root.replaceChildren();
     this.editor?.stop();
     this.editor = undefined;
-    this.stale = true;
     if (this.active) this.build();
   }
 
   /** Les données du plan ont changé (pistes, forêts…) : l'aperçu sera repeint. */
   invalidate(): void {
-    this.stale = true;
-    if (this.active && this.editor) {
-      this.stale = false;
-      this.editor.refresh(800);
-    }
+    if (!this.active) return;
+    window.clearTimeout(this.reloadTimer);
+    this.reloadTimer = window.setTimeout(
+      () => {
+        if (!this.active) return;
+        if (this.editor) this.editor.reload();
+        else this.build();
+      },
+      // La station vient de finir de se charger : on peint tout de suite.
+      this.editor ? 800 : 0,
+    );
   }
 
   setActive(on: boolean): void {
     this.active = on;
     this.root.hidden = !on;
     if (!on) {
+      this.flush();
       this.editor?.stop();
       return;
     }
     if (!this.editor) this.build();
-    else if (this.stale) {
-      this.stale = false;
-      this.editor.refresh(0);
-    }
+    else this.editor.reload();
+  }
+
+  /** Enregistre tout de suite un réglage encore en attente. */
+  private flush(): void {
+    if (this.saveTimer === undefined) return;
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    this.opts.onChange({ ...this.settings });
   }
 
   private build(): void {
@@ -74,62 +88,78 @@ export class PerspectiveView {
       return;
     }
     const s = this.settings;
+    const compose = el(
+      'button',
+      { type: 'button', title: 'Pose cette feuille dans « Composer le plan », pour y ajouter des vues de secteurs ou des encarts' },
+      icon('layers'),
+      'Assembler avec d’autres vues…',
+    );
     const ed = createPanoramaEditor(src, s, {
-      previewWidth: 1400,
       preset: PERSPECTIVE_PRESET,
-      onChange: (v) => {
+      exports: [compose],
+      onChange: () => {
         window.clearTimeout(this.saveTimer);
-        this.saveTimer = window.setTimeout(() => this.opts.onChange({ ...v }), 600);
+        this.saveTimer = window.setTimeout(() => this.flush(), 600);
       },
     });
     this.editor = ed;
-    const station = el(
-      'button',
-      { type: 'button', title: 'Regard vers le sud, toute la station, sommets du fond, secteurs et villages, neige claire' },
-      icon('mountain-snow'),
-      'Comme le plan de la station',
+    const pdf = el('button', { type: 'button', class: 'primary', title: 'PDF à la taille exacte du papier, prêt pour l’imprimeur' }, icon('file-text'), 'PDF');
+    const print = el('button', { type: 'button', title: 'Imprimer directement' }, icon('printer'), 'Imprimer');
+    const png = el('button', { type: 'button', title: 'Enregistrer l’image (PNG)' }, icon('image-down'), 'Image');
+    const buttons = [pdf, print, png];
+    /** Lance une sortie : un seul travail à la fois, l'aperçu reprend ensuite. */
+    const run = (b: HTMLButtonElement, work: () => Promise<string>) =>
+      b.addEventListener('click', async () => {
+        for (const x of buttons) x.disabled = true;
+        ed.stage.classList.add('exporting');
+        let done: string;
+        try {
+          done = await work();
+        } catch (err) {
+          done = `Impossible : ${err instanceof Error ? err.message : String(err)}`;
+        }
+        for (const x of buttons) x.disabled = false;
+        ed.stage.classList.remove('exporting');
+        // Après le dernier message de l'aperçu.
+        setTimeout(() => ed.say(done), 900);
+      });
+    const cm = (v: number) => (v / 10).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+    run(pdf, () =>
+      ed.exporting(async (painter, r, ratio) => {
+        const mm = sheetMm(r.S, ratio);
+        const blob = await sheetPdf(painter, r, ratio, ed.say);
+        saveBlob(blob, `${this.opts.fileName()}${r.S.page.paper ? `-${r.S.page.paper}` : ''}.pdf`);
+        const paper = r.S.page.paper ? (PAPER_LABELS[r.S.page.paper] ?? '').split(' (')[0] : 'sans papier choisi';
+        return `PDF enregistré : ${cm(mm[0])} × ${cm(mm[1])} cm (${paper}), ${(blob.size / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo.`;
+      }),
     );
-    station.addEventListener('click', () => ed.set({ ...DEFAULT_PANORAMA, ...PERSPECTIVE_PRESET, width: s.width, offsets: {} }, 0));
-    const png = el('button', { type: 'button' }, icon('download'), 'Enregistrer l’image (PNG)');
-    const compose = el('button', { type: 'button', class: 'primary' }, icon('printer'), 'Mettre en page et imprimer…');
-    png.addEventListener('click', async () => {
-      ed.stop();
-      png.disabled = true;
-      try {
-        const canvas = await renderPanorama(src, s, ed.say);
-        const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
-        if (!blob) throw new Error('image vide');
-        const a = el('a', { href: URL.createObjectURL(blob), download: `${this.opts.fileName()}.png` });
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-        ed.say(`Image enregistrée (${canvas.width} × ${canvas.height} pixels).`);
-      } catch (err) {
-        ed.say(`Image impossible : ${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        png.disabled = false;
-      }
-    });
+    run(print, () =>
+      ed.exporting(async (painter, r, ratio) => {
+        const mm = sheetMm(r.S, ratio);
+        const out = await sheetPng(painter, { ...r, width: printWidth(mm, r.S.page.dpi) }, ed.say);
+        printImage(URL.createObjectURL(out.blob), mm, r.S.title, 0);
+        return 'Dans la fenêtre d’impression, choisissez le même papier et l’échelle « 100 % ».';
+      }),
+    );
+    run(png, () =>
+      ed.exporting(async (painter, r) => {
+        const out = await sheetPng(painter, r, ed.say);
+        saveBlob(out.blob, `${this.opts.fileName()}.png`);
+        return `Image enregistrée (${out.width} × ${out.height} pixels).`;
+      }),
+    );
     compose.addEventListener('click', () => {
-      window.clearTimeout(this.saveTimer);
+      this.flush();
       this.opts.onChange({ ...s });
       this.opts.onCompose({ ...s });
     });
     const side = el(
       'div',
       { class: 'flat-side pano-side persp-side' },
-      el('h2', {}, 'Perspective'),
-      el(
-        'p',
-        { class: 'hint' },
-        'Réglez ici la grande vue peinte de toute la station : l’angle, les sommets du fond, les noms et les couleurs. Le réglage est gardé avec le projet ; la mise en page le reprend tel quel.',
-      ),
-      station,
       ed.controls,
-      ed.status,
-      el('div', { class: 'persp-buttons' }, compose, png),
+      el('div', { class: 'persp-buttons' }, ed.status, el('div', { class: 'flat-buttons' }, ...buttons)),
     );
     this.root.replaceChildren(ed.stage, side);
-    this.stale = false;
-    ed.refresh(0);
+    ed.reload();
   }
 }

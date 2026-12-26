@@ -1,5 +1,5 @@
 /**
- * Le personnage du jeu : un skieur (1,70 m environ avec casque et chaussures) ou un snowboardeur,
+ * Le personnage du jeu : un skieur (sa taille se règle, voir `SIZES`) ou un snowboardeur,
  * aux proportions d'un adulte.
  *
  * Son corps n'est pas un empilement de pièces : la veste, les manches et le pantalon sont des
@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { type Grab, SKATE_MAX } from './physics';
+import { SIZES } from './settings';
 import { skateBody, skateLeg, type SkateLeg } from './skate';
 
 /** Ce que porte le joueur : skis ou snowboard, et les couleurs de sa tenue. */
@@ -31,8 +32,6 @@ export interface SkierLook {
 
 export const DEFAULT_LOOK: SkierLook = { board: false, jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' };
 
-/** Échelle de tout le personnage : un skieur de taille moyenne (1,70 m environ, casque compris). */
-const SCALE = 0.92;
 
 /** Mesures du squelette, avant agrandissement (m). */
 export const BODY = {
@@ -55,8 +54,8 @@ export const BODY = {
   helmet: 0.15,
 } as const;
 
-/** Taille du personnage debout, casque et chaussures compris (m). */
-export const SKIER_HEIGHT = (BODY.hip + BODY.spine + BODY.head + BODY.helmet) * SCALE;
+/** Taille du personnage debout, casque et chaussures compris (m), à l'échelle 1 (voir `SIZES`). */
+export const SKIER_HEIGHT = BODY.hip + BODY.spine + BODY.head + BODY.helmet;
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -691,7 +690,11 @@ export class SkierModel {
   private clock = 0;
   private fresh = true;
 
-  constructor(readonly look: SkierLook = DEFAULT_LOOK) {
+  /** `size` : échelle du personnage (1 = 1,85 m, casque et chaussures compris). */
+  constructor(
+    readonly look: SkierLook = DEFAULT_LOOK,
+    private size: number = SIZES.normal.scale,
+  ) {
     const board = look.board;
     const cloth = clothTexture();
     const fabric = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0, side: THREE.DoubleSide, bumpMap: cloth, bumpScale: 1.1, envMapIntensity: 0.55 });
@@ -1047,7 +1050,7 @@ export class SkierModel {
     });
 
     // Un léger halo sombre sous les pieds (l'ombre portée vient du soleil).
-    this.root.scale.setScalar(SCALE);
+    this.root.scale.setScalar(this.size);
     this.head.scale.setScalar(0.95);
     this.shadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.8, 24).rotateX(-Math.PI / 2),
@@ -1059,6 +1062,12 @@ export class SkierModel {
   /** La tache d'ombre au sol (à ajouter à la scène). */
   get ground(): THREE.Object3D {
     return this.shadow;
+  }
+
+  /** Change sa taille (réglage du menu pause). */
+  resize(size: number): void {
+    this.size = size;
+    this.root.scale.setScalar(size);
   }
 
   /** Où sont ses yeux (repère three.js), pour la caméra « Yeux du skieur ». */
@@ -1159,12 +1168,12 @@ export class SkierModel {
     }
 
     // 3. Mise en place : salto autour du centre du corps, chute couchée dans la neige.
-    const base = m.seat !== undefined ? m.seat - this.pose.hip * SCALE + 0.1 : m.air ? Math.max(m.z, lift) : lift - this.pose.sink;
+    const base = m.seat !== undefined ? m.seat - this.pose.hip * this.size + 0.1 : m.air ? Math.max(m.z, lift) : lift - this.pose.sink;
     this.weight(m, base, snap, dt);
     this.skeleton();
     this.root.position.set(m.x, base, -m.y);
     if (flip) {
-      const c = V(0, this.shown.hip * 0.85 * SCALE, 0);
+      const c = V(0, this.shown.hip * 0.85 * this.size, 0);
       const before = c.clone().applyQuaternion(q);
       q.multiply(new THREE.Quaternion().setFromAxisAngle(X, -flip * Math.cos(sw)));
       this.root.position.add(before).sub(c.applyQuaternion(q));

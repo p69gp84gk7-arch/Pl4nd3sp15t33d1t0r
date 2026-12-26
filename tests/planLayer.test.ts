@@ -15,7 +15,7 @@ describe('Perspective : réglages', () => {
     const s = normalizePanorama({});
     expect(s.lifts && s.buildings && s.services && s.roads).toBe(true);
     expect(s.title).toBe('');
-    expect(s.titleSize).toBe(1);
+    expect(s.texts.title.size).toBe(1);
     expect(DEFAULT_PANORAMA.buildings).toBe(true);
   });
 
@@ -24,12 +24,12 @@ describe('Perspective : réglages', () => {
     expect(normalizePanorama({ pistes: false, lifts: true }).lifts).toBe(true);
   });
 
-  it('borne le titre et sa taille', () => {
+  it('borne le titre, et reprend sa taille d’un ancien projet', () => {
     const s = normalizePanorama({ title: 'x'.repeat(500), titleSize: 99, buildings: false });
     expect(s.title.length).toBe(120);
-    expect(s.titleSize).toBe(3);
+    expect(s.texts.title.size).toBe(4);
     expect(s.buildings).toBe(false);
-    expect(normalizePanorama({ titleSize: 0 }).titleSize).toBe(0.4);
+    expect(normalizePanorama({ titleSize: 0 }).texts.title.size).toBe(0.3);
   });
 });
 

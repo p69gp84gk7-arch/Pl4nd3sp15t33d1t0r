@@ -7,7 +7,7 @@
  */
 import { userKey } from '../auth/space';
 import * as THREE from 'three';
-import { el } from '../panorama/panoramaEditor';
+import { el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
 import { downhill, FALL_TIME, GRABS, SKI, SNOWBOARD, startSkier, step, timeToLand, wrap, type Grab, type Input, type Landing, type Skier } from './physics';
 import {
@@ -49,7 +49,7 @@ import { buildTrees, treeSpots, trunkRadius, type Tree } from './trees';
 import { DEFAULT_LOOK, SkierModel, type SkierLook } from './skierModel';
 import { buildBuildings } from './buildings';
 import { buildFences, buildSigns, crosses, fenceSegments, type FenceSegment } from './planDetails';
-import { CAMERAS, loadSettings, QUALITIES, saveSettings, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
+import { CAMERAS, loadSettings, QUALITIES, saveSettings, SIZES, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
 import { SkiTracks, SnowSpray } from './effects';
 import { snowMaterial } from './snow';
 import { buildAround, loadAround, type Around } from './surround';
@@ -175,7 +175,8 @@ export class GameView {
   private zones = 0;
   private decor = new THREE.Group();
   private look = loadLook();
-  private model = new SkierModel(this.look);
+  private settings: GameSettings = loadSettings(coarse());
+  private model = new SkierModel(this.look, SIZES[this.settings.size].scale);
   private sky?: THREE.Mesh;
   private lines: LiftLine[] = [];
   private carriers?: LiftCarriers;
@@ -225,7 +226,6 @@ export class GameView {
   private combo = { n: 0, left: 0 };
   /** Filets et barrières du plan, qu'on ne traverse pas. */
   private fences: FenceSegment[] = [];
-  private settings: GameSettings = loadSettings(coarse());
   /** Le relief tel que l'IGN le donne, avant le damage et l'accentuation des pentes. */
   private raw?: Float32Array;
   /** Le ciel et la neige, tels que les matières brillantes les reflètent. */
@@ -621,6 +621,7 @@ export class GameView {
       'div',
       { class: 'game-settings' },
       row('Caméra', seg(CAMERAS, s.camera, (camera) => set({ camera })), coarse() ? 'Le bouton caméra, en haut de l’écran, la change aussi en skiant.' : 'La touche C la change aussi en skiant.'),
+      row('Taille du skieur', seg(SIZES, s.size, (size) => (this.model.resize(SIZES[size].scale), set({ size })))),
       row('Virages', seg(TURNS, s.turns, (turns) => set({ turns }))),
       row('Pentes', seg(SLOPES, s.slopes, (slopes) => set({ slopes }, true)), 'Les altitudes affichées restent les vraies.'),
       row('Finesse du dessin', seg(QUALITIES, s.quality, (quality) => set({ quality }, true)), 'Si le jeu saccade ou si l’appareil chauffe, choisissez une finesse plus basse.'),
@@ -1005,7 +1006,7 @@ export class GameView {
     localStorage.setItem(LOOK_KEY, JSON.stringify(this.look));
     this.scene.remove(this.model.root, this.model.ground);
     this.model.dispose();
-    this.model = new SkierModel(this.look);
+    this.model = new SkierModel(this.look, SIZES[this.settings.size].scale);
     reflect(this.model.root, this.env);
     this.scene.add(this.model.root, this.model.ground);
     if (this.ride) this.model.setSeated(this.lines[this.ride.lift]?.type === 'chair');

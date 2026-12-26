@@ -192,7 +192,8 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Les remontées tournent** : sièges des télésièges, cabines, perches des téléskis avancent
   sur leurs câbles, et les grandes roues des gares tournent. Elles sont détaillées :
   - le **câble** est bas dans les gares et porté par des **pylônes** posés là où le relief
-    l'exige, avec une légère flèche entre deux pylônes ; les pylônes proches des gares sont plus
+    l'exige, avec une légère flèche entre deux pylônes ; ceux **dessinés sur le plan** sont
+    tous là, à leur vraie place (sans relevé : un tous les cent mètres environ) ; les pylônes proches des gares sont plus
     bas, et la ligne passe au-dessus des bâtiments ;
   - si le bout de la ligne tombe sur un bâtiment du plan, la **gare est posée juste devant** ;
   - chaque remontée a l'allure de son **vrai modèle** à Superbagnères : cabines 10 places de la
@@ -224,6 +225,7 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
     caméra en haut de l'écran) ;
+  - **Taille du skieur** : petite (au départ), moyenne ou grande ;
   - **Virages** : doux, normaux ou vifs ;
   - **Pentes** : réelles, un peu plus raides ou très raides ;
   - **Finesse du dessin** : légère, normale (par défaut sur tablette et téléphone) ou fine (par
@@ -270,48 +272,51 @@ progression par domaine).
 
 ## Perspective : la grande vue peinte de toute la station
 
-L'onglet **Perspective**, à côté de l'Éditeur, est un atelier à part pour régler la vue
-peinte de toute la station **avant** la mise en page et l'impression, comme les plans des
-pistes de la station : la vallée de Luchon devant, les trois secteurs au milieu, les grands
-sommets au fond. L'outil **Vue** de l'éditeur (et la fenêtre « Panorama peint » du
-Composer) reste là ; les deux partagent les mêmes réglages.
+L'onglet **Perspective**, à côté de l'Éditeur, est l'atelier du grand plan des pistes : on
+règle la vue peinte de la station, on y pose le titre, la légende, les logos et les textes,
+puis on sort la **feuille prête à imprimer**. L'image se repeint pendant qu'on la touche, et
+ce que l'on voit est exactement ce qui sera imprimé. **Annuler** et **Rétablir** (Ctrl+Z,
+Ctrl+Y) reviennent sur chaque réglage. Les réglages sont rangés en cinq onglets.
 
-- **Grand aperçu** : glisser pour déplacer la caméra (ou, en mode « Tourner / incliner »,
-  pour la tourner et l'incliner), molette ou deux doigts pour zoomer.
-- **Comme le plan de la station** : regard vers le sud, toute la station en format
-  feuille A paysage, sommets du fond, secteurs et villages nommés, style « Neige claire ».
-- **Caméra** : orientation, inclinaison, multi-perspective (premier plan vu d'en haut,
-  fond de face), zoom, format de l'image.
-- **Relief** : hauteur du relief, sommets rehaussés, fond resserré, montagnes autour
-  (jusqu'à une trentaine de kilomètres, pour voir l'Aneto, la Maladeta…).
-- **Couleurs et peinture** : deux styles prêts (« Gouache » : ombres bleues et sapins
-  sombres ; « Neige claire » : blanc lumineux, ombres bleu pâle, forêts givrées) et cinq
-  couleurs à choisir soi-même (neige, ombres, forêts, rochers, ciel), le givre sur les
-  sapins, le soleil, la taille des sapins, la brume.
-- **Noms et repères** :
-  - les **sommets du fond**, en haut de l'image avec leur altitude et un trait jusqu'au
-    sommet (lus dans OpenStreetMap ; on choisit combien, et on décoche ceux qu'on ne veut
-    pas) ;
-  - les **secteurs** (« SECTEUR TÉCHOUS », « SECTEUR LAC », « SECTEUR CÉCIRÉ ») ;
-  - les **villages et la station** dans un cartouche bleu avec l'altitude
-    (« BAGNÈRES-DE-LUCHON (630 M) », « LUCHON-SUPERBAGNÈRES (1790 M) »…).
-  Un nom mal placé ? **Glissez-le** sur l'aperçu ; « Noms à leur place » annule.
-- **Même style que l'Éditeur** : les pistes gardent les couleurs et l'épaisseur du style
-  choisi (le ski de randonnée en tirets), les remontées ont leurs pylônes, leur câble et
-  leurs gares, les bâtiments sont en relief (murs éclairés par le soleil, toit enneigé),
-  les routes et les pictogrammes des services (restaurants, caisses, parkings…) sont
-  posés sur le relief.
-- **Noms le long des tracés** : le nom de chaque piste et de chaque remontée est écrit
-  lettre par lettre le long de son tracé, toujours à l'endroit. **Glissez un nom** pour
-  le placer ailleurs : près du tracé, il en suit la courbe ; plus loin, il s'écrit à plat.
-- **Ce qui est affiché** : des cases pour les pistes, les remontées, les noms, les
-  bâtiments, les services et les routes.
-- **Titre** : un titre à écrire, sa taille, et il se **glisse où l'on veut** sur
-  l'aperçu ; « Titre à sa place » le remet en haut à gauche.
-- **Mettre en page et imprimer…** ouvre le Composer avec cette vue posée sur toute la
-  feuille (titre, légende, encarts, PDF comme d'habitude). Dans le Composer, « Ajouter une
-  vue » propose aussi « La perspective ».
-- **Enregistrer l'image (PNG)** : l'image seule, à la taille choisie (jusqu'à 3600 px).
+- **Vue** : la zone peinte, la direction du regard, l'inclinaison, le zoom et le relief
+  (hauteur, sommets rehaussés, fond resserré). Sur l'image, glisser déplace la vue, la
+  molette ou deux doigts zooment, le bouton **Tourner** change l'angle. **Les pistes en
+  grand** cadre l'image sur les pistes, le mieux pour lire tous les noms ; **Toute la zone**
+  revient au cadrage complet.
+- **Peinture** : deux styles prêts (« Gouache », « Neige claire ») et cinq couleurs à choisir,
+  le soleil, puis :
+  - la **forêt** : l'enlever ou la garder, forme des arbres (sapins, sapins élancés, arbres
+    ronds), taille, nombre, mélange de petits et de grands, neige sur les branches, ombre au
+    sol, sous-bois, **bande dégagée le long des pistes**, hauteur minimale des arbres gardés ;
+  - l'**arrière-plan** : montagnes autour (jusqu'à une trentaine de kilomètres : Aneto,
+    Maladeta…), leur hauteur et leurs forêts, brume au loin et dans les vallées, nuages,
+    traits sur les crêtes.
+- **Tracés** : ce qui est dessiné (pistes, remontées et pylônes, bâtiments, services, routes)
+  et l'épaisseur ou la taille de chacun. Les couleurs sont celles du style de l'Éditeur.
+- **Textes** : pour chaque famille (pistes, remontées, secteurs, sommets, villages, titre),
+  la taille, l'écriture, la couleur, le contour ; les noms de pistes suivent leur tracé,
+  s'écrivent à plat ou dans une **étiquette de couleur**. **Toucher un nom** sur l'image le
+  change tout seul (texte, taille, rotation, couleur, cacher) ; le **glisser** le déplace :
+  près du tracé il en suit la courbe, plus loin il reste à plat. La liste des noms montre
+  ceux qui n'ont pas trouvé de place, et permet de les écrire quand même.
+- **Feuille** :
+  - le **papier** (A4 à A0, panneaux, en paysage ou en portrait), la marge, et un **bandeau**
+    de couleur sur un côté pour la légende et les logos ;
+  - la **légende** : elle part de ce qui est vraiment peint, et chaque ligne se modifie (texte,
+    couleur, ordre, cacher), avec des lignes et des intertitres en plus. Taille, colonnes,
+    écriture, couleurs et fond se règlent ; **Placer automatiquement** la fait tenir dans le
+    bandeau, ou dans un coin de l'image ;
+  - les **logos** (PNG, JPEG, SVG…) : bouton **Logo…** ou dépôt du fichier directement sur
+    l'image ; on les glisse, les agrandit et les tourne avec leurs poignées, et on peut
+    enlever leur fond uni ;
+  - les **textes libres** (tarifs, horaires, numéro des secours…), à placer où l'on veut.
+- **Sorties** : **PDF** à la taille exacte du papier (200 points par pouce au départ, 300 au
+  plus), **Imprimer** directement, ou **Image** (PNG). La ligne des sources (IGN,
+  OpenStreetMap) est écrite en tout petit au bas de l'image : elle est à garder sur un
+  document diffusé.
+- **Assembler avec d'autres vues…** (onglet Feuille) pose la feuille dans le Composer, pour y
+  ajouter des vues de secteurs ou des encarts. Dans le Composer, « Ajouter une vue » propose
+  aussi « La perspective ».
 
 Le réglage est gardé avec le projet (et donc dans le tableur, sur tous les appareils).
 
@@ -719,22 +724,19 @@ comme un plan des pistes panoramique peint à la main, au lieu de photographier 
   crêtes cernées d'un trait, grain du papier ;
 - **par-dessus** : les pistes à leur couleur, les remontées et leurs noms, cachés derrière
   les crêtes comme sur un vrai plan ;
-- **les réglages**, avec un aperçu : zone, direction du regard (par défaut celle de la vue 3D, sinon vers le sud), premier
-  plan vu d'en haut, fond vu de côté, hauteur du relief, sommets rehaussés, fond resserré,
-  soleil, taille des sapins, brume, montagnes autour (au fond et sur les côtés, Espagne
-  comprise), pistes et noms, taille de l'image (jusqu'à 3600 pixels de large).
+- **les réglages** : les mêmes que ceux de l'onglet Perspective (vue, peinture, tracés,
+  textes, feuille), avec la direction du regard de la vue 3D au départ.
 
 **La caméra du panorama**, pour mettre toute la station sur une seule feuille :
 
 - **zone** : le domaine skiable (pistes et remontées, par défaut), toute la station et ses
   environs, ou la zone visible sur la carte ;
 - **orientation** (direction du regard), **inclinaison** (de côté ou d'en haut) et
-  **multi-perspective** (écart entre le premier plan vu d'en haut et le fond vu de face) ;
-  les deux angles séparés restent dans « Angles du premier plan et du fond » ;
+  **multi-perspective** (« Premier plan d'en haut, fond de face ») ;
 - **zoom** et **position** : sur l'aperçu, glisser déplace la caméra, la molette ou deux
-  doigts zooment autour du point visé ; avec **Tourner / incliner**, glisser de gauche à
-  droite tourne la caméra et de haut en bas l'incline ; boutons + et −, et
-  **Toute la station** pour revenir au cadrage complet ; une boussole montre le nord ;
+  doigts zooment autour du point visé ; avec **Tourner**, glisser de gauche à
+  droite tourne la caméra et de haut en bas l'incline ; boutons + et −, **Les pistes en
+  grand** et **Toute la zone** pour revenir au cadrage complet ; une boussole montre le nord ;
 - **format de l'image** : par défaut celui de la feuille du plan composé (le panorama
   remplit alors la page sous le titre), ou A paysage, A portrait, panoramique 2 : 1, carré,
   ou automatique.
@@ -1075,12 +1077,24 @@ src/
   panorama/          panorama peint
     projection.ts    vue à plusieurs perspectives (sol courbé, relief rehaussé)
     terrain.ts       relief IGN et mondial, hauteur des arbres, ombres portées
-    painter.ts       peinture (WebGL) : neige, ombres, rochers, sapins, ciel, pistes
+    engine.ts        peinture (WebGL) : relief, sapins, ciel ; esquisse pendant les gestes, puis image fine
+    shaders.ts       les programmes de la carte graphique (neige, rochers, forêts, crêtes, nuages)
+    painter.ts       la feuille entière : relief peint, tracés, noms, légende, logos
     planLayer.ts     pistes, remontées, bâtiments, routes, services, noms le long des tracés, titre
+    landmarkLayer.ts sommets, secteurs et villages nommés
+    labels.ts        aspect d'un nom (famille + retouches), contour, étiquette
     landmarks.ts     sommets et villages autour (OpenStreetMap)
-    panoramaEditor.ts réglages et aperçu (partagés par la fenêtre et l'onglet)
+    looks.ts         réglages des textes, des tracés, de la forêt et de l'arrière-plan
+    pageItems.ts     papier, bandeau, légende modifiable, logos et textes libres
+    legendOf.ts      lignes de légende de ce qui est vraiment peint
+    logos.ts         lecture d'un logo, fond uni enlevé
+    exportSheet.ts   PDF, PNG et impression à la taille du papier
+    panoramaEditor.ts aperçu et gestes (partagés par la fenêtre et l'onglet)
+    settingsPanel.ts panneau des réglages (cinq onglets)
+    fields.ts        curseurs, cases, listes et couleurs du panneau
+    history.ts       annuler et rétablir
     panoramaDialog.ts fenêtre « Panorama peint » du Composer
-    perspectiveView.ts onglet « Perspective »
+    perspectiveView.ts onglet « Perspective » : PDF, impression, image
   orienteering/      parcours d'orientation
     course.ts        ordre et numéros des balises, tracé, distances, apparence
     orientSection.ts onglet « Orientation » et numérotation des balises posées

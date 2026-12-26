@@ -9,28 +9,14 @@
 import type { Position } from 'geojson';
 import { PISTE_DIFFICULTIES, POI_CATEGORIES } from '../osm/categories';
 import { drawPoiIcon } from '../map/icons';
-import { depthOf, displayHeight, projectDisplay, type PanoramaSettings, type View } from './projection';
-import { mercX, mercY, sample, type Grid } from './terrain';
-import type { PanoramaLabel, PanoramaScene } from './painter';
+import type { Stage } from './engine';
+import { badge, type Box, haloText, type LabelLook, lookOf, overlaps, type PanoramaLabel, turned } from './labels';
+import { fontOf } from './looks';
+import { depthOf, displayHeight, projectDisplay, type PanoramaSettings } from './projection';
+import { mercX, mercY, sample } from './terrain';
+import type { PanoramaFrame, PanoramaScene } from './painter';
 
-/** Boîte [gauche, haut, droite, bas] en pixels. */
-export type Box = [number, number, number, number];
-export const overlaps = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
-
-/** Ce qu'il faut pour placer un point du terrain sur l'image. */
-export interface Stage {
-  view: View;
-  local: (X: number, Y: number) => [number, number];
-  main: Grid;
-  back: Grid | undefined;
-  toPx: (x: number, y: number) => [number, number];
-  zOf: (t: number) => number;
-  depth: Float32Array;
-  W: number;
-  H: number;
-  /** Direction du soleil (est, nord, haut). */
-  sun: [number, number, number];
-}
+export { overlaps };
 
 /** Un point de l'image : position en pixels, profondeur, et s'il n'est caché par aucune crête. */
 export interface Pt {
@@ -54,20 +40,16 @@ const mix = (a: [number, number, number], b: [number, number, number], t: number
   a.map((v, i) => v + (b[i] - v) * t) as [number, number, number];
 
 /** Dessine le plan par-dessus le relief. Renvoie les noms placés (pour les déplacer au doigt). */
-export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S: PanoramaSettings, g: Stage, boxes: Box[]): PanoramaLabel[] {
-  const { view, local, main, back, toPx, zOf, depth, W, H } = g;
+export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S: PanoramaSettings, g: Stage, boxes: Box[], missing: Required<PanoramaFrame>['missing'] = []): PanoramaLabel[] {
+  const { view, local, main, back, toPx, zOf, depthAt, W, H } = g;
   const heightAt = (X: number, Y: number) => {
     const v = sample(main, X, Y);
     return Number.isFinite(v) ? v : back ? sample(back, X, Y) : NaN;
   };
   const visible = (px: number, py: number, z: number, tol = 0.004) => {
-    const x = Math.round(px);
-    const y = Math.round(py);
-    if (x < 0 || y < 0 || x >= W || y >= H) return false;
+    if (px < 0 || py < 0 || px >= W || py >= H) return false;
     const d = (z + 1) / 2;
-    const here = depth[y * W + x];
-    const below = y + 1 < H ? depth[(y + 1) * W + x] : here;
-    return d <= Math.max(here, below) + tol;
+    return d <= Math.max(depthAt(px, py), depthAt(px, py + W / 1400)) + tol;
   };
   /** Un point au sol (mercator), relevé de `lift` mètres. */
   const at = (X: number, Y: number, lift = 0, tol?: number) => {
@@ -130,17 +112,22 @@ export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S:
   };
 
   const style = scene.style ?? { casing: '#ffffff', width: 1 };
-  const pw = Math.max(2, W / 560) * style.width;
-  const lw = Math.max(1.3, W / 1300);
+  const L = S.lines;
+  // Trait normal, trait réglé, et liseré clair autour.
+  const unit = (W / 560) * style.width;
+  const pw = unit * L.piste;
+  const edge = unit * 0.9 * L.casing;
+  const lw = (W / 1300) * L.lift;
+  const rw = unit * 0.45 * L.road;
 
   // ---------- Routes ----------
   if (S.roads && scene.roads?.length) {
     const parts = scene.roads.filter((l) => l.length > 1).flatMap((l) => runs(trace(l, false)));
-    stroke(parts, ROAD_FILL, pw * 0.45, pw * 0.4, ROAD_CASING);
+    stroke(parts, ROAD_FILL, rw, rw * 0.9, ROAD_CASING);
   }
 
   // ---------- Bâtiments en relief ----------
-  if (S.buildings && scene.buildings?.length) drawBuildings(ctx, scene.buildings, g, heightAt, visible);
+  if (S.buildings && scene.buildings?.length) drawBuildings(ctx, scene.buildings, g, heightAt, visible, BUILDING_SCALE * L.buildings);
 
   // ---------- Pistes ----------
   const ways: { id: string; text: string; color: string; parts: Pt[][]; lift: boolean }[] = [];
@@ -148,8 +135,8 @@ export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S:
     for (const piste of scene.pistes) {
       const color = PISTE_DIFFICULTIES[piste.kind as keyof typeof PISTE_DIFFICULTIES]?.color ?? '#8a8a8a';
       const parts = piste.lines.filter((l) => l.length > 1).flatMap((l) => runs(trace(l, false)));
-      if (piste.kind === 'rando') stroke(parts, color, pw * 0.8, pw * 0.6, style.casing, [pw * 2.2, pw * 1.4]);
-      else stroke(parts, color, pw, pw * 0.9, style.casing);
+      if (piste.kind === 'rando') stroke(parts, color, pw * 0.8, edge * 0.67, style.casing, [pw * 2.2, pw * 1.4]);
+      else stroke(parts, color, pw, edge, style.casing);
       if (piste.name) ways.push({ id: `way:piste:${piste.name}`, text: piste.name, color, parts, lift: false });
     }
   }
@@ -184,6 +171,7 @@ export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S:
           const n = Math.max(1, Math.round(len / 150));
           fr = Array.from({ length: n - 1 }, (_, i) => (i + 1) / n);
         }
+        if (!L.pylons) fr = [];
         const g0 = heightAt(A[0], A[1]);
         const g1 = heightAt(B[0], B[1]);
         const ta = depthOf(view, la[0], la[1]);
@@ -219,7 +207,7 @@ export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S:
         ctx.lineTo(top.x + lw * 2.2, top.y);
         ctx.stroke();
       }
-      stroke(parts, LIFT_INK, lw, lw * 1.4);
+      stroke(parts, LIFT_INK, lw, lw * 1.4 * L.casing);
       // Gares : un petit bâtiment au toit enneigé.
       const gw = lw * 3.4;
       for (const e of stations) {
@@ -236,7 +224,7 @@ export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S:
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = LIFT_INK;
-        ctx.lineWidth = Math.max(0.8, lw * 0.5);
+        ctx.lineWidth = lw * 0.5;
         ctx.stroke();
       }
       if (lift.name) ways.push({ id: `way:lift:${lift.name}`, text: lift.name, color: LIFT_INK, parts, lift: true });
@@ -245,7 +233,7 @@ export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S:
 
   // ---------- Services : pictogrammes ----------
   if (S.services && scene.pois?.length) {
-    const size = Math.max(14, Math.round(W / 70));
+    const size = (W / 70) * L.icons;
     const icons = new Map<string, HTMLCanvasElement>();
     const iconOf = (kind: string) => {
       let c = icons.get(kind);
@@ -276,7 +264,7 @@ export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S:
       if (placed.some((b) => overlaps(b, box))) continue;
       placed.push(box);
       ctx.strokeStyle = 'rgba(40, 40, 46, 0.8)';
-      ctx.lineWidth = Math.max(1, size / 14);
+      ctx.lineWidth = size / 14;
       ctx.beginPath();
       ctx.moveTo(q.x, q.y);
       ctx.lineTo(cx, cy + size / 2);
@@ -287,7 +275,7 @@ export function drawPlan(ctx: CanvasRenderingContext2D, scene: PanoramaScene, S:
   }
 
   if (!S.labels) return [];
-  return drawWayNames(ctx, ways, S, W, H, boxes);
+  return drawWayNames(ctx, ways, S, W, H, boxes, missing);
 }
 
 /** Hauteur dessinée du câble à la fraction `f` entre les gares : tendu, au-dessus du sol. */
@@ -317,6 +305,7 @@ function drawBuildings(
   g: Stage,
   heightAt: (X: number, Y: number) => number,
   visible: (px: number, py: number, z: number, tol?: number) => boolean,
+  grow: number,
 ): void {
   const { view, local, toPx, zOf, W, H, sun } = g;
   // Direction vers la caméra (au sol) : le regard va vers (sin β, cos β).
@@ -343,8 +332,8 @@ function drawBuildings(
     const [bx, by] = toPx(base.x, base.y);
     if (bx < -20 || bx > W + 20 || by < -20 || by > H + 20) continue;
     if (!visible(bx, by, zOf(base.t), 0.01)) continue;
-    const bh = Math.max(3, Math.min(60, b.height ?? 7)) * 1.3;
-    for (const p of loc) p.l = [cx + (p.l[0] - cx) * BUILDING_SCALE, cy + (p.l[1] - cy) * BUILDING_SCALE];
+    const bh = Math.max(3, Math.min(60, b.height ?? 7)) * 1.3 * (grow / BUILDING_SCALE);
+    for (const p of loc) p.l = [cx + (p.l[0] - cx) * grow, cy + (p.l[1] - cy) * grow];
     const proj = (x: number, y: number, z: number): [number, number] => {
       const q = projectDisplay(view, x, y, displayHeight(view, z, t));
       return toPx(q.x, q.y);
@@ -375,7 +364,7 @@ function drawBuildings(
     items.push({ t: base.t, walls, roof: top });
   }
   items.sort((a, b) => b.t - a.t);
-  const edge = Math.max(0.6, W / 2600);
+  const edge = W / 2600;
   for (const it of items) {
     for (const w of it.walls) {
       ctx.fillStyle = rgb(mix(BUILDING_SHADE, BUILDING_LIGHT, w.light), 1);
@@ -489,7 +478,7 @@ export function layoutAlong(
 }
 
 /**
- * Noms des pistes et remontées, le long de leur tracé. Sans réglage : au milieu du plus long
+ * Noms des pistes et remontées : le long de leur tracé, à plat ou en étiquette. Sans réglage : au milieu du plus long
  * morceau visible. Déplacé à la main : il glisse jusqu'au point du tracé le plus proche de
  * l'endroit où on l'a lâché (ou reste à cet endroit, à plat, si on l'a éloigné du tracé).
  */
@@ -500,109 +489,147 @@ function drawWayNames(
   W: number,
   H: number,
   boxes: Box[],
+  missing: Required<PanoramaFrame>['missing'],
 ): PanoramaLabel[] {
-  const fs = Math.max(11, Math.round(W / 115));
   const out: PanoramaLabel[] = [];
   const longest = (w: (typeof ways)[number]) => Math.max(0, ...w.parts.map(lengthOf));
   // Les plus longs d'abord : ils trouvent leur place les premiers. Ceux placés à la main passent avant tout.
   const order = [...ways].sort((a, b) => Number(!!S.offsets[b.id]) - Number(!!S.offsets[a.id]) || longest(b) - longest(a));
   const seen = new Set<string>();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
   for (const w of order) {
     if (seen.has(w.id)) continue;
     seen.add(w.id);
+    const family = w.lift ? 'lifts' : 'pistes';
+    const look = lookOf(S, family, w.id, w.text, W / 115);
+    if (look.hidden) continue;
+    const fs = look.px;
     const best = w.parts.reduce<Pt[] | undefined>((b, r) => (!b || lengthOf(r) > lengthOf(b) ? r : b), undefined);
-    if (!best || lengthOf(best) < fs * 2) continue;
-    ctx.font = `${w.lift ? 'italic 600' : '700'} ${fs}px Georgia, 'Times New Roman', serif`;
+    if (!best || lengthOf(best) < Math.min(fs, W / 115) * 2) continue;
+    ctx.font = fontOf(look, fs, w.lift ? 600 : 700);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     const measure = (t: string) => ctx.measureText(t).width;
     const bestCum = cumulative(best);
-    const home = pointAt(best, bestCum, bestCum[bestCum.length - 1] / 2);
+    const total = bestCum[bestCum.length - 1];
+    const home = pointAt(best, bestCum, total / 2);
     const o = S.offsets[w.id];
-    const manual = !!o;
-    // Le point du tracé où le nom doit aller : sa place d'origine, ou l'endroit où on l'a lâché.
+    // Le point où le nom doit aller : sa place d'origine, ou l'endroit où on l'a lâché.
     const target = o ? { x: home.x + o[0] * W, y: home.y + o[1] * W } : home;
-    let base: [number, number] | undefined;
+    const color = look.color || w.color;
+    const keep = (box: Box, base?: [number, number]) => {
+      boxes.push(box);
+      out.push({ id: w.id, family, text: look.text, box, turn: look.turn, ...(base ? { base } : {}) });
+    };
+    /** À plat ou en étiquette : au milieu du tracé, sinon plus loin, là où il y a de la place. */
+    const upright = (at: { x: number; y: number }, manual: boolean) => {
+      const tw = measure(look.text) + (look.look === 'badge' ? fs * 1.1 : 6);
+      const half = look.look === 'badge' ? fs * 0.78 : fs * 0.65;
+      const up = look.look === 'badge' ? 0 : fs * 0.9;
+      const boxAt = (p: { x: number; y: number }): { x: number; y: number; box: Box } => {
+        const x = Math.min(W - tw / 2 - 4, Math.max(tw / 2 + 4, p.x));
+        const y = p.y - up;
+        return { x, y, box: [x - tw / 2, y - half, x + tw / 2, y + half] };
+      };
+      let spot = boxAt(at);
+      let base: [number, number] | undefined;
+      const free = (b: Box) => b[1] >= 0 && b[3] <= H && !boxes.some((q) => overlaps(q, b));
+      if (!manual && !free(spot.box)) {
+        const other = [0.35, 0.65, 0.2, 0.8, 0.08, 0.92].map((f) => pointAt(best, bestCum, total * f)).find((p) => free(boxAt(p).box));
+        if (!other) {
+          missing.push({ id: w.id, family, text: look.text });
+          return;
+        }
+        spot = boxAt(other);
+        base = [(other.x - home.x) / W, (other.y - home.y) / W];
+      }
+      if (look.look === 'badge') badge(ctx, look, spot.x, spot.y, color);
+      else turned(ctx, spot.x, spot.y, look.turn, () => haloText(ctx, look, look.text, spot.x, spot.y, color, 0.3));
+      keep(spot.box, base);
+    };
+    if (look.look !== 'along' || look.turn) {
+      upright(target, !!o);
+      continue;
+    }
     let run = best;
-    let s = bestCum[bestCum.length - 1] / 2;
-    let free = false;
+    let s = total / 2;
     if (o) {
       let near = { run: best, s, d: Infinity };
       for (const r of w.parts) {
         const n = nearestOn(r, cumulative(r), target.x, target.y);
         if (n.d < near.d) near = { run: r, s: n.s, d: n.d };
       }
+      // Lâché loin du tracé : le nom reste là, à plat.
+      if (near.d > fs * 3) {
+        upright(target, true);
+        continue;
+      }
       run = near.run;
       s = near.s;
-      free = near.d > fs * 3;
     }
-    let placedChars = free ? undefined : layoutAlong(measure, w.text, run, s, fs);
-    let flat: { x: number; y: number } | undefined;
-    if (!placedChars) {
-      // Tracé trop court ou trop tordu (ou nom éloigné du tracé) : le nom s'écrit à plat.
-      const p = free ? target : pointAt(run, cumulative(run), s);
-      flat = { x: Math.min(W - measure(w.text) / 2 - 4, Math.max(measure(w.text) / 2 + 4, p.x)), y: p.y - fs * 0.9 };
+    let laid = layoutAlong(measure, look.text, run, s, fs);
+    let base: [number, number] | undefined;
+    if (!laid) {
+      // Tracé trop court ou trop tordu : le nom s'écrit à plat.
+      upright(pointAt(run, cumulative(run), s), !!o);
+      continue;
     }
-    const tw = measure(w.text);
-    const box: Box = placedChars ? placedChars.box : [flat!.x - tw / 2 - 3, flat!.y - fs * 0.65, flat!.x + tw / 2 + 3, flat!.y + fs * 0.65];
-    if (!manual && (box[1] < fs || box[3] > H || boxes.some((b) => overlaps(b, box)))) {
+    if (!o && (laid.box[1] < fs || laid.box[3] > H || boxes.some((b) => overlaps(b, laid!.box)))) {
       // Pas de place au milieu : on essaie aux tiers du tracé.
-      const total = bestCum[bestCum.length - 1];
-      placedChars = undefined;
+      laid = undefined;
       for (const f of [0.3, 0.7, 0.18, 0.82]) {
-        const tryIt = layoutAlong(measure, w.text, best, total * f, fs);
+        const tryIt = layoutAlong(measure, look.text, best, total * f, fs);
         if (tryIt && tryIt.box[1] >= fs && tryIt.box[3] <= H && !boxes.some((b) => overlaps(b, tryIt.box))) {
-          placedChars = tryIt;
+          laid = tryIt;
           // Pour qu'un déplacement au doigt parte de là où le nom est vraiment.
           const p = pointAt(best, bestCum, total * f);
           base = [(p.x - home.x) / W, (p.y - home.y) / W];
           break;
         }
       }
-      if (!placedChars) continue;
-      flat = undefined;
-    }
-    const finalBox = placedChars ? placedChars.box : box;
-    boxes.push(finalBox);
-    out.push({ id: w.id, box: finalBox, ...(base ? { base } : {}) });
-    const draw = (ch: string, x: number, y: number) => {
-      ctx.lineWidth = fs * 0.3;
-      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-      ctx.strokeText(ch, x, y);
-      ctx.fillStyle = w.color;
-      ctx.fillText(ch, x, y);
-    };
-    if (placedChars) {
-      for (const c of placedChars.chars) {
-        ctx.save();
-        ctx.translate(c.x, c.y);
-        ctx.rotate(c.a);
-        draw(c.ch, 0, 0);
-        ctx.restore();
+      if (!laid) {
+        missing.push({ id: w.id, family, text: look.text });
+        continue;
       }
-    } else if (flat) draw(w.text, flat.x, flat.y);
+    }
+    drawAlong(ctx, look, laid.chars, color);
+    keep(laid.box, base);
   }
   return out;
 }
 
+/** Les lettres une par une : tous les contours d'abord, pour qu'aucun ne morde sur la lettre d'avant. */
+function drawAlong(ctx: CanvasRenderingContext2D, look: LabelLook, chars: { ch: string; x: number; y: number; a: number }[], color: string): void {
+  const each = (draw: (ch: string) => void) => {
+    for (const c of chars) {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.a);
+      draw(c.ch);
+      ctx.restore();
+    }
+  };
+  if (look.halo > 0) {
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = look.px * 0.3 * look.halo;
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    each((ch) => ctx.strokeText(ch, 0, 0));
+  }
+  ctx.fillStyle = color;
+  each((ch) => ctx.fillText(ch, 0, 0));
+}
+
 /** Le titre écrit sur l'image : en haut à gauche, ou là où on l'a déplacé. */
 export function drawTitle(ctx: CanvasRenderingContext2D, S: PanoramaSettings, W: number): PanoramaLabel | undefined {
-  const text = S.title.trim();
-  if (!text) return undefined;
-  const fs = Math.round((W / 30) * S.titleSize);
-  ctx.font = `800 ${fs}px 'Helvetica Neue', Arial, sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  const tw = ctx.measureText(text).width;
+  const look = lookOf(S, 'title', 'title', S.title.trim(), W / 30);
+  if (!look.text || !S.title.trim() || look.hidden) return undefined;
+  const fs = look.px;
+  ctx.font = fontOf(look, fs, 800);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(look.text).width;
   const o = S.offsets.title ?? [0, 0];
-  const x = W * 0.03 + o[0] * W;
-  const y = W * 0.025 + o[1] * W;
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = fs * 0.22;
-  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-  ctx.strokeText(text, x, y);
-  ctx.fillStyle = '#0d3b66';
-  ctx.fillText(text, x, y);
-  return { id: 'title', box: [x - 4, y - 4, x + tw + 4, y + fs * 1.1] };
+  const cx = W * 0.03 + o[0] * W + tw / 2;
+  const cy = W * 0.025 + o[1] * W + fs * 0.55;
+  turned(ctx, cx, cy, look.turn, () => haloText(ctx, look, look.text, cx, cy, look.color || '#0d3b66', 0.22));
+  return { id: 'title', family: 'title', text: look.text, box: [cx - tw / 2 - 4, cy - fs * 0.6, cx + tw / 2 + 4, cy + fs * 0.6], turn: look.turn };
 }

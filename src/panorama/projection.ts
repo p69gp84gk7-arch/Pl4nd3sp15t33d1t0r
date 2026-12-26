@@ -14,6 +14,24 @@
  * Unités : mètres dans un repère local centré sur la zone (x vers l'est, y vers le nord).
  * Sur l'image, x va vers la droite et y vers le bas (en mètres « dessinés »).
  */
+import {
+  type Backdrop,
+  DEFAULT_BACKDROP,
+  DEFAULT_FOREST,
+  DEFAULT_LINES,
+  DEFAULT_TEXTS,
+  type ForestLook,
+  type LabelEdit,
+  type LineLook,
+  normalizeBackdrop,
+  normalizeEdits,
+  normalizeForest,
+  normalizeLines,
+  normalizeTexts,
+  type TextFamily,
+  type TextStyle,
+} from './looks';
+import { DEFAULT_LEGEND, DEFAULT_PAGE, type LegendLook, normalizeItems, normalizeLegend, normalizePage, type PageItem, type PageLook } from './pageItems';
 
 export interface PanoramaSettings {
   /** Direction du regard (0 = vers le nord, 180 = vers le sud). */
@@ -45,8 +63,18 @@ export interface PanoramaSettings {
   roads: boolean;
   /** Titre écrit sur l'image (vide = pas de titre), placé en haut à gauche ou déplacé à la main. */
   title: string;
-  /** Taille du titre (1 = normale). */
-  titleSize: number;
+  /** Textes : taille, couleur, écriture de chaque famille (pistes, remontées, sommets…). */
+  texts: Record<TextFamily, TextStyle>;
+  /** Noms retouchés un par un (texte, taille, rotation, couleur, caché). */
+  edits: Record<string, LabelEdit>;
+  /** Forêt, tracés, ciel et montagnes du fond. */
+  forest: ForestLook;
+  lines: LineLook;
+  backdrop: Backdrop;
+  /** La feuille : papier, marge, bandeau ; la légende ; les logos et textes libres. */
+  page: PageLook;
+  legend: LegendLook;
+  items: PageItem[];
   /** Largeur de l'image, en pixels. */
   width: number;
   /** Zone peinte : le domaine skiable (pistes et remontées), toute la station, ou la zone visible sur la carte au moment du choix. */
@@ -126,7 +154,14 @@ export const DEFAULT_PANORAMA: PanoramaSettings = {
   services: true,
   roads: true,
   title: '',
-  titleSize: 1,
+  texts: DEFAULT_TEXTS,
+  edits: {},
+  forest: DEFAULT_FOREST,
+  lines: DEFAULT_LINES,
+  backdrop: DEFAULT_BACKDROP,
+  page: DEFAULT_PAGE,
+  legend: DEFAULT_LEGEND,
+  items: [],
   width: 2400,
   area: 'pistes',
   zoom: 1,
@@ -181,7 +216,7 @@ export function fromTilt(tilt: number, spread: number): { near: number; far: num
   return { near: Math.round(near * 10) / 10, far: Math.round(far * 10) / 10 };
 }
 
-export const PANORAMA_WIDTHS = [1600, 2400, 3600] as const;
+export const PANORAMA_WIDTHS = [1600, 2400, 3600, 4800] as const;
 
 const num = (v: unknown, def: number, min: number, max: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
@@ -216,7 +251,14 @@ export function normalizePanorama(raw: unknown): PanoramaSettings {
     services: bool(r.services, d.services),
     roads: bool(r.roads, d.roads),
     title: typeof r.title === 'string' ? r.title.slice(0, 120) : d.title,
-    titleSize: num(r.titleSize, d.titleSize, 0.4, 3),
+    texts: normalizeTexts(r.texts, (r as { titleSize?: unknown }).titleSize),
+    edits: normalizeEdits(r.edits),
+    forest: normalizeForest(r.forest),
+    lines: normalizeLines(r.lines),
+    backdrop: normalizeBackdrop(r.backdrop),
+    page: normalizePage(r.page),
+    legend: normalizeLegend(r.legend),
+    items: normalizeItems(r.items),
     width: PANORAMA_WIDTHS.includes(r.width as (typeof PANORAMA_WIDTHS)[number]) ? (r.width as number) : d.width,
     area: r.area === 'view' && bbox ? 'view' : r.area === 'domain' ? 'domain' : 'pistes',
     ...(bbox ? { bbox } : {}),
@@ -328,6 +370,8 @@ export interface View {
   exaggeration: number;
   peaks: number;
   converge: number;
+  /** Rehaussement des montagnes au-delà de la zone. */
+  backHeight: number;
   /** Altitudes basse et haute de la zone (pour rehausser les sommets). */
   h0: number;
   h1: number;
@@ -343,7 +387,7 @@ const T0 = -1;
 const T1 = 6;
 const TSTEP = 0.002;
 
-export function makeView(s: PanoramaSettings, h0: number, h1: number, fmin: number, fmax: number): View {
+export function makeView(s: Pick<PanoramaSettings, 'bearing' | 'near' | 'far' | 'exaggeration' | 'peaks' | 'converge' | 'backdrop'>, h0: number, h1: number, fmin: number, fmax: number): View {
   const v: View = {
     beta: s.bearing * RAD,
     near: s.near * RAD,
@@ -351,6 +395,7 @@ export function makeView(s: PanoramaSettings, h0: number, h1: number, fmin: numb
     exaggeration: s.exaggeration,
     peaks: s.peaks,
     converge: s.converge,
+    backHeight: s.backdrop.height,
     h0,
     h1: Math.max(h1, h0 + 1),
     fmin,
@@ -387,11 +432,11 @@ export function depthOf(v: View, x: number, y: number): number {
 
 /**
  * Altitude dessinée : relief rehaussé, les sommets un peu plus que les fonds de vallée.
- * Au-delà de la zone (`t` > 1), le rehaussement s'efface peu à peu : les lointains restent des lointains.
+ * Au-delà de la zone (`t` > 1), le rehaussement passe peu à peu à celui des montagnes du fond.
  */
 export function displayHeight(v: View, h: number, t = 0): number {
   const fade = Math.min(1, Math.max(0, 2 - t));
-  const ex = 1 + (v.exaggeration - 1) * fade;
+  const ex = v.backHeight + (v.exaggeration - v.backHeight) * fade;
   const u = Math.max(0, (h - v.h0) / (v.h1 - v.h0));
   return v.h0 + (h - v.h0) * ex * (1 + v.peaks * fade * 0.8 * Math.min(u, 1.5));
 }
