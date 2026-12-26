@@ -158,13 +158,31 @@ export function carrierGeometry(model: LiftModel): THREE.BufferGeometry {
     p.push([box(0.14, 0.16, 0.36), BLACK]);
     p.push([rod(0.11, 0.11, 0.36, 0, -0.3, 0, 10), '#d9a514']);
     p.push([tube(0.017, [[0, -0.45, 0], [0, -1.8, 0.03], [0, -2.9, 0.06], [0, -3.12, 0.0]], 6, 4), GALVA]);
-    p.push([new THREE.CylinderGeometry(0.17, 0.17, 0.045, 14).rotateX(1.2).translate(0, -3.14, -0.02), BLACK]);
+    p.push([new THREE.CylinderGeometry(0.13, 0.13, 0.04, 16).rotateX(1.2).translate(0, -3.14, -0.02), BLACK]);
   } else {
     // Fil neige : une simple poignée au ras de la neige.
     p.push([box(0.12, 0.14, 0.3), BLACK]);
     p.push([rod(0.02, 0.02, 0.5, 0, -0.25, 0, 5), DARK]);
     p.push([box(0.4, 0.05, 0.05, 0, -0.5, 0), '#d9a514']);
   }
+  return mergeGeometries(p.map(([g, hex]) => painted(g, hex)))!;
+}
+
+/** La même silhouette en quelques facettes, pour tout ce qui passe au loin. */
+export function farCarrier(model: LiftModel): THREE.BufferGeometry {
+  const p: Part[] = [];
+  const seats = { six: 6, quad: 4, quadOld: 4, triple: 3 }[model as string];
+  if (seats) {
+    const w = seats * 0.5;
+    const [pad, frame] = model === 'six' ? ['#7d2028', '#9aa3ac'] : model === 'quad' ? ['#23272d', '#8d96a0'] : ['#4a3a30', '#c3c8cd'];
+    p.push([box(0.08, 1.2, 0.08, 0, -0.6, 0.25), frame], [box(w, 0.05, 0.05, 0, -1.22, 0.46), frame]);
+    for (const s of [-1, 1]) p.push([box(0.05, 1.1, 0.05, (s * w) / 2, -1.78, 0.4), frame]);
+    p.push([box(w, 0.1, 0.5, 0, -2.27, 0), pad], [box(w, 0.5, 0.08, 0, -1.92, 0.31), pad]);
+  } else if (model === 'cabin10') {
+    p.push([box(0.26, 0.28, 0.8), BLACK], [box(0.07, 1, 0.7, 0, -0.65, 0), STEEL]);
+    p.push([box(1.6, 0.25, 2, 0, -1.25, 0), '#20293b'], [box(1.95, 1.3, 2.35, 0, -2, 0), '#4d6b87'], [box(2, 0.7, 2.4, 0, -2.98, 0), '#151d2e']);
+  } else if (model === 'platter') p.push([box(0.2, 0.45, 0.24, 0, -0.22, 0), '#d9a514'], [box(0.035, 2.7, 0.035, 0, -1.8, 0), GALVA], [box(0.24, 0.14, 0.12, 0, -3.14, 0), BLACK]);
+  else return carrierGeometry(model);
   return mergeGeometries(p.map(([g, hex]) => painted(g, hex)))!;
 }
 
@@ -363,20 +381,25 @@ function stationParts(l: LiftLine, top: boolean, cabin: -1 | 0 | 1 = 1): Part[] 
 /** Les remontées fixes : câbles, pylônes, gares (et le tapis des tapis roulants). */
 export function buildLifts(w: World, lines: LiftLine[], step: number): THREE.Group {
   const group = new THREE.Group();
-  const cable = new THREE.LineBasicMaterial({ color: '#2a2e33' });
+  const cable = new THREE.LineBasicMaterial({ color: '#4a525c' });
   const parts: THREE.BufferGeometry[] = [];
   for (const l of lines) {
     if (l.type === 'carpet') {
-      // Un tapis roulant : une bande sombre posée sur la neige, avec ses bordures.
-      for (let i = 0; i + 1 < l.pts.length; i++) {
-        const [a, b] = [l.pts[i], l.pts[i + 1]];
-        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const heading = Math.atan2(b[0] - a[0], b[1] - a[1]);
-        const pitch = Math.atan2(b[2] - a[2], len);
-        const at = (g: THREE.BufferGeometry, hex: string) =>
-          parts.push(placed(g.rotateX(pitch), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 - l.height + 0.1, heading, hex));
-        at(new THREE.BoxGeometry(1.2, 0.25, len + 0.5), '#2f3640');
-        for (const sx of [-0.75, 0.75]) at(box(0.25, 0.4, len + 0.5, sx, 0.08, 0), '#c9ced4');
+      // Un tapis roulant : une bande sombre qui suit la neige, avec ses bordures.
+      const at = (k: number) => {
+        const p = cableAt(l, Math.min(l.length, k), 0);
+        const [ax, ay] = [Math.cos(p.heading) * 0.8, -Math.sin(p.heading) * 0.8];
+        return { ...p, z: Math.max(...[-1, 0, 1].map((n) => meshHeight(w, p.x + ax * n, p.y + ay * n, step))) };
+      };
+      const n = Math.max(1, Math.round(l.length / 1.5));
+      for (let i = 0; i < n; i++) {
+        const [a, b] = [at((l.length * i) / n), at((l.length * (i + 1)) / n)];
+        const flat = Math.hypot(b.x - a.x, b.y - a.y);
+        const len = Math.hypot(flat, b.z - a.z) + 0.06;
+        const lay = (g: THREE.BufferGeometry, hex: string) =>
+          parts.push(placed(g.rotateX(Math.atan2(b.z - a.z, flat)), (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, Math.atan2(b.x - a.x, b.y - a.y), hex));
+        lay(box(1.2, 0.3, len, 0, 0, 0), i % 2 ? '#2f3640' : '#363e49');
+        for (const sx of [-0.72, 0.72]) lay(box(0.22, 0.5, len, sx, 0.02, 0), '#c9ced4');
       }
       continue;
     }
@@ -425,7 +448,8 @@ export function buildLifts(w: World, lines: LiftLine[], step: number): THREE.Gro
 /** Les sièges, cabines et perches qui tournent, et les grandes roues des gares. */
 export class LiftCarriers {
   readonly group = new THREE.Group();
-  private meshes = new Map<LiftModel, THREE.InstancedMesh>();
+  /** De près, le modèle complet ; au loin, sa silhouette. */
+  private meshes = new Map<LiftModel, [near: THREE.InstancedMesh, far: THREE.InstancedMesh]>();
   private wheels: { mesh: THREE.Mesh; lift: LiftLine; top: boolean }[] = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -434,24 +458,24 @@ export class LiftCarriers {
   private up = new THREE.Vector3(0, 1, 0);
 
   constructor(private lines: LiftLine[]) {
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.05 });
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.1, envMapIntensity: 0.9 });
     const moving = lines.filter((l) => l.type !== 'carpet');
     for (const model of new Set(moving.map((l) => l.model))) {
       // Une place en plus pour le siège du joueur.
       const n = moving.filter((l) => l.model === model).reduce((a, l) => a + Math.max(2, Math.round((2 * l.length) / l.spacing)), 0) + 1;
-      const mesh = new THREE.InstancedMesh(carrierGeometry(model), mat, n);
-      mesh.frustumCulled = false;
-      mesh.castShadow = true;
-      this.meshes.set(model, mesh);
-      this.group.add(mesh);
+      const both = [carrierGeometry(model), farCarrier(model)].map((g) => new THREE.InstancedMesh(g, mat, n)) as unknown as [THREE.InstancedMesh, THREE.InstancedMesh];
+      for (const mesh of both) mesh.frustumCulled = false;
+      both[0].castShadow = true;
+      this.meshes.set(model, both);
+      this.group.add(...both);
     }
     const wheelMat = new THREE.MeshLambertMaterial({ color: '#4b5563' });
     for (const l of moving) {
       for (const top of l.cut ? [true] : [false, true]) {
         const [x, y, z] = top ? l.pts[l.pts.length - 1] : l.pts[0];
-        const mesh = new THREE.Mesh(new THREE.TorusGeometry(l.side, 0.1, 6, 32).rotateX(Math.PI / 2), wheelMat);
-        // Rayons de la roue, pour voir qu'elle tourne.
-        for (const a of [0, Math.PI / 3, (2 * Math.PI) / 3]) mesh.add(new THREE.Mesh(new THREE.BoxGeometry(l.side * 2, 0.09, 0.12).rotateY(a), wheelMat));
+        // La roue et ses rayons, pour voir qu'elle tourne.
+        const spokes = [0, Math.PI / 3, (2 * Math.PI) / 3].map((a) => new THREE.BoxGeometry(l.side * 2, 0.09, 0.12).rotateY(a));
+        const mesh = new THREE.Mesh(mergeGeometries([new THREE.TorusGeometry(l.side, 0.1, 6, 32).rotateX(Math.PI / 2), ...spokes])!, wheelMat);
         mesh.position.set(x, z, -y);
         this.group.add(mesh);
         this.wheels.push({ mesh, lift: l, top });
@@ -459,18 +483,33 @@ export class LiftCarriers {
     }
   }
 
-  /** Place tout au temps `t`. `ride` : le siège du joueur (sur la remontée `lift`, à `s` mètres du bas). */
-  update(t: number, ride?: { lift: number; s: number }): void {
-    const count = new Map<LiftModel, number>();
+  /** Le joueur au téléski : la perche part du câble, devant lui, et passe entre ses jambes. */
+  private tow(l: LiftLine, s: number, to: THREE.Vector3): void {
+    const a = cableAt(l, Math.min(l.length, s + 3.2), l.side);
+    const from = this.p.set(a.x, a.z, -a.y);
+    const rod = from.clone().sub(to);
+    this.q.setFromUnitVectors(this.up, rod.clone().normalize());
+    this.m.compose(from, this.q.multiply(new THREE.Quaternion().setFromAxisAngle(this.up, -a.heading)), new THREE.Vector3(1, rod.length() / 3.14, 1));
+  }
+
+  /**
+   * Place tout au temps `t`. `ride` : le siège du joueur (sur la remontée `lift`, à `s` mètres du
+   * bas) ; `thighs` : où la perche d'un téléski le tire ; `eye` : la caméra.
+   */
+  update(t: number, eye: THREE.Vector3, ride?: { lift: number; s: number }, thighs?: THREE.Vector3): void {
+    const count = new Map<THREE.InstancedMesh, number>();
+    const add = (mesh: THREE.InstancedMesh) => {
+      const i = count.get(mesh) ?? 0;
+      if (i >= mesh.instanceMatrix.count) return;
+      mesh.setMatrixAt(i, this.m);
+      count.set(mesh, i + 1);
+    };
     const put = (model: LiftModel, x: number, y: number, z: number, heading: number) => {
-      const mesh = this.meshes.get(model);
-      if (!mesh) return;
-      const i = count.get(model) ?? 0;
-      if (i >= mesh.count) return;
+      const both = this.meshes.get(model);
+      if (!both) return;
       this.q.setFromAxisAngle(this.up, -heading);
       this.m.compose(this.p.set(x, z, -y), this.q, this.one);
-      mesh.setMatrixAt(i, this.m);
-      count.set(model, i + 1);
+      add(both[this.p.distanceToSquared(eye) < 110 ** 2 ? 0 : 1]);
     };
     this.lines.forEach((l, li) => {
       if (l.type === 'carpet') return;
@@ -480,14 +519,17 @@ export class LiftCarriers {
         if (mine && c.up && Math.abs(c.x - mine.x) + Math.abs(c.y - mine.y) < l.spacing * 0.5) continue;
         put(l.model, c.x, c.y, c.z, c.heading);
       }
-      if (mine) put(l.model, mine.x, mine.y, mine.z, mine.heading);
+      const both = this.meshes.get(l.model);
+      if (mine && thighs && l.model === 'platter' && both) {
+        this.tow(l, ride!.s, thighs);
+        add(both[0]);
+      } else if (mine) put(l.model, mine.x, mine.y, mine.z, mine.heading);
     });
-    for (const [model, mesh] of this.meshes) {
-      // Les places en trop sont rangées, invisibles.
-      this.m.makeScale(0, 0, 0);
-      for (let i = count.get(model) ?? 0; i < mesh.count; i++) mesh.setMatrixAt(i, this.m);
-      mesh.instanceMatrix.needsUpdate = true;
-    }
+    for (const both of this.meshes.values())
+      for (const mesh of both) {
+        mesh.count = count.get(mesh) ?? 0;
+        mesh.instanceMatrix.needsUpdate = true;
+      }
     for (const wh of this.wheels) wh.mesh.rotation.y = ((wh.top ? -1 : 1) * (wh.lift.speed * t)) / wh.lift.side;
   }
 }

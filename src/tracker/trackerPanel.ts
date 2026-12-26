@@ -162,6 +162,12 @@ export class TrackerPanel {
     this.gps.classList.toggle('bad', !!r.gps && !r.gpsOk);
   }
 
+  /** Démarre une sortie depuis l'accueil (sans effet si une sortie est déjà en cours). */
+  startNow(): void {
+    this.tabs.show('direct');
+    if (this.recorder.state === 'idle') this.start();
+  }
+
   private start(): void {
     this.viewing = undefined;
     this.recorder.start(this.deps.stationId());

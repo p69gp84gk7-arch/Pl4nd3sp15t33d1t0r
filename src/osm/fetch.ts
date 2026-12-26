@@ -4,7 +4,7 @@
  * la fois suivante, même hors connexion.
  */
 import { buildOverpassQuery, OVERPASS_ENDPOINTS, type BBox } from './query';
-import { convertOverpass, type PlanCollection } from './convert';
+import type { PlanCollection } from './convert';
 import { dbGet, dbPut } from '../db';
 
 interface CacheEntry {
@@ -48,6 +48,7 @@ export async function loadArea(bbox: BBox, force = false, onStatus?: (msg: strin
       });
       if (!res.ok) throw new Error(`Réponse ${res.status}`);
       const json: unknown = await res.json();
+      const { convertOverpass } = await import('./convert');
       const data = convertOverpass(json);
       const entry = { savedAt: Date.now(), data };
       await cachePut(key, entry);

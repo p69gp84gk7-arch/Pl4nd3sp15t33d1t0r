@@ -81,22 +81,28 @@ export class Panel {
     const stationSection = el(
       'section',
       {},
-      el('h2', {}, 'Données OpenStreetMap'),
+      el('h2', {}, 'Données de la carte'),
       select,
-      el('div', { class: 'buttons' }, reload, loadView, exportBtn),
       this.status,
       this.viewStatus,
+      el(
+        'details',
+        { class: 'more' },
+        el('summary', {}, 'Mettre à jour ou exporter…'),
+        el('p', { class: 'hint' }, 'Vos modifications sont gardées quand on retélécharge les données d’OpenStreetMap.'),
+        el('div', { class: 'buttons' }, reload, loadView, exportBtn),
+      ),
     );
 
     // --- Projet ---
-    const saveBtn = button('Enregistrer', 'Enregistrer le projet dans un fichier', cb.onSaveFile, '', 'save');
+    const saveBtn = button('Copie fichier', 'Garder une copie du projet dans un fichier (l’enregistrement normal est automatique)', cb.onSaveFile, '', 'save');
     const fileInput = el('input', { type: 'file', accept: '.json,application/json', hidden: '' });
     fileInput.addEventListener('change', () => {
       const file = fileInput.files?.[0];
       if (file) cb.onOpenFile(file);
       fileInput.value = '';
     });
-    const openBtn = button('Ouvrir', 'Ouvrir un projet enregistré', () => fileInput.click(), '', 'folder-open');
+    const openBtn = button('Ouvrir', 'Ouvrir une copie enregistrée dans un fichier', () => fileInput.click(), '', 'folder-open');
     // Pas de filtre « accept » : sur iPad, les fichiers .kml / .kmz seraient grisés
     // (le système ne connaît pas ces formats). Le format est reconnu d'après le contenu.
     const importInput = el('input', { type: 'file', hidden: '', 'data-import': '' });
@@ -113,15 +119,16 @@ export class Panel {
       'upload',
     );
     const resetBtn = button('Repartir de zéro', 'Effacer les modifications et repartir des données OpenStreetMap', cb.onResetProject, '', 'rotate-ccw');
-    this.projectStatus = el('p', { class: 'status' }, '');
+    this.projectStatus = el('p', { class: 'status saved' }, 'Vos modifications s’enregistrent toutes seules.');
     const projectSection = el(
       'section',
       {},
       el('h2', {}, 'Projet'),
-      el('div', { class: 'buttons wrap' }, saveBtn, openBtn, importBtn, resetBtn),
+      this.projectStatus,
+      el('div', { class: 'buttons wrap' }, importBtn, saveBtn, openBtn),
       fileInput,
       importInput,
-      this.projectStatus,
+      el('details', { class: 'more' }, el('summary', {}, 'Tout recommencer…'), el('p', { class: 'hint' }, 'Efface toutes les modifications du plan et repart des données d’OpenStreetMap.'), el('div', { class: 'buttons' }, resetBtn)),
     );
 
     // --- Fond de carte ---

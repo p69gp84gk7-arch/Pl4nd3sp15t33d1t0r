@@ -20,6 +20,8 @@ export function makeSky(): THREE.Mesh {
       top: { value: new THREE.Color('#2f74c4') },
       mid: { value: new THREE.Color('#86b8e8') },
       haze: { value: new THREE.Color(HAZE) },
+      /** Montagnes peintes : seulement si le vrai relief alentour n'a pas pu être chargé. */
+      painted: { value: 1 },
     },
     vertexShader: `
       varying vec3 vDir;
@@ -30,6 +32,7 @@ export function makeSky(): THREE.Mesh {
     fragmentShader: `
       varying vec3 vDir;
       uniform vec3 sun, top, mid, haze;
+      uniform float painted;
       float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       float noise(vec2 p) {
         vec2 i = floor(p), f = fract(p);
@@ -52,7 +55,7 @@ export function makeSky(): THREE.Mesh {
         col = mix(col, top, smoothstep(0.15, 0.95, up));
         // Le soleil : disque, éclat et grand halo chaud.
         float s = max(dot(d, sun), 0.0);
-        col += vec3(1.0, 0.86, 0.62) * (pow(s, 9.0) * 0.16 + pow(s, 90.0) * 0.35) + vec3(1.0, 0.97, 0.9) * smoothstep(0.99955, 0.9998, s) * 2.0;
+        col += vec3(1.0, 0.86, 0.62) * (pow(s, 9.0) * 0.16 + pow(s, 90.0) * 0.3 + pow(s, 900.0) * 0.7) + vec3(1.0, 0.97, 0.9) * smoothstep(0.99982, 0.99993, s) * 2.0;
         // Nuages fins, étirés par le vent, plus denses vers l'horizon.
         if (y > 0.02) {
           vec2 p = d.xz / (y + 0.12);
@@ -62,7 +65,7 @@ export function makeSky(): THREE.Mesh {
         }
         // Trois plans de montagnes, du plus lointain (presque dans la brume) au plus proche.
         vec2 c = normalize(d.xz);
-        for (int i = 0; i < 3; i++) {
+        if (painted > 0.5 && y < 0.14) for (int i = 0; i < 3; i++) {
           float k = float(i);
           float n = ridge(c, 2.6 + k * 1.7, 3.7 + k * 19.0);
           float crest = -0.012 + n * (0.115 - k * 0.022) - 0.012 * k;
@@ -88,8 +91,35 @@ export function makeSky(): THREE.Mesh {
         #include <colorspace_fragment>
       }`,
   });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(12000, 48, 32), mat);
-  sky.renderOrder = -1;
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(24000, 48, 32), mat);
+  // Dessiné après le reste : la carte graphique ne calcule que le ciel vraiment visible.
+  sky.renderOrder = 1;
   sky.frustumCulled = false;
   return sky;
+}
+
+/** Ce que reflètent le masque, le casque et les vitres : le ciel au-dessus, la neige en dessous. */
+export function skyReflection(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const scene = new THREE.Scene();
+  const sky = makeSky();
+  sky.scale.setScalar(1 / 2400);
+  const snow = new THREE.Mesh(new THREE.SphereGeometry(9, 24, 8, 0, Math.PI * 2, Math.PI * 0.51, Math.PI * 0.49), new THREE.MeshBasicMaterial({ color: '#c3cfdf', side: THREE.BackSide }));
+  scene.add(sky, snow);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const env = pmrem.fromScene(scene, 0.01, 0.1, 100).texture;
+  pmrem.dispose();
+  for (const m of [sky, snow]) {
+    m.geometry.dispose();
+    (m.material as THREE.Material).dispose();
+  }
+  return env;
+}
+
+/** Donne ces reflets aux matières brillantes d'un objet. */
+export function reflect(root: THREE.Object3D, env: THREE.Texture | undefined): void {
+  if (!env) return;
+  root.traverse((o) => {
+    const mat = (o as THREE.Mesh).material;
+    if (mat instanceof THREE.MeshStandardMaterial) mat.envMap = env;
+  });
 }

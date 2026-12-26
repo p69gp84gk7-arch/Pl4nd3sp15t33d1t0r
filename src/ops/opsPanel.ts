@@ -73,7 +73,7 @@ function download(name: string, content: string, type: string): void {
 export class OpsPanel {
   private counts = el('div', { class: 'ops-counts' });
   private list = el('div', { class: 'ops-list' });
-  private search = el('input', { type: 'search', placeholder: 'Chercher une piste, une remontée, un secteur…', class: 'ops-search' });
+  private search = el('input', { type: 'search', placeholder: 'Chercher une piste, un secteur…', class: 'ops-search' });
   private openKey: string | undefined;
   private order: ListOrder = loadOrder();
   private full: FullList | undefined;
@@ -142,10 +142,7 @@ export class OpsPanel {
       button(
         'Liste en plein écran',
         'Toutes les pistes et remontées sur tout l’écran, rangées par secteur : un toucher change le statut',
-        () => {
-          this.full ??= new FullList(this.model);
-          this.full.open();
-        },
+        () => this.openFull(),
         'primary ops-full-open',
         'expand',
       ),
@@ -163,6 +160,12 @@ export class OpsPanel {
         'Touchez une bulle sur la carte pour changer le statut. Pour ajouter une piste à la liste, placer les bulles ou renommer des tronçons : onglet Éditeur → rubrique « Bulles » (ou touchez la piste dans l’éditeur : « Suivre l’ouverture »).',
       ),
     );
+  }
+
+  /** Toutes les pistes et remontées sur tout l'écran. */
+  openFull(): void {
+    this.full ??= new FullList(this.model);
+    this.full.open();
   }
 
   private visibleTargets(): OpsTarget[] {

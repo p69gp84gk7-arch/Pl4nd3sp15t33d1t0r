@@ -135,6 +135,8 @@ import {
   Triangle,
   Circle,
   ListOrdered,
+  Copy,
+  Keyboard,
 } from 'lucide';
 
 type IconNode = [tag: string, attrs: Record<string, string | number | undefined>][];
@@ -239,6 +241,8 @@ const ICONS = {
   footprints: Footprints,
   hourglass: Hourglass,
   house: House,
+  copy: Copy,
+  keyboard: Keyboard,
   'image-down': ImageDown,
   landmark: Landmark,
   layers: Layers,
