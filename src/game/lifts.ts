@@ -28,7 +28,7 @@ export interface LiftSpec {
   station: number;
   /** Écart minimal entre le câble et la neige en ligne (m). */
   clearance: number;
-  /** Plus longue portée entre deux pylônes (m). */
+  /** Plus longue portée entre deux pylônes (m), quand le plan ne dit pas où ils sont. */
   span: number;
 }
 
@@ -40,13 +40,13 @@ export interface LiftSpec {
 export function liftSpec(kind: string, seats = 0, name = ''): LiftSpec {
   if (/carpet/.test(kind)) return { type: 'carpet', model: 'carpet', speed: 1.2, spacing: 3, height: 0.4, station: 0.4, clearance: 0.4, span: 20 };
   if (/rope/.test(kind)) return { type: 'tbar', model: 'rope', speed: 1.5, spacing: 8, height: 1.1, station: 1.1, clearance: 1, span: 40 };
-  if (/drag|t_bar|j_bar|platter/.test(kind)) return { type: 'tbar', model: 'platter', speed: 3.2, spacing: 11, height: 4, station: 4, clearance: 3.6, span: 60 };
-  if (/gondola|mixed/.test(kind)) return { type: 'cabin', model: 'cabin10', speed: 6, spacing: 88, height: 14, station: 4.3, clearance: 8, span: 450 };
+  if (/drag|t_bar|j_bar|platter/.test(kind)) return { type: 'tbar', model: 'platter', speed: 3.2, spacing: 11, height: 4, station: 4, clearance: 3.6, span: 80 };
+  if (/gondola|mixed/.test(kind)) return { type: 'cabin', model: 'cabin10', speed: 6, spacing: 88, height: 14, station: 4.3, clearance: 8, span: 260 };
   if (/cable_car/.test(kind)) return { type: 'cabin', model: 'cabin10', speed: 8, spacing: 400, height: 18, station: 4.3, clearance: 10, span: 900 };
   if (seats >= 6 || (!seats && /express|c[ée]cir[ée]/i.test(name)))
-    return { type: 'chair', model: 'six', speed: 5.5, spacing: 51, height: 12, station: 3.4, clearance: 6, span: 280 };
+    return { type: 'chair', model: 'six', speed: 5.5, spacing: 51, height: 12, station: 3.4, clearance: 6, span: 140 };
   const model = seats > 0 && seats <= 3 ? 'triple' : seats && !/arbesquens/i.test(name) ? 'quadOld' : 'quad';
-  return { type: 'chair', model, speed: 2.4, spacing: 14, height: 10, station: 3, clearance: 6, span: 220 };
+  return { type: 'chair', model, speed: 2.4, spacing: 14, height: 10, station: 3, clearance: 6, span: 100 };
 }
 
 /** Une remontée prête à tourner : son câble montant, du bas vers le haut. */
@@ -69,17 +69,21 @@ export interface LiftLine extends LiftSpec {
 const SAMPLE = 10;
 /** Écart minimal entre une gare et le premier pylône, ou entre deux pylônes (m). */
 const MIN_SPAN = 18;
+/** Pylônes du plan : écart minimal (m) ; plus près, ce sont les poteaux d'une même gare. */
+const MIN_MARK = 7;
+/** Dans un creux, un pylône monte de quelques mètres pour que le câble ne casse pas (m, au plus). */
+const TALLER = 9;
 /** Flèche du câble au milieu d'une portée (part de la portée). */
 const SAG = 0.012;
 
 /**
- * Le profil du câble : bas dans les gares, porté par des pylônes ailleurs. Les pylônes sont
- * posés au plus loin possible, tant que le câble (droit, avec sa flèche) reste assez haut
- * au-dessus de la neige. Renvoie les numéros des points porteurs (gares comprises) et les
- * hauteurs du câble. `roofs` : hauteur des bâtiments sous la ligne, à survoler ; on n'y plante
- * pas de pylône.
+ * Le profil du câble : bas dans les gares, porté par des pylônes ailleurs. `marks` : les points
+ * où le plan montre un pylône ; ils y sont tous. Entre eux (ou sans eux), des pylônes sont
+ * ajoutés tant que la portée est trop longue ou que le câble (droit, avec sa flèche) passe trop
+ * près de la neige. Renvoie les numéros des points porteurs (gares comprises) et les hauteurs du
+ * câble. `roofs` : hauteur des bâtiments sous la ligne, à survoler ; on n'y plante pas de pylône.
  */
-export function cableProfile(flat: [number, number][], ground: number[], spec: LiftSpec, roofs: number[] = []): { tops: number[]; z: number[] } {
+export function cableProfile(flat: [number, number][], ground: number[], spec: LiftSpec, roofs: number[] = [], marks: number[] = []): { tops: number[]; z: number[] } {
   const n = flat.length;
   const along = [0];
   for (let i = 1; i < n; i++) along.push(along[i - 1] + Math.hypot(flat[i][0] - flat[i - 1][0], flat[i][1] - flat[i - 1][1]));
@@ -87,7 +91,8 @@ export function cableProfile(flat: [number, number][], ground: number[], spec: L
   // À côté d'un bâtiment à survoler, il faut un pylône plus haut que son toit.
   const roofNear = (i: number) => roofs.reduce((top, r, k) => (r && Math.abs(along[k] - along[i]) < 45 ? Math.max(top, r + 5) : top), 0);
   // Les pylônes proches des gares sont plus bas : le câble y descend en pente douce, sans cassure.
-  const topZ = (i: number) => ground[i] + (i === 0 || i === n - 1 ? spec.station : Math.max(roofNear(i), Math.min(spec.height, spec.station + 1.2 + Math.min(along[i], total - along[i]) * 0.14)));
+  const extra = new Map<number, number>();
+  const topZ = (i: number) => (extra.get(i) ?? 0) + ground[i] + (i === 0 || i === n - 1 ? spec.station : Math.max(roofNear(i), Math.min(spec.height, spec.station + 1.2 + Math.min(along[i], total - along[i]) * 0.14)));
   // Près des gares, le câble descend : on y demande moins de hauteur.
   const need = (k: number) => {
     const d = Math.min(along[k], total - along[k]);
@@ -103,24 +108,45 @@ export function cableProfile(flat: [number, number][], ground: number[], spec: L
     for (let k = a + 1; k < b; k++) if (cableZ(a, b, k) - ground[k] < need(k)) return false;
     return true;
   };
+  // Les pylônes du plan, sauf ceux collés à une gare ou à un autre, et ceux qui tomberaient dans un bâtiment.
+  const known: number[] = [];
+  for (const m of marks)
+    if (m > 0 && m < n - 1 && !roofs[m] && along[m] >= MIN_MARK && total - along[m] >= MIN_MARK && (!known.length || along[m] - along[known[known.length - 1]] >= MIN_MARK)) known.push(m);
   const tops = [0];
   if (spec.type === 'carpet' || spec.type === 'tbar') {
     // Tapis et téléskis suivent la neige de près.
-    const every = Math.max(1, Math.round(spec.span / SAMPLE));
-    for (let i = every; i < n - 1; i += every) tops.push(i);
+    if (known.length) tops.push(...known);
+    else for (let i = Math.max(1, Math.round(spec.span / SAMPLE)); i < n - 1; i += Math.max(1, Math.round(spec.span / SAMPLE))) tops.push(i);
     tops.push(n - 1);
     const z = ground.map((g) => g + spec.height);
     return { tops, z };
   }
+  // Le plan donne les vraies portées : on ne les coupe que si le câble touche presque la neige.
+  const longest = known.length ? Infinity : spec.span;
   let a = 0;
   while (a < n - 1) {
-    // Au plus près : à une bonne distance du pylône d'avant et de la gare du haut, hors des bâtiments.
+    const next = known.find((m) => m > a) ?? n - 1;
+    if (along[next] - along[a] <= longest && ok(a, next)) {
+      tops.push(next);
+      a = next;
+      continue;
+    }
+    // Au plus près : à une bonne distance du pylône d'avant et du suivant, hors des bâtiments.
+    const free = (j: number) => along[next] - along[j] >= MIN_SPAN && !roofs[j];
     let b = a + 1;
-    while (b < n - 1 && (along[b] - along[a] < MIN_SPAN || total - along[b] < MIN_SPAN || roofs[b])) b++;
-    for (let j = b + 1; j < n && along[j] - along[a] <= spec.span; j++) if ((j === n - 1 || (total - along[j] >= MIN_SPAN && !roofs[j])) && ok(a, j)) b = j;
+    while (b < next && (along[b] - along[a] < MIN_SPAN || !free(b))) b++;
+    for (let j = b + 1; j < next && along[j] - along[a] <= spec.span; j++) if (free(j) && ok(a, j)) b = j;
     tops.push(b);
     a = b;
   }
+  // Dans un creux, le câble plongerait vers le pylône puis remonterait : ce pylône est plus haut.
+  for (let pass = 0; pass < 6; pass++)
+    for (let t = 1; t + 1 < tops.length; t++) {
+      const [p, i, q] = [tops[t - 1], tops[t], tops[t + 1]];
+      const straight = topZ(p) + ((topZ(q) - topZ(p)) * (along[i] - along[p])) / (along[q] - along[p] || 1);
+      const lack = straight - 0.4 - topZ(i);
+      if (lack > 0.05) extra.set(i, Math.min(TALLER, (extra.get(i) ?? 0) + lack));
+    }
   const z = new Array<number>(n);
   for (let t = 0; t + 1 < tops.length; t++) for (let k = tops[t]; k <= tops[t + 1]; k++) z[k] = cableZ(tops[t], tops[t + 1], k);
   return { tops, z };
@@ -162,9 +188,12 @@ export function liftLines(w: World): LiftLine[] {
       if (a) pts = [...pts].reverse();
     } else if (heightAt(w, ...pts[0]) > heightAt(w, ...pts[pts.length - 1])) pts = [...pts].reverse();
     let flat: [number, number][] = [];
+    // Les sommets du tracé sont les pylônes relevés sur le plan (deux points seulement : on ne sait pas).
+    let marks: number[] = [];
     for (let s = 0; s + 1 < pts.length; s++) {
       const [a, b] = [pts[s], pts[s + 1]];
       const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / SAMPLE));
+      if (s) marks.push(flat.length);
       for (let t = 0; t < n; t++) flat.push([a[0] + ((b[0] - a[0]) * t) / n, a[1] + ((b[1] - a[1]) * t) / n]);
     }
     flat.push(pts[pts.length - 1]);
@@ -172,11 +201,12 @@ export function liftLines(w: World): LiftLine[] {
       let from = flat.length;
       while (from > 0 && inside(flat[from - 1])) from--;
       flat = flat.slice(from);
+      marks = marks.map((m) => m - from).filter((m) => m > 0);
     }
     if (flat.length < 2) continue;
     const ground = flat.map(([x, y]) => heightAt(w, x, y));
     const side = { cabin10: 3, six: 3, quad: 2.4, quadOld: 2.4, triple: 2.1, platter: 1.4, rope: 1, carpet: 0 }[spec.model];
-    const { tops, z } = cableProfile(flat, ground, spec, spec.type === 'carpet' || spec.type === 'tbar' ? [] : roofsUnder(w, flat, side + 2));
+    const { tops, z } = cableProfile(flat, ground, spec, spec.type === 'carpet' || spec.type === 'tbar' ? [] : roofsUnder(w, flat, side + 2), marks);
     const p3 = flat.map(([x, y], i): [number, number, number] => [x, y, z[i]]);
     const dist = [0];
     for (let i = 1; i < p3.length; i++)
