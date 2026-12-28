@@ -9,7 +9,7 @@ import { userKey } from '../auth/space';
 import * as THREE from 'three';
 import { el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
-import { downhill, FALL_TIME, GRABS, SKI, SNOWBOARD, startSkier, step, timeToLand, wrap, type Grab, type Input, type Landing, type Skier } from './physics';
+import { BOARD_GRABS, CRASH, downhill, FALL_TIME, SKI, SKI_GRABS, WOBBLE_TIME, SNOWBOARD, startSkier, step, timeToLand, wrap, type Grab, type Input, type Landing, type Skier } from './physics';
 import {
   ACHIEVEMENTS,
   challenges,
@@ -20,12 +20,15 @@ import {
   FINISH_RADIUS,
   formatDistance,
   formatTime,
+  GRAB_DIRS,
+  grabHow,
   grabName,
   medalFor,
   newAchievements,
   parseProgress,
   pisteKey,
   statsOf,
+  pickGrab,
   trickName,
   trickPoints,
   type Challenge,
@@ -133,8 +136,12 @@ const KEYS = {
   jump: ['Space'],
   grab: ['KeyG'],
 };
-/** Touches directes des grabs (1 à 5, dans l'ordre de GRABS). */
-const GRAB_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'];
+/** Touches directes des figures (1 à 9, dans l'ordre de SKI_GRABS ou de BOARD_GRABS). */
+const GRAB_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'];
+/** Pendant un saut, la caméra tourne d'autant autour du skieur (radians). */
+const AIR_ANGLE = 0.42;
+/** Le doigt glisse d'autant (px) depuis le bouton Sauter pour choisir la figure. */
+const SWIPE = 34;
 /** Enfoncement des skis dans la neige non damée (m). */
 const POWDER_SINK = 0.012;
 
@@ -222,6 +229,9 @@ export class GameView {
   /** Grab en cours (choisi au moment où l'on appuie) et bouton de saut déjà tenu au décollage. */
   private grab?: Grab;
   private jumpHeld = false;
+  /** Direction du doigt qui glisse sur le bouton Sauter (−1 à 1), et la petite grille des figures. */
+  private swipe: [number, number] = [0, 0];
+  private wheel = el('div', { class: 'game-wheel', hidden: '' });
   /** Série de figures enchaînées : nombre, et temps restant pour continuer (s). */
   private combo = { n: 0, left: 0 };
   /** Filets et barrières du plan, qu'on ne traverse pas. */
@@ -657,7 +667,7 @@ export class GameView {
     const lifts = list('lift');
     const pistes = list('piste');
     const help = coarse()
-      ? 'À gauche : tourner. À droite : accélérer, freiner, et sauter (tenir pour s’élancer, lâcher pour sauter). Le bouton pause ouvre les réglages et le choix de la caméra. En l’air : Gauche / Droite pour tourner sur soi, Accélérer / Freiner pour les saltos (les deux ensemble : un cork), et Sauter pour attraper ses skis (avec une direction pour changer de grab). Au départ d’une remontée, touchez « Monter ».'
+      ? 'À gauche : tourner. À droite : accélérer, freiner, et sauter (tenir pour s’élancer, lâcher pour sauter). Le bouton pause ouvre les réglages et le choix de la caméra. En l’air : Gauche / Droite pour tourner sur soi, Accélérer / Freiner pour les saltos (les deux ensemble : un cork), et Sauter pour tenir une figure : gardez le doigt appuyé et glissez-le dans une des huit directions pour en changer. Au départ d’une remontée, touchez « Monter ».'
       : 'Flèches ← → (ou Q / D) pour tourner, ↑ (ou Z) pour accélérer (pousser, puis se mettre en boule), ↓ (ou S) pour freiner, Espace pour sauter (tenir pour s’élancer, lâcher pour sauter). E pour prendre une remontée, C pour changer de caméra, Échap pour la pause et les réglages. Une manette marche aussi.';
     return el(
       'div',
@@ -692,7 +702,6 @@ export class GameView {
     const t = coarse();
     const board = this.look.board;
     const row = (what: string, how: string) => el('li', {}, el('b', {}, what), el('span', {}, how));
-    const dirs = t ? ['seul', '+ Gauche', '+ Droite', '+ Freiner', '+ Accélérer'] : ['Espace', 'Espace + ←', 'Espace + →', 'Espace + ↓', 'Espace + ↑'];
     return el(
       'details',
       { class: 'game-tricks' },
@@ -702,12 +711,21 @@ export class GameView {
         {},
         row('180, 360, 540…', t ? 'Gauche ou Droite en l’air' : '← ou → en l’air'),
         row('Salto avant / arrière', t ? 'Accélérer / Freiner en l’air' : '↑ / ↓ en l’air'),
-        row('Cork', 'vrille et salto en même temps'),
-        ...GRABS.map((g, i) => row(`Grab ${grabName(g, board).replace(/ grab$/, '')}`, t ? `Sauter en l’air ${dirs[i]}` : `${dirs[i]} en l’air, ou touche ${i + 1}`)),
+        row('Rodeo, misty, cork', 'vrille et salto en même temps'),
+        ...(board ? BOARD_GRABS : SKI_GRABS).map((g, i) => {
+          const name = grabName(g, board);
+          return row(name.charAt(0).toUpperCase() + name.slice(1), `${t ? (i ? `Sauter + glisser ${GRAB_DIRS[i]}` : 'Sauter') : `touche ${i + 1}`} : ${grabHow(g, board)}`);
+        }),
         row('Switch', 'un 180 (ou 540) fait continuer en marche arrière ; repartir d’un saut ainsi rapporte plus'),
         row('Série', `une nouvelle figure dans les ${COMBO_TIME} secondes multiplie les points (jusqu’à 4 fois)`),
       ),
-      el('p', { class: 'hint' }, 'Lâchez tout avant la réception : le skieur finit de s’aligner.'),
+      el(
+        'p',
+        { class: 'hint' },
+        'Le saut suit la pente : c’est sur une bosse ou une rupture de pente, bien lancé, qu’on reste le plus longtemps en l’air. Tourner déjà en lâchant le saut lance la vrille. ',
+        t ? '' : 'Les figures se prennent aussi avec Espace (en l’air) et les flèches, ou avec le stick droit d’une manette. ',
+        'Lâchez tout avant la réception : le skieur finit de s’aligner et tend les jambes.',
+      ),
     );
   }
 
@@ -1076,11 +1094,23 @@ export class GameView {
         e.preventDefault();
         this.touch[key] = on;
         b.classList.toggle('on', on);
+        if (key === 'jump') this.swipe = [0, 0];
       };
+      let from: [number, number] = [0, 0];
       b.addEventListener('pointerdown', (e) => {
         b.setPointerCapture?.((e as PointerEvent).pointerId);
+        from = [(e as PointerEvent).clientX, (e as PointerEvent).clientY];
         set(true)(e);
       });
+      if (key === 'jump')
+        b.addEventListener('pointermove', (e) => {
+          // En l'air, le doigt qui glisse choisit la figure ; il peut changer d'avis sans lever le doigt.
+          if (!this.touch.jump) return;
+          if (!this.skier?.air) return void (from = [e.clientX, e.clientY]);
+          const [dx, dy] = [(e.clientX - from[0]) / SWIPE, (from[1] - e.clientY) / SWIPE];
+          const far = Math.max(1, Math.hypot(dx, dy));
+          this.swipe = Math.hypot(dx, dy) < 0.4 ? [0, 0] : [dx / far, dy / far];
+        });
       for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, set(false));
       b.addEventListener('contextmenu', (e) => e.preventDefault());
       return b;
@@ -1094,6 +1124,7 @@ export class GameView {
         el('div', { class: 'game-pad-mid' }, pad('push', 'Accélérer', 'chevrons-up', 'push'), pad('brake', 'Freiner', 'chevron-down', 'brake')),
         pad('jump', 'Sauter', 'arrow-big-up', 'jump'),
       ),
+      this.wheel,
     );
   }
 
@@ -1144,19 +1175,40 @@ export class GameView {
     const brake = has(KEYS.brake) || this.touch.brake || !!pad?.brake;
     const push = has(KEYS.push) || this.touch.push || !!pad?.push;
     const jump = has(KEYS.jump) || this.touch.jump || !!pad?.jump;
-    // Grab : en l'air, la touche de saut (appuyée de nouveau) ou G, avec une direction ; ou 1 à 5.
+    // Figure tenue : en l'air, la touche de saut (appuyée de nouveau) ou G, avec une direction ; ou 1 à 9.
+    // Au doigt : appuyer sur Sauter et glisser. À la manette : le stick droit.
     if (!air || !jump) this.jumpHeld = jump;
+    const list = this.look.board ? BOARD_GRABS : SKI_GRABS;
     const direct = GRAB_KEYS.findIndex((k) => this.keys.has(k));
-    const hold = air && ((jump && !this.jumpHeld) || has(KEYS.grab) || !!pad?.grab);
+    const flick = !!pad && Math.hypot(...pad.flick) > 0.5;
+    const slide = this.touch.jump && Math.hypot(...this.swipe) > 0;
+    const hold = air && ((jump && !this.jumpHeld) || has(KEYS.grab) || !!pad?.grab || flick || slide);
     if (!air || (!hold && direct < 0)) this.grab = undefined;
-    else if (direct >= 0) this.grab = GRABS[direct];
-    else if (!this.grab) this.grab = target < -0.4 ? 'mute' : target > 0.4 ? 'japan' : brake ? 'tail' : push ? 'nose' : 'safety';
+    else if (direct >= 0) this.grab = list[direct];
+    else if (flick) this.grab = pickGrab(list, ...pad!.flick);
+    else if (this.touch.jump) this.grab = pickGrab(list, ...this.swipe);
+    else if (!this.grab) this.grab = pickGrab(list, Math.abs(target) > 0.4 ? target : 0, (push ? 1 : 0) - (brake ? 1 : 0));
+    this.showWheel(air && this.touch.jump && !this.jumpHeld, list);
     return { steer: this.steer, brake, push, jump: jump && !air, grab: this.grab };
   }
 
-  /** Manette (si branchée) : stick gauche pour tourner, A sauter, gâchettes accélérer / freiner, X ou LB grab, B caméra. */
+  /** Au doigt : la grille des neuf figures, celle que l'on tient en clair. */
+  private showWheel(on: boolean, list: Grab[]): void {
+    if (this.wheel.hidden !== !on) this.wheel.hidden = !on;
+    if (!on) return;
+    // Rangées de la grille : haut, milieu, bas.
+    const cells = [5, 4, 7, 1, 0, 2, 8, 3, 6];
+    const board = this.look.board;
+    if (this.wheel.dataset.board !== String(board) || !this.wheel.children.length) {
+      this.wheel.dataset.board = String(board);
+      this.wheel.replaceChildren(...cells.map((i) => el('span', {}, grabName(list[i], board).replace(/ grab$/, ''))));
+    }
+    cells.forEach((i, n) => this.wheel.children[n].classList.toggle('on', list[i] === this.grab));
+  }
+
+  /** Manette (si branchée) : stick gauche pour tourner, stick droit pour les figures, A sauter, gâchettes accélérer / freiner, X ou LB grab, B caméra. */
   private padWas = { board: false, menu: false, camera: false };
-  private gamepad(): { steer: number; push: boolean; brake: boolean; jump: boolean; grab: boolean } | undefined {
+  private gamepad(): { steer: number; push: boolean; brake: boolean; jump: boolean; grab: boolean; flick: [number, number] } | undefined {
     const pads = navigator.getGamepads?.() ?? [];
     const g = [...pads].find((x) => x && x.connected);
     if (!g) return undefined;
@@ -1172,7 +1224,7 @@ export class GameView {
     if (menu && !this.padWas.menu) this.openPause();
     if (camera && !this.padWas.camera) this.nextCamera();
     this.padWas = { board, menu, camera };
-    return { steer: Math.abs(x) > 0.15 ? x : b(14) ? -1 : b(15) ? 1 : 0, push: b(7) || b(12), brake: b(6) || b(13), jump: b(0), grab: b(2) || b(4) || b(5) };
+    return { steer: Math.abs(x) > 0.15 ? x : b(14) ? -1 : b(15) ? 1 : 0, push: b(7) || b(12), brake: b(6) || b(13), jump: b(0), grab: b(2) || b(4) || b(5), flick: [g.axes[2] ?? 0, -(g.axes[3] ?? 0)] };
   }
 
   // ---------- Boucle de jeu ----------
@@ -1278,11 +1330,14 @@ export class GameView {
         toLand: s.air ? timeToLand(s, groundOf(w)) : 0,
         spinV: s.spinV,
         flipV: s.flipV,
+        wobble: (s.wobble ?? 0) / WOBBLE_TIME,
       },
       this.lastDt,
     );
   }
   private camHeading = 0;
+  /** Caméra rapprochée pendant un saut (0 à 1). */
+  private airView = 0;
   private lastDt = 1 / 60;
 
   /** La figure en cours, écrite pendant le saut ; et la série, tant qu'elle dure. */
@@ -1389,9 +1444,11 @@ export class GameView {
   private landed(l: Landing): void {
     const s = this.skier;
     if (!s) return;
-    this.spray.emit(l.clean ? 18 : 40, s.x, s.y, s.z, Math.sin(s.heading) * 2, Math.cos(s.heading) * 2);
+    // Plus le choc est fort, plus la neige gicle.
+    const hit = l.impact ?? 4;
+    this.spray.emit(l.clean ? Math.round(6 + hit * 3.2) : 46, s.x, s.y, s.z, Math.sin(s.heading) * (1 + hit * 0.25), Math.cos(s.heading) * (1 + hit * 0.25));
     if (!l.clean) {
-      this.toast(l.spin || l.flips ? 'Chute ! Réception de travers.' : 'Chute !');
+      this.toast(hit > CRASH ? 'Chute ! Trop haut pour une réception aussi plate.' : l.spin || l.flips ? 'Chute ! Réception de travers.' : 'Chute !');
       this.endCombo();
       return;
     }
@@ -1408,8 +1465,9 @@ export class GameView {
     if (l.grab && !p.grabs.includes(l.grab)) p.grabs.push(l.grab);
     if (l.flips && Math.abs(l.spin) >= 360) p.cork = Math.max(p.cork, Math.abs(l.spin));
     if (this.run) this.run.points += pts;
-    this.toast(`${trickName(l, this.look.board)} · ${pts} points${factor > 1 ? ` (série ×${String(factor).replace('.', ',')})` : ''}${record && trick ? ' · record !' : ''}`, trick);
-    this.checkAchievements();
+    const result = `${trickName(l, this.look.board)}${l.rough ? ' · rattrapé de justesse' : ''} · ${pts} points${factor > 1 ? ` (série ×${String(factor).replace('.', ',')})` : ''}${record && trick ? ' · record !' : ''}`;
+    this.toast(result, trick);
+    this.checkAchievements(trick ? result : '');
     this.saveProgress();
   }
 
@@ -1422,8 +1480,8 @@ export class GameView {
     const track = Math.hypot(s.speed, s.side) > 1 ? s.heading + Math.atan2(s.side, s.speed) : s.heading;
     if (snap) this.camHeading = track;
     else this.camHeading += wrap(track - this.camHeading) * Math.min(1, dt * 4);
-    const fx = Math.sin(this.camHeading);
-    const fy = Math.cos(this.camHeading);
+    let fx = Math.sin(this.camHeading);
+    let fy = Math.cos(this.camHeading);
     const id = this.settings.camera;
     const fov = 56 + Math.min(16, Math.max(0, s.speed - 8) * 0.45) + (id === 'head' ? 12 : 0);
     if (Math.abs(fov - this.camera.fov) > 0.05) {
@@ -1452,20 +1510,27 @@ export class GameView {
       return;
     }
     const cam = CAMERAS[id];
-    const back = cam.back + s.speed * 0.075;
-    const up = cam.up + s.speed * 0.035;
+    // Pendant un vrai saut, la caméra se rapproche et se décale un peu : on voit la figure, et toujours où l'on va retomber.
+    const flying = s.air && s.airTime + timeToLand(s, groundOf(w)) > 0.7 ? 1 : 0;
+    this.airView = snap ? 0 : this.airView + (flying - this.airView) * (1 - Math.exp(-dt * (flying ? 4.5 : 2.2)));
+    const close = this.airView;
+    const back = (cam.back + s.speed * 0.075) * (1 - 0.4 * close);
+    const up = (cam.up + s.speed * 0.035) * (1 - 0.35 * close);
+    const turn = this.camHeading + AIR_ANGLE * close;
+    fx = Math.sin(turn);
+    fy = Math.cos(turn);
     // Contre un bâtiment, la caméra se rapproche et monte au lieu de passer dans les murs.
     let k = 1;
     while (k > 0.2 && this.walled(w, s.x - fx * back * k, s.y - fy * back * k, s.z + up)) k -= 0.1;
     const want = new THREE.Vector3(s.x - fx * back * k, s.z + up + (1 - k) * 1.4, -(s.y - fy * back * k));
     if (snap) this.camPos.copy(want);
-    else this.camPos.lerp(want, 1 - Math.exp(-dt * 5));
+    else this.camPos.lerp(want, 1 - Math.exp(-dt * (5 + 5 * close)));
     if (k < 1 && this.walled(w, this.camPos.x, -this.camPos.z, this.camPos.y)) this.camPos.copy(want);
     // Jamais sous la neige.
     const floor = meshHeight(w, this.camPos.x, -this.camPos.z, this.fine.step) + 1.4;
     if (this.camPos.y < floor) this.camPos.y = floor;
     this.camera.position.copy(this.camPos);
-    this.camera.lookAt(s.x + fx * 4, s.z + 1, -(s.y + fy * 4));
+    this.camera.lookAt(s.x + fx * (4 - 2.4 * close), s.z + 1 - 0.15 * close, -(s.y + fy * (4 - 2.4 * close)));
   }
 
   /** Ce point est-il dans un bâtiment (ou à moins d'un mètre) ? */
@@ -1577,9 +1642,11 @@ export class GameView {
     }
   }
 
-  private checkAchievements(): void {
+  private checkAchievements(after = ''): void {
     const fresh = newAchievements(this.progress, statsOf(this.progress, this.allPistes, this.chList));
-    for (const id of fresh) this.toast(`Exploit réussi : ${ACHIEVEMENTS.find((a) => a.id === id)?.label ?? id}`, true);
+    // Sous le résultat de la figure qu'on vient de réussir, sans l'effacer.
+    const names = fresh.map((id) => `Exploit réussi : ${ACHIEVEMENTS.find((a) => a.id === id)?.label ?? id}`);
+    if (names.length) this.toast([...(after ? [after] : []), ...names].join('\n'), true);
     if (fresh.length) this.saveProgress();
   }
 

@@ -135,7 +135,10 @@ voisines sont damés aussi. Les zones marquées hors-piste ou randonnée restent
 neige non damée. Autour des pistes, la neige non damée est bosselée et un peu bleutée, et une
 **bande bleu-gris** (le bourrelet laissé par la dameuse) marque de près le **bord de la piste**.
 Si le plan n'a pas encore les zones des pistes, le menu du jeu le signale et explique comment
-importer le KMZ des pistes dans l'Éditeur (bouton Importer). La neige est damée aussi
+importer le KMZ des pistes dans l'Éditeur (bouton Importer). Une **couche de neige** recouvre les
+mouvements de terrain de l'été : en moyenne 70 cm de plus que la neige naturelle d'à côté, jusqu'à
+3,50 m dans les creux (fossés, chemins, terrassements), et elle finit en talus doux au bord. Les
+petites bosses disparaissent ; les vraies ruptures de pente et le dévers restent. La neige est damée aussi
 autour des **gares**, et jusqu'à la piste voisine. Les pistes sont **balisées par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
 25 m juste à l'extérieur du bord ; ceux du bord droit (en descendant) ont le haut **orange
 fluo**. De loin, les jalons sont dessinés plus épais pour rester visibles. Seul le bord du
@@ -216,18 +219,31 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   douzaine de kilomètres (mesures mondiales), avec ses forêts, ses crêtes enneigées et ses
   parois. On ne peut pas y skier : c'est le décor. Sans réseau, le ciel montre des montagnes
   peintes.
-- **Freestyle** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche pour
-  sauter. Il n'y a pas de tremplin ajouté : on saute sur les bosses et les ruptures de
-  pente du vrai relief. En l'air :
-  - **gauche / droite** : vrilles (180, 360, 540…) ; **accélérer / freiner** : salto avant /
-    arrière ; les deux ensemble : un **cork** ;
-  - **Sauter** de nouveau (ou **G**) : attraper ses skis, un **grab** ; une direction en même
-    temps choisit lequel (mute, japan, tail, nose, sinon safety), ou les touches **1** à **5** ;
+- **Sauts** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche pour sauter.
+  L'impulsion des jambes s'ajoute à l'élan qu'on a déjà : dans la pente, le saut **suit la
+  pente** (un à quatre mètres de haut, une à deux secondes en l'air) au lieu de s'envoler à
+  l'horizontale. Il n'y a pas de tremplin ajouté : pour aller plus loin, on saute sur les bosses
+  et les ruptures de pente du vrai relief. Pendant un vrai saut, la caméra se rapproche un peu.
+- **Réceptions** : retomber dans une pente est doux et garde la vitesse ; sur du plat, le choc
+  freine. Un peu de travers ou très dur, le skieur **vacille** et se rattrape de justesse (moins
+  de points) ; de travers, la tête en bas ou de vraiment trop haut, c'est la **chute**.
+- **Freestyle**, en l'air :
+  - **gauche / droite** : vrilles (180, 360, 540…) ; tourner en sautant lance déjà la vrille.
+    **Accélérer / freiner** : salto avant / arrière. Les deux ensemble : un **misty** (vers
+    l'avant), un **rodeo** ou un **cork** (vers l'arrière) ;
+  - **neuf figures à skis** (safety, mute, japan, tail, nose, truck driver, spread eagle, daffy,
+    back scratcher) et **neuf en snowboard** (indy, mute, method, tail, nose, stalefish, melon,
+    japan air, shifty), chacune avec sa vraie pose : la main va chercher le ski ou la planche, et
+    plus on la tient, plus elle est marquée. Le menu du jeu les explique toutes ;
+  - pour les choisir : les touches **1** à **9** ; **Espace** (ou **G**) avec une ou deux flèches ;
+    le **stick droit** de la manette ; au doigt, garder **Sauter** appuyé en l'air et **glisser**
+    dans une des huit directions (une petite grille montre les noms) ;
+  - ramassé sur ses skis, on tourne plus vite ; bras et jambes ouverts, moins vite ;
   - un demi-tour (180, 540…) fait repartir en **switch** (en arrière), et une figure lancée en
     switch rapporte plus ;
-  - la figure en cours s'affiche en haut ; en lâchant tout, le skieur finit de s'aligner seul ;
+  - la figure en cours s'affiche en haut ; en lâchant tout, le skieur finit de s'aligner seul, et
+    un salto bien lancé se termine tout seul ;
   - une nouvelle figure dans les 7 secondes fait une **série** : points multipliés, jusqu'à 4 fois ;
-  - réception de travers : c'est la chute ;
   - sur une simple bosse, sans avoir sauté, la direction ou l'accélération déjà tenues ne lancent
     **pas** de figure : on la lâche puis on la reprend pour tourner en l'air.
 - **Pentes un peu plus raides** : le relief est étiré de 20 % vers le haut. Les altitudes et les
@@ -259,14 +275,14 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Commandes** :
   - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↑** (ou **Z**) pour
     **accélérer** (pousser sur les bâtons, puis se mettre en boule une fois lancé), **↓** (ou
-    **S**) pour freiner, **Espace** pour sauter et faire un grab, **E** pour prendre une remontée, **R** pour
+    **S**) pour freiner, **Espace** pour sauter, puis **1** à **9** pour les figures en l'air, **E** pour prendre une remontée, **R** pour
     repartir du même départ (ou recommencer le défi, chrono compris), **C** pour changer de caméra, **Échap** pour la pause ;
   - sur tablette et téléphone : de gros boutons en bas de l'écran, **Gauche** et **Droite**
     sous le pouce gauche, **Accélérer**, **Freiner** et **Sauter** sous le pouce droit ; on
     peut en tenir plusieurs à la fois, et taper deux fois vite n'agrandit pas la page ;
   - à la **manette** : stick gauche (ou croix) pour tourner, **A** pour sauter, gâchette
-    droite pour accélérer, gâchette gauche pour freiner, **X** (ou
-    **LB / RB**) pour un grab, **B** pour changer de caméra, **Y** pour prendre une remontée, **Start** pour la pause.
+    droite pour accélérer, gâchette gauche pour freiner, **stick droit** (ou
+    **X**, **LB / RB**) pour les figures en l'air, **B** pour changer de caméra, **Y** pour prendre une remontée, **Start** pour la pause.
 - **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, changer de départ, et
   les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
@@ -292,7 +308,7 @@ Le menu du jeu a cinq onglets (le dernier, **Réglages**, est celui du menu paus
   (un message s'affiche). L'onglet montre le nombre de pistes découvertes, le **pourcentage du
   domaine**, la liste des pistes (cochées ou non), la distance skiée, la vitesse maximale, le
   plus long saut, la meilleure figure, et des **exploits** à réussir (toutes les couleurs, la
-  moitié du domaine, 80 km/h, un saut d'une seconde, un 360, un salto, une figure à 1 000
+  moitié du domaine, 80 km/h, un saut d'une seconde, un 360, un salto, cinq puis neuf figures tenues, une figure à 1 000
   points, 10 km skiés, une médaille d'or…). Un bouton efface tout.
 - **Équipement** : **skis** ou **snowboard** (le snowboard va un peu moins vite sur piste
   damée mais mieux dans la poudreuse, et tourne plus large), et les couleurs de la **veste**,
@@ -1099,7 +1115,8 @@ src/
     planDetails.ts   filets, barrières à neige et panneaux du plan
     settings.ts      les réglages du menu pause (caméra, finesse, pentes…)
     sky.ts           le ciel, le soleil, les reflets
-    skierModel.ts    le skieur : corps, squelette, gestes, grabs
+    skierModel.ts    le skieur : corps, squelette, gestes
+    airPoses.ts      les poses des figures de freestyle, à skis et en snowboard
     liftModels.ts    sièges, cabines, pylônes et gares d'après les vrais modèles
     buildings.ts     les bâtiments (chalets, résidences, Grand Hôtel)
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage

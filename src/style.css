@@ -5111,6 +5111,8 @@ body.mode-game #map {
   justify-content: center;
   padding: 16px;
   background: rgba(219, 232, 244, 0.35);
+  /* Devant le petit plan. */
+  z-index: 3;
 }
 .game-card {
   width: min(560px, 100%);
@@ -5371,6 +5373,7 @@ body.mode-game #map {
   text-align: center;
   pointer-events: none;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  white-space: pre-line;
 }
 .game-toast.big {
   background: rgba(31, 111, 209, 0.92);
@@ -5569,6 +5572,37 @@ body.mode-game #map {
   width: 96px;
   height: 96px;
   background: rgba(255, 236, 179, 0.7);
+}
+/* En l'air, au doigt : les neuf figures, dans la direction où l'on glisse. */
+.game-wheel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  display: grid;
+  grid-template-columns: repeat(3, 82px);
+  gap: 4px;
+  pointer-events: none;
+}
+.game-wheel[hidden] {
+  display: none;
+}
+.game-wheel span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 2px 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.1;
+  text-align: center;
+}
+.game-wheel span.on {
+  background: rgba(31, 111, 209, 0.92);
+  color: #fff;
 }
 @media (max-width: 640px) {
   /* Sous le petit plan. */

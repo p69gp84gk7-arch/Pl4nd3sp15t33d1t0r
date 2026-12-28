@@ -173,8 +173,9 @@ export const ACHIEVEMENTS: { id: string; label: string; ok: (s: Stats) => boolea
   { id: 'ten-km', label: 'Skier 10 km au total', ok: (s) => s.distance >= 10000 },
   { id: 'spin', label: 'Réussir un 360', ok: (s) => s.maxSpin >= 360 },
   { id: 'flip', label: 'Réussir un salto', ok: (s) => s.maxFlips >= 1 },
-  { id: 'cork', label: 'Réussir un cork (salto et vrille en même temps)', ok: (s) => !!s.cork },
-  { id: 'grabs', label: 'Tenir les cinq grabs', ok: (s) => (s.grabs ?? 0) >= 5 },
+  { id: 'cork', label: 'Réussir un salto et une vrille en même temps (rodeo, misty, cork)', ok: (s) => !!s.cork },
+  { id: 'grabs', label: 'Tenir cinq figures différentes en l’air', ok: (s) => (s.grabs ?? 0) >= 5 },
+  { id: 'grabs-9', label: 'Tenir neuf figures différentes en l’air', ok: (s) => (s.grabs ?? 0) >= 9 },
   { id: 'trick', label: 'Une figure à 1 000 points', ok: (s) => s.bestTrick >= 1000 },
   { id: 'medal', label: 'Gagner une médaille à un défi', ok: (s) => s.medals >= 1 },
   { id: 'gold', label: 'Gagner une médaille d’or', ok: (s) => s.gold >= 1 },
@@ -227,14 +228,64 @@ export interface TrickLike {
   from?: boolean;
   grab?: Grab;
   grabTime?: number;
+  /** Réception rattrapée de justesse : elle rapporte moins. */
+  rough?: boolean;
 }
 
-/** Nom d'un grab, à skis ou en snowboard. */
+/** Noms des figures tenues, tels que les skieurs et les snowboardeurs les disent. */
+const SKI_NAMES: Partial<Record<Grab, string>> = {
+  safety: 'safety', mute: 'mute', japan: 'japan', tail: 'tail grab', nose: 'nose grab',
+  truck: 'truck driver', eagle: 'spread eagle', daffy: 'daffy', scratch: 'back scratcher',
+};
+const BOARD_NAMES: Partial<Record<Grab, string>> = {
+  safety: 'indy', mute: 'mute', japan: 'method', tail: 'tail grab', nose: 'nose grab',
+  stale: 'stalefish', melon: 'melon', japanair: 'japan air', shifty: 'shifty',
+};
+/** Ce que l'on fait dans chaque figure, en clair. */
+const SKI_HOW: Partial<Record<Grab, string>> = {
+  safety: 'la main sous le pied, genoux à la poitrine',
+  mute: 'skis croisés, la main droite sur le ski gauche',
+  japan: 'talons remontés, la main derrière la jambe',
+  tail: 'la main au talon du ski',
+  nose: 'la main sur la spatule',
+  truck: 'les deux mains sur les deux spatules',
+  eagle: 'le grand écart, bras et jambes ouverts',
+  daffy: 'un grand pas : une spatule en haut, l’autre en bas',
+  scratch: 'dos cambré, les skis pendus derrière',
+};
+const BOARD_HOW: Partial<Record<Grab, string>> = {
+  safety: 'main arrière, bord des orteils',
+  mute: 'main avant, bord des orteils',
+  japan: 'main avant côté talons, planche remontée dans le dos',
+  tail: 'main arrière sur le talon de la planche',
+  nose: 'main avant sur le nez de la planche',
+  stale: 'main arrière côté talons, derrière le genou',
+  melon: 'main avant côté talons',
+  japanair: 'main avant côté orteils, planche tirée derrière',
+  shifty: 'la planche en travers, les épaules à l’opposé',
+};
+
+/** Nom d'une figure tenue, à skis ou en snowboard. */
 export function grabName(g: Grab, board = false): string {
-  return board
-    ? { safety: 'indy', mute: 'mute', japan: 'method', tail: 'tail grab', nose: 'nose grab' }[g]
-    : { safety: 'safety', mute: 'mute', japan: 'japan', tail: 'tail grab', nose: 'nose grab' }[g];
+  return (board ? BOARD_NAMES[g] ?? SKI_NAMES[g] : SKI_NAMES[g] ?? BOARD_NAMES[g]) ?? g;
 }
+export const grabHow = (g: Grab, board = false): string => (board ? BOARD_HOW[g] : SKI_HOW[g]) ?? '';
+
+/** Difficulté d'une figure tenue : points de départ, avant le temps tenu. */
+const GRAB_BASE: Partial<Record<Grab, number>> = { eagle: 90, daffy: 110, shifty: 90, scratch: 140, japan: 160, truck: 190, stale: 150, japanair: 160, tail: 140, nose: 140 };
+
+/**
+ * La figure choisie d'après la direction donnée (croix, stick ou doigt qui glisse) : x vers la
+ * droite, y vers le haut (−1 à 1). Au centre, la première ; puis les huit directions.
+ */
+export function pickGrab(list: Grab[], x: number, y: number): Grab {
+  if (Math.hypot(x, y) < 0.35) return list[0];
+  // Depuis la droite, dans le sens inverse des aiguilles d'une montre.
+  const sector = (Math.round(Math.atan2(y, x) / (Math.PI / 4)) + 8) % 8;
+  return list[[2, 7, 4, 5, 1, 8, 3, 6][sector]];
+}
+/** La direction de chaque figure (dans l'ordre des touches 1 à 9), pour l'aide. */
+export const GRAB_DIRS = ['', '←', '→', '↓', '↑', '↖', '↘', '↗', '↙'];
 
 /** Secondes pour enchaîner la figure suivante et garder la série. */
 export const COMBO_TIME = 7;
@@ -246,9 +297,10 @@ export function trickName(t: TrickLike, board = false): string {
   const parts: string[] = [];
   const spin = Math.abs(t.spin);
   const f = Math.abs(t.flips);
-  // Vrille et salto en même temps, avec au moins un tour : une rotation désaxée, un « cork ».
+  // Vrille d’un tour ou plus et salto en même temps : une rotation désaxée. En avant, un « misty » ; en arrière, un
+  // « rodeo » jusqu'à un tour et demi, un « cork » au-delà.
   const cork = f > 0 && f <= 3 && spin >= 360;
-  if (cork) parts.push(`${f === 1 ? '' : f === 2 ? 'double ' : 'triple '}cork ${spin}`);
+  if (cork) parts.push(`${f === 1 ? '' : f === 2 ? 'double ' : 'triple '}${t.flips > 0 ? 'misty' : spin < 720 ? 'rodeo' : 'cork'} ${spin}`);
   else if (spin) parts.push(String(spin));
   if (f && !cork) parts.push(`${f === 1 ? '' : f === 2 ? 'double ' : f === 3 ? 'triple ' : `${f} × `}salto ${t.flips > 0 ? 'avant' : 'arrière'}`);
   if (t.grab) parts.push(grabName(t.grab, board));
@@ -260,5 +312,5 @@ export function trickName(t: TrickLike, board = false): string {
 
 /** Points d'une figure : les rotations et les saltos comptent beaucoup, le temps en l'air un peu. */
 export function trickPoints(t: TrickLike): number {
-  return Math.round((Math.abs(t.spin) / 180) * 150 + Math.abs(t.flips) * 500 + Math.min(4, t.air) * 60 + (t.switch ? 50 : 0) + (t.from ? 100 : 0) + (t.grab ? 120 + Math.min(1.5, t.grabTime ?? 0) * 160 : 0));
+  return Math.round(((Math.abs(t.spin) / 180) * 150 + Math.abs(t.flips) * 500 + Math.min(4, t.air) * 60 + (t.switch ? 50 : 0) + (t.from ? 100 : 0) + (t.grab ? (GRAB_BASE[t.grab] ?? 120) + Math.min(1.5, t.grabTime ?? 0) * 160 : 0)) * (t.rough ? 0.7 : 1));
 }
