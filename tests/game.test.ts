@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { advanceRide, arrival, boardable, cableAt, cableProfile, carriersAt, liftLines, liftSpec, RIDE_TIME, type LiftModel } from '../src/game/lifts';
-import { challenges, comboFactor, Discovery, discoverable, formatDistance, formatTime, medalFor, newAchievements, parseProgress, pisteKey, statsOf, trickName, trickPoints } from '../src/game/progress';
-import { downhill, judge, SKI, SNOWBOARD, SPIN_RATE, startSkier, step, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
+import { challenges, comboFactor, Discovery, discoverable, formatDistance, formatTime, GRAB_DIRS, grabHow, grabName, medalFor, newAchievements, parseProgress, pickGrab, pisteKey, statsOf, trickName, trickPoints } from '../src/game/progress';
+import { BOARD_GRABS, CRASH, downhill, judge, SKI, SKI_GRABS, SNOWBOARD, SPIN_RATE, startSkier, step, timeToLand, type Gear, type Grab, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
 import { meshHeight, polePositions } from '../src/game/scene';
 import { buildingStyle, tightBox } from '../src/game/buildings';
 import { HARD_HIT, RoundIndex, slideAlong } from '../src/game/collide';
@@ -40,6 +40,7 @@ import {
   SNOW,
   paintWorld,
   type GameSource,
+  snowCover,
 } from '../src/game/world';
 
 /** Une pente régulière vers le sud : `slope` mètres de descente par mètre. */
@@ -295,6 +296,98 @@ describe('jeu : glisse du skieur', () => {
     const two = half({ ...one, landing: undefined });
     expect(two.landing!.from).toBe(true);
     expect(two.fakie).toBe(false);
+  });
+
+  /** Un saut bien armé à `v` m/s : jusqu'à la réception. */
+  const leap = (ground: Ground, v: number, air: (t: number) => Partial<Input> = () => ({}), gear: Gear = SKI, start = 0) => {
+    let s: Skier = { ...startSkier(0, start, south, ground), speed: v };
+    for (let i = 0; i < 24; i++) s = step(s, { ...none, jump: true }, 1 / 60, ground, gear);
+    let top = 0;
+    let first: Skier | undefined;
+    for (let i = 0; i < 400; i++) {
+      s = step(s, { ...none, ...(s.air ? air(s.airTime) : {}) }, 1 / 60, ground, gear);
+      if (s.landing) return { s, landing: s.landing, top, first: first! };
+      if (s.air) first ??= s;
+      if (s.air) top = Math.max(top, s.z - ground.height(s.x, s.y));
+    }
+    throw new Error('jamais retombé');
+  };
+
+  it('un saut dans la pente garde l’élan vers le bas : pas d’envolée de dix mètres', () => {
+    // Même impulsion : un peu plus d'un mètre sur le plat, quelques mètres au plus dans le raide.
+    const flat = leap(slopeGround(0), 16);
+    expect(flat.top).toBeGreaterThan(0.9);
+    expect(flat.top).toBeLessThan(1.6);
+    for (const [slope, v] of [[0.25, 16], [0.45, 20], [0.7, 24]]) {
+      const j = leap(slopeGround(slope), v);
+      expect(j.landing.clean).toBe(true);
+      expect(j.top).toBeLessThan(4.2);
+      expect(j.landing.air).toBeGreaterThan(1.1);
+      expect(j.landing.air).toBeLessThan(1.9);
+      // Retombé dans la même pente, on repart aussi vite, à peu de chose près.
+      expect(Math.abs(j.s.speed - v)).toBeLessThan(v * 0.16);
+    }
+  });
+
+  it('une rupture de pente donne bien plus d’air que la même pente régulière', () => {
+    const lip: Ground = { ...slopeGround(0), height: (_x, y) => (y > 0 ? 2000 + y * 0.15 : 2000 + y * 0.45) };
+    // Le saut part juste au bord.
+    expect(leap(lip, 16, undefined, SKI, 6.8).landing.air).toBeGreaterThan(leap(slopeGround(0.45), 16).landing.air + 0.3);
+  });
+
+  it('la réception : douce dans la pente, dure sur le plat, chute de trop haut', () => {
+    const drop = (slope: number, z: number, vz = 0): Skier => {
+      const g = slopeGround(slope);
+      let s: Skier = { ...startSkier(0, 0, south, g), speed: 14, air: true, airTime: 0.5, vz };
+      s.z += z;
+      for (let i = 0; i < 400 && !s.landing; i++) s = step(s, none, 1 / 60, g);
+      return s;
+    };
+    // La même trajectoire (on tombe à 7 m/s), dans une pente ou sur un replat.
+    const soft = drop(0.45, 0.1, -7);
+    const hard = drop(0, 0.1, -7);
+    expect(soft.landing!.impact!).toBeLessThan(hard.landing!.impact! * 0.3);
+    expect(soft.speed).toBeGreaterThan(hard.speed);
+    expect(drop(0, 7).landing).toMatchObject({ clean: true, rough: true });
+    expect(drop(0, 7).wobble).toBeGreaterThan(0);
+    const crash = drop(0, 12);
+    expect(crash.landing!.impact!).toBeGreaterThan(CRASH);
+    expect(crash.landing!.clean).toBe(false);
+    expect(crash.fallen).toBeGreaterThan(0);
+  });
+
+  it('sauter en virage lance la vrille ; ramassé on tourne plus vite, bras ouverts moins', () => {
+    const g = slopeGround(0.4);
+    let s: Skier = { ...startSkier(0, 0, south, g), speed: 14 };
+    for (let i = 0; i < 24; i++) s = step(s, { ...none, jump: true }, 1 / 60, g);
+    s = step(s, { ...none, steer: 1 }, 1 / 60, g);
+    expect(s.air).toBe(true);
+    expect(s.spinV).toBeGreaterThan(SPIN_RATE * 0.4);
+    const turn = (grab?: Grab) => leap(g, 14, (t) => (t < 0.8 ? { steer: 1, grab } : { grab })).landing;
+    const spun = (grab?: Grab) => {
+      let k: Skier = { ...startSkier(0, 0, south, g), speed: 14, air: true, vz: 6, airTime: 0.3 };
+      for (let i = 0; i < 40; i++) k = step(k, { ...none, steer: 1, grab }, 1 / 60, g);
+      return k.spin;
+    };
+    expect(spun('mute')).toBeGreaterThan(spun() * 1.05);
+    expect(spun('eagle')).toBeLessThan(spun() * 0.85);
+    expect(turn('safety')).toMatchObject({ clean: true, grab: 'safety' });
+  });
+
+  it('un 360 et un salto se bouclent dans un saut ordinaire, à skis comme en snowboard', () => {
+    for (const gear of [SKI, SNOWBOARD]) {
+      const g = slopeGround(0.35);
+      expect(leap(g, 15, (t) => ({ steer: t < 0.8 ? 1 : 0 }), gear).landing).toMatchObject({ clean: true, spin: 360 });
+      expect(leap(g, 15, (t) => ({ brake: t > 0.02 && t < 0.85 }), gear).landing).toMatchObject({ clean: true, flips: -1 });
+      expect(leap(g, 15, (t) => ({ push: t > 0.02 && t < 0.85 }), gear).landing).toMatchObject({ clean: true, flips: 1 });
+    }
+  });
+
+  it('un salto lancé se termine tout seul, un salto à peine amorcé se redresse', () => {
+    const g = slopeGround(0.35);
+    // Commande lâchée après 0,55 s : plus d'un tiers de tour est fait, l'élan finit le tour.
+    expect(leap(g, 16, (t) => ({ brake: t > 0.02 && t < 0.55 })).landing).toMatchObject({ clean: true, flips: -1 });
+    expect(leap(g, 16, (t) => ({ push: t > 0.02 && t < 0.15 })).landing).toMatchObject({ clean: true, flips: 0 });
   });
 
   it('une réception de travers fait tomber', () => {
@@ -823,7 +916,9 @@ describe('jeu : découverte, défis, exploits', () => {
   it('figures : noms et points', () => {
     expect(trickName({ spin: 0, flips: 0, air: 0.5, switch: false })).toBe('Saut');
     expect(trickName({ spin: -360, flips: 0, air: 1, switch: false })).toBe('360');
-    expect(trickName({ spin: 540, flips: -2, air: 2, switch: true })).toBe('Double cork 540 (reçu à l’envers)');
+    expect(trickName({ spin: 540, flips: -2, air: 2, switch: true })).toBe('Double rodeo 540 (reçu à l’envers)');
+    expect(trickName({ spin: 720, flips: -1, air: 2, switch: false })).toBe('Cork 720');
+    expect(trickName({ spin: 360, flips: 1, air: 2, switch: false, grab: 'mute' })).toBe('Misty 360 + mute');
     expect(trickName({ spin: 180, flips: -1, air: 1, switch: true })).toBe('180 + salto arrière (reçu à l’envers)');
     expect(trickName({ spin: 360, flips: 0, air: 1, switch: false, grab: 'safety', from: true })).toBe('Switch 360 + safety');
     expect(trickName({ spin: 0, flips: 0, air: 1, switch: false, grab: 'safety' }, true)).toBe('Indy');
@@ -833,6 +928,19 @@ describe('jeu : découverte, défis, exploits', () => {
     expect(trickName({ spin: 0, flips: 1, air: 1, switch: false })).toBe('Salto avant');
     expect(trickPoints({ spin: 360, flips: 1, air: 1, switch: false })).toBeGreaterThan(trickPoints({ spin: 360, flips: 0, air: 1, switch: false }));
     expect(trickPoints({ spin: 720, flips: 0, air: 2, switch: false })).toBeGreaterThan(trickPoints({ spin: 360, flips: 0, air: 2, switch: false }));
+  });
+
+  it('neuf figures à skis, neuf en snowboard : chacune son nom, son explication et sa direction', () => {
+    for (const [list, board] of [[SKI_GRABS, false], [BOARD_GRABS, true]] as const) {
+      expect(list).toHaveLength(9);
+      expect(new Set(list.map((g) => grabName(g, board))).size).toBe(9);
+      for (const g of list) expect(grabHow(g, board)).not.toBe('');
+      const arrows: Record<string, [number, number]> = { '': [0, 0], '←': [-1, 0], '→': [1, 0], '↓': [0, -1], '↑': [0, 1], '↖': [-0.7, 0.7], '↘': [0.7, -0.7], '↗': [0.7, 0.7], '↙': [-0.7, -0.7] };
+      list.forEach((g, i) => expect(pickGrab(list, ...arrows[GRAB_DIRS[i]])).toBe(g));
+    }
+    const done = { spin: 0, flips: 0, air: 1, switch: false, grab: 'truck' as Grab, grabTime: 0.8 };
+    expect(trickPoints(done)).toBeGreaterThan(trickPoints({ ...done, grab: 'eagle' }));
+    expect(trickPoints({ ...done, rough: true })).toBeLessThan(trickPoints(done));
   });
 
   it('temps et distances lisibles', () => {
@@ -985,6 +1093,48 @@ describe('jeu : le personnage', () => {
     }
   });
 
+  it('dans chaque figure, la main tient vraiment le ski ou la planche', () => {
+    type Inside = { hands: THREE.Group[]; skis: THREE.Group[]; grips: ({ ski: number; at: [number, number, number] } | undefined)[]; shown: { hold: number; holdL: number } };
+    for (const board of [false, true])
+      for (const grab of board ? BOARD_GRABS : SKI_GRABS) {
+        const k = new SkierModel({ board, jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' }, 1);
+        for (let i = 0; i < 70; i++) k.update({ ...still, speed: 12, air: true, z: 3, airTime: 0.3 + i / 60, toLand: 1, spinV: 0, flipV: 0, grab }, 1 / 60);
+        const m = k as unknown as Inside;
+        let held = 0;
+        for (const i of [0, 1]) {
+          const grip = m.grips[i];
+          if (!grip || (i ? m.shown.hold : m.shown.holdL) < 0.9) continue;
+          held++;
+          const ski = m.skis[board ? 0 : grip.ski];
+          const on = new THREE.Vector3(...grip.at).applyQuaternion(ski.quaternion).add(ski.position);
+          // Le poignet à une main du bord attrapé.
+          expect(m.hands[i].position.distanceTo(on), `${grab} ${board}`).toBeLessThan(0.12);
+        }
+        expect(held).toBe(grab === 'truck' ? 2 : ['eagle', 'daffy', 'scratch', 'shifty'].includes(grab) ? 0 : 1);
+      }
+  });
+
+  it('un saut avec figure s’enchaîne sans à-coup, et les jambes sont prêtes à la réception', () => {
+    const g = slopeGround(0.4);
+    for (const board of [false, true]) {
+      const k = new SkierModel({ board, jacket: '#d62828', pants: '#1d2a44', helmet: '#f5f5f5', skis: '#ffb000' }, 1);
+      const inside = k as unknown as { shown: { hip: number; hold: number; holdL: number } };
+      let s: Skier = { ...startSkier(0, 0, south, g), speed: 14 };
+      let last: THREE.Vector3 | undefined;
+      let ready = 0;
+      for (let i = 0; i < 150; i++) {
+        s = step({ ...s, landing: undefined }, { ...none, jump: i < 24, grab: s.air ? (board ? 'japan' : 'mute') : undefined }, 1 / 60, g, board ? SNOWBOARD : SKI);
+        const toLand = s.air ? timeToLand(s, g) : 0;
+        k.update({ ...still, x: s.x, y: s.y, z: s.z, heading: s.heading, ground: g.height, speed: s.speed, steep: 0.4, air: s.air, spin: s.spin, flip: s.flip, grab: s.grab, charge: s.charge, vz: s.vz, airTime: s.airTime, toLand, spinV: s.spinV, flipV: s.flipV }, 1 / 60);
+        const head = k.eyes(new THREE.Vector3()).sub(new THREE.Vector3(s.x, s.z, -s.y));
+        if (last && i > 2) expect(head.distanceTo(last), `image ${i}`).toBeLessThan(0.13);
+        last = head;
+        if (s.air && toLand < 0.06) ready = Math.max(ready, inside.shown.hip);
+      }
+      expect(ready).toBeGreaterThan(0.72);
+    }
+  });
+
   it('à la réception, le corps s’enfonce sur les jambes puis remonte', () => {
     const k = new SkierModel();
     const eye = new THREE.Vector3();
@@ -1107,6 +1257,31 @@ describe('relief, filets et réglages', () => {
     const rough = (x: number) => Math.abs(w.h[at(w, x, 0)] - w.h[at(w, x + 4, 0)]);
     expect(rough(0)).toBeLessThan(0.05);
     expect(rough(120)).toBeCloseTo(0.6, 1);
+  });
+
+  it('la neige des pistes comble les creux et les bosses de l’été, sans pencher la piste ni changer la pente', () => {
+    // Un versant à 30 %, en travers, avec un fossé et un remblai d'un mètre et des bosses de 20 m.
+    const slope = (x: number, y: number) => 1500 + 0.3 * x - 0.2 * y;
+    const summer = (x: number, y: number) => slope(x, y) + 0.5 * Math.sin(y / 3.2) - (Math.abs(y - 20) < 5 ? 1 : 0) + (Math.abs(y + 24) < 5 ? 1 : 0);
+    const make = (f: (x: number, y: number) => number) => {
+      const w = emptyWorld(frame, [-200, -200, 200, 200], 4);
+      for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = f(...cellCenter(w, c, r));
+      paintWorld(w, { area: [0.59, 42.79, 0.61, 42.81], pistes: [{ kind: 'bleue', name: 'Test', lines: [], areas: [[square(80)]] }], lifts: [], forests: [] } as unknown as GameSource);
+      snowCover(w);
+      return w;
+    };
+    const w = make(summer);
+    const off = (x: number, y: number) => altitudeAt(w, x, y) - slope(x, y);
+    const list = Array.from({ length: 25 }, (_, i) => off(0, -48 + i * 4));
+    // Il restait deux mètres et demi entre le fossé et le remblai ; il n'en reste presque rien.
+    expect(Math.max(...list) - Math.min(...list)).toBeLessThan(0.75);
+    // Jamais creusé : au pire, la neige naturelle est un peu tassée ; et partout un peu plus haute en moyenne.
+    for (let y = -60; y <= 60; y += 4) expect(altitudeAt(w, 2, y) - summer(2, y)).toBeGreaterThan(-0.6);
+    expect(list.reduce((a, b) => a + b, 0) / list.length).toBeGreaterThan(0.3);
+    // Un versant régulier garde sa pente, jusqu'au bord ; hors piste, rien ne bouge.
+    const plain = make(slope);
+    for (const x of [-70, 0, 70]) expect(altitudeAt(plain, x, 0) - slope(x, 0)).toBeCloseTo(0.7, 1);
+    expect(altitudeAt(plain, 130, 0) - slope(130, 0)).toBeCloseTo(0, 2);
   });
 
   it('accentue les pentes mais sait redonner les vraies altitudes', () => {

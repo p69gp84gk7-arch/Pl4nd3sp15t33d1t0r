@@ -34,6 +34,9 @@ import {
   sheetBackups,
   sheetCurrent,
   sheetPost,
+  type SheetConfig,
+  onReach,
+  sheetReachable,
   sheetRestore,
   sheetSave,
   sheetTrackDelete,
@@ -42,8 +45,12 @@ import {
   sheetTracks,
   type SheetBackup,
 } from './ops/sheet';
-import { syncTracks } from './tracker/trackSync';
-import { readerDecision, readMark, syncDecision, writeMark } from './ops/cloudSync';
+import { syncTracks, type SyncedSession } from './tracker/trackSync';
+import { changedHere, readerDecision, readMark, syncDecision, writeMark } from './ops/cloudSync';
+import { logToBackup } from './ops/logBackup';
+import { BackupFiles, inFolder } from './bureau/backupFiles';
+import { bureau } from './bureau/bridge';
+import { pendingCount, type PendingWork, SyncChip } from './ui/syncChip';
 import type { Geometry, Point, Position } from 'geojson';
 import { TrackerPanel } from './tracker/trackerPanel';
 import { TrackLayer } from './tracker/trackLayer';
@@ -51,6 +58,7 @@ import { isClearing } from './map/clearings';
 import type { TrackPlan, TrackWay } from './tracker/track';
 import { bySector, EXTRA_MAX, extraSpot, type OpsTarget, sectorNames, sectorsOf, snapToLines, openPercent, statusLabel, statusOf, targetKey } from './ops/status';
 import { shapeOf, statusImg } from './ops/bubbles';
+import { askText } from './ui/ask';
 import { button, el } from './ui/dom';
 import { EQUIPMENT, POI_CATEGORIES } from './osm/categories';
 import { icon } from './ui/glyphs';
@@ -80,6 +88,10 @@ let lastSaved: number | undefined;
 /** Sans accès à l'Éditeur, on lit le plan du tableur mais on n'y envoie rien. */
 const mayEdit = can('editor');
 
+/** Ce qui attend d'être envoyé au tableur (barre du haut), et les fichiers de la version Windows. */
+let chip: SyncChip | undefined;
+let files: BackupFiles | undefined;
+
 async function saveNow(): Promise<void> {
   window.clearTimeout(saveTimer);
   saveTimer = undefined;
@@ -94,6 +106,8 @@ async function saveNow(): Promise<void> {
     scheduleLive();
   }
   if (ok) lastSaved = Date.now();
+  files?.touch('plan');
+  chip?.refresh();
   panel.setProjectStatus(
     ok ? `Enregistré automatiquement à ${new Date().toLocaleTimeString('fr-FR')}` : 'Enregistrement automatique impossible',
   );
@@ -166,13 +180,16 @@ async function sendLive(): Promise<void> {
     }
   } finally {
     liveBusy = false;
+    chip?.refresh();
   }
   // Modifié pendant l'envoi : on renvoie.
   if (liveDirty) scheduleLive();
 }
-window.addEventListener('online', () => {
-  void liveSave();
-  void syncTracksNow();
+// Retour du réseau : on se met d'accord avec le tableur (le plan a pu y changer pendant la coupure).
+window.addEventListener('online', () => void syncWithSheet());
+onReach((ok) => {
+  chip?.refresh();
+  if (ok && syncFailed) void syncWithSheet();
 });
 
 // ---------- Sorties du Traqueur dans le tableur ----------
@@ -196,16 +213,26 @@ async function syncTracksNow(): Promise<void> {
       remove: (tid) => sheetTrackDelete(cfg, id, tid),
     });
     if (r.changedHere) tracker.refresh();
+    if (r.changedHere || r.sent) files?.touch('tracks');
   } catch (err) {
     // Script ancien : le message est déjà donné ; réseau : nouvel essai à la prochaine ouverture.
     if (err instanceof OldScript) oldScript();
   } finally {
     trackSyncing = false;
+    void countTracks();
   }
   if (trackAgain) {
     trackAgain = false;
     void syncTracksNow();
   }
+}
+
+/** Sorties de cet appareil pas encore dans le tableur (recompté quand elles changent : leurs points GPS sont lourds à relire). */
+let tracksWaiting = 0;
+async function countTracks(): Promise<void> {
+  if (!can('tracker') || liveMode === false) tracksWaiting = 0;
+  else tracksWaiting = ((await listSessions()) as SyncedSession[]).filter((t) => !t.synced).length;
+  chip?.refresh();
 }
 
 // Sauvegardes (script ancien, ou bouton « Sauvegarder maintenant »).
@@ -216,17 +243,23 @@ const BACKUP_SPACING = 5 * 60_000;
 let backupTimer: number | undefined;
 let lastAutoBackup = 0;
 
+/** Range le plan de cet appareil dans les sauvegardes du tableur. Lance une erreur s'il est injoignable. */
+async function sendBackup(cfg: SheetConfig): Promise<void> {
+  const project = makeProject(station.id, store.serialize(), viewSection.current, styleSection.current);
+  const id = await sheetBackup(cfg, station.id, project, { who: opsModel.who, count: project.features.length });
+  backupDirty = false;
+  // Avec l'enregistrement à chaque modification, la marque suit le « projet actuel », pas les sauvegardes.
+  if (id && liveMode !== true) writeMark(project.stationId, { id, at: project.savedAt });
+  chip?.refresh();
+}
+
 async function backupToSheet(): Promise<string> {
   const cfg = opsModel.sheet;
   if (!mayEdit) return 'Votre compte ne modifie pas le plan.';
   if (!cfg) return 'Reliez d’abord un tableur (adresse du script et mot de passe).';
   if (!canWrite(cfg)) return 'Tapez d’abord le mot de passe du tableur (une fois sur cet appareil).';
-  const project = makeProject(station.id, store.serialize(), viewSection.current, styleSection.current);
   try {
-    const id = await sheetBackup(cfg, station.id, project, { who: opsModel.who, count: project.features.length });
-    backupDirty = false;
-    // Avec l'enregistrement à chaque modification, la marque suit le « projet actuel », pas les sauvegardes.
-    if (id && liveMode !== true) writeMark(project.stationId, { id, at: project.savedAt });
+    await sendBackup(cfg);
     const msg = `Projet sauvegardé dans le tableur à ${new Date().toLocaleTimeString('fr-FR')}.`;
     panel.setProjectStatus(msg);
     return msg;
@@ -260,14 +293,26 @@ window.setInterval(() => liveReady() && !liveBusy && void liveSave(), LIVE_RETRY
  */
 let syncing = false;
 let lastSync = 0;
+/** La dernière mise d'accord a échoué (pas de réseau) : on la refait dès que le tableur répond. */
+let syncFailed = false;
 async function syncWithSheet(): Promise<void> {
   const cfg = opsModel.sheet;
-  if (syncing || loading || !cfg || !navigator.onLine) return;
+  if (syncing || loading || !cfg) return;
+  if (!navigator.onLine) {
+    syncFailed = true;
+    return;
+  }
   syncing = true;
   lastSync = Date.now();
   try {
-    await opsModel.pullState();
-    if (!canWrite(cfg)) return;
+    syncTargets();
+    // L'ouverture des pistes d'abord : c'est ce que les autres attendent.
+    if (opsModel.readOnly || !canWrite(cfg)) await opsModel.pullState();
+    else await opsModel.syncNow();
+    if (!canWrite(cfg) || (mayEdit && !autoBackupOn())) {
+      syncFailed = false;
+      return;
+    }
     if (saveTimer !== undefined) await saveNow();
     const id = station.id;
     // Le projet actuel du tableur (script version 4), sinon la sauvegarde la plus récente.
@@ -294,7 +339,8 @@ async function syncWithSheet(): Promise<void> {
       }
     } else if (newest && (action === 'download' || action === 'upload-then-download')) {
       // Le plan de cet appareil est d'abord mis de côté dans le tableur : rien n'est perdu.
-      if (action === 'upload-then-download') await backupToSheet();
+      const aside = action === 'upload-then-download';
+      if (aside) await sendBackup(cfg);
       const project = parseProject(JSON.stringify(await sheetRestore(cfg, id, newest.id)));
       if (project.stationId !== station.id) return;
       await loadProject(project);
@@ -304,18 +350,24 @@ async function syncWithSheet(): Promise<void> {
       window.clearTimeout(liveTimer);
       writeMark(id, { id: newest.id, at: Date.now() });
       const who = newest.who ? ` par ${newest.who}` : '';
-      const msg = `Plan mis à jour depuis le tableur (enregistré le ${newest.date}${who}).`;
+      const msg = `Plan mis à jour depuis le tableur (enregistré le ${newest.date}${who}).${
+        aside ? ' Votre version, plus ancienne, est gardée dans les sauvegardes (Ouverture des pistes → Tableur).' : ''
+      }`;
       panel.setProjectStatus(msg);
-      if (mayEdit) showNotice(msg);
+      if (mayEdit) showNotice(msg, aside ? 20000 : 8000);
     }
+    syncFailed = false;
   } catch (err) {
+    syncFailed = true;
     panel.setProjectStatus(`Tableur injoignable pour l’instant (${err instanceof Error ? err.message : String(err)}).`);
   } finally {
     syncing = false;
+    chip?.refresh();
+    void syncTracksNow();
   }
   if (liveDirty) scheduleLive();
-  void syncTracksNow();
 }
+window.setInterval(() => syncFailed && void syncWithSheet(), LIVE_RETRY);
 // En revenant sur l'application (autre onglet, téléphone rallumé…) : on regarde si le plan a changé ailleurs.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && Date.now() - lastSync > 60_000) void syncWithSheet();
@@ -407,6 +459,8 @@ async function openStation(s: Station): Promise<void> {
     await planMap.whenReady();
     editor.select(undefined);
     await opsModel.open(s.id);
+    // Version Windows : les lignes du registre gardées en fichier, si cet appareil ne les a plus.
+    await files?.restore().catch(() => 0);
     const saved = await loadSavedProject(s.id);
     viewSection.apply(saved?.settings);
     perspective.view?.apply(viewSection.perspective);
@@ -712,7 +766,8 @@ const tabs = el('nav', { id: 'tabs', role: 'tablist', 'aria-label': 'Onglets' })
 const domainChip = el('span', { class: 'domain-chip', title: 'Domaine skiable géré' }, icon('map-pin', 15), el('span', {}, station.name));
 const session = adminSession();
 const logout = button('', `Se déconnecter${session ? ` (${session.name ?? session.id})` : ''}`, () => {
-  if (!confirm('Se déconnecter de cet appareil ? Il faudra l’identifiant et le mot de passe pour revenir.')) return;
+  const waits = chip?.waiting && !linked() ? ' Ce qui n’est pas encore envoyé au tableur reste sur cet appareil et partira à votre prochaine connexion.' : '';
+  if (!confirm(`Se déconnecter de cet appareil ? Il faudra l’identifiant et le mot de passe pour revenir.${waits}`)) return;
   void (async () => {
     // Ce qui n'est pas encore parti dans le tableur part avant la déconnexion.
     if (saveTimer !== undefined) await saveNow();
@@ -745,6 +800,61 @@ if (session?.legacy)
 
 // ---------- Onglet « Ouverture des pistes » ----------
 const opsModel = new OpsModel(!can('ops') && !mayEdit);
+
+// ---------- Sans réseau : ce qui attend d'être envoyé, et les fichiers de la version Windows ----------
+/** Le tableur est-il joignable (d'après le dernier essai) ? */
+const linked = (): boolean => navigator.onLine && sheetReachable() !== false;
+const allSessions = async () => (await listSessions()) as SyncedSession[];
+const desktop = bureau();
+if (desktop) {
+  // Chaque utilisateur a son dossier ; l'admin, celui du haut.
+  files = new BackupFiles(inFolder(desktop, session?.rights ? session.id : ''), {
+    station: () => opsModel.station,
+    entries: () => (opsModel.readOnly ? Promise.resolve([]) : opsModel.entries()),
+    importLog: (csv) => opsModel.importLog(csv),
+    state: () => (opsModel.readOnly ? [] : opsModel.stateRows()),
+    tracks: allSessions,
+    plan: () => (mayEdit && !loading ? JSON.stringify(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current)) : undefined),
+  });
+  opsModel.onLog(() => files?.touch('log'));
+  opsModel.onChange(() => files?.touch('state'));
+  if (can('tracker')) files.touch('tracks');
+  desktop.onClosing(async () => {
+    if (saveTimer !== undefined) await saveNow();
+    await files?.flush();
+    if (!linked() || !(await pendingWork().then(pendingCount))) return;
+    // Quelques secondes pour envoyer ; sinon, ce sera à la prochaine ouverture.
+    await Promise.race([sendAll(), new Promise((r) => setTimeout(r, 8000))]);
+    await files?.flush();
+  });
+}
+async function pendingWork(): Promise<PendingWork> {
+  if (!canWrite(opsModel.sheet)) return { lines: 0, plan: false, tracks: 0 };
+  return {
+    lines: opsModel.readOnly ? 0 : (await opsModel.entries()).filter((e) => !e.synced).length,
+    plan: mayEdit && autoBackupOn() && (liveDirty || liveBusy || changedHere(lastSaved, readMark(station.id))),
+    tracks: tracksWaiting,
+  };
+}
+async function sendAll(): Promise<void> {
+  if (saveTimer !== undefined) await saveNow();
+  await syncWithSheet();
+  await syncTracksNow();
+}
+chip = new SyncChip({
+  pending: pendingWork,
+  linked,
+  send: sendAll,
+  importLog: (csv) => opsModel.importLog(csv),
+  downloadLog: async () => download(`registre-${station.id}-complet.csv`, logToBackup(await opsModel.entries()), 'text/csv;charset=utf-8'),
+  bureau: desktop,
+  files,
+});
+logout.before(chip.element);
+opsModel.onLog(() => chip?.refresh());
+opsModel.onSync(() => chip?.refresh());
+void countTracks();
+
 const card: StatusCard = new StatusCard(mapEl, opsModel, {
   readOnly: false,
   onShowInList: (key) => opsPanel.showInList(key),
@@ -792,9 +902,9 @@ function sectorPicker(t: OpsTarget): HTMLElement {
   const auto = manual ? 'Automatique' : `Automatique${t.sector ? ` (${t.sector})` : ''}`;
   sel.append(el('option', { value: '' }, auto), ...names.map((n) => el('option', { value: n }, n)), el('option', { value: '*' }, 'Autre…'));
   sel.value = manual ?? '';
-  sel.addEventListener('change', () => {
+  sel.addEventListener('change', async () => {
     let v: string | undefined = sel.value;
-    if (v === '*') v = prompt('Nom du secteur :', '')?.trim() ?? '';
+    if (v === '*') v = (await askText('Nom du secteur'))?.trim() ?? '';
     if (v === '*' || (sel.value === '*' && !v)) {
       sel.value = manual ?? '';
       return;
@@ -1192,7 +1302,11 @@ const tracker = new TrackerPanel(document.getElementById('tracker-panel')!, {
     return planCache.plan;
   },
   stationId: () => station.id,
-  sessionsChanged: () => void syncTracksNow(),
+  sessionsChanged: () => {
+    files?.touch('tracks');
+    void countTracks();
+    void syncTracksNow();
+  },
 });
 store.onChange(() => (planCache = undefined));
 
@@ -1215,13 +1329,14 @@ const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
     }
   },
   backupNow: backupToSheet,
+  openBackups: () => void chip?.open(),
   async restoreBackup(id) {
     const cfg = opsModel.sheet;
     if (!cfg) return 'Reliez d’abord un tableur.';
     try {
       const project = parseProject(JSON.stringify(await sheetRestore(cfg, station.id, id)));
       // Le projet actuel est d'abord mis de côté dans le tableur (on peut revenir en arrière).
-      await backupToSheet();
+      if (mayEdit) await sendBackup(cfg);
       await loadProject(project);
       if (liveMode) {
         // Elle devient le projet actuel du tableur (envoyée dans quelques secondes).

@@ -3,8 +3,9 @@
  * (peu sur une piste damée, plus dans la poudreuse, beaucoup dans la forêt), l'air freine aussi,
  * de plus en plus fort avec la vitesse. Les skis pivotent sous les pieds et leurs carres tiennent
  * la neige : la trace les suit autant que les carres le permettent (virage coupé, sans perte de
- * vitesse), le reste dérape et freine. On peut sauter, tourner
- * et faire des saltos en l'air : la réception est jugée (bien reçu, ou chute).
+ * vitesse), le reste dérape et freine. On peut sauter (l'impulsion des jambes s'ajoute à l'élan
+ * qu'on a déjà, le corps suit ensuite une vraie trajectoire de saut), tourner et faire des saltos
+ * en l'air ; la réception est jugée : le sens des skis, mais aussi la dureté du choc.
  *
  * Positions en mètres : x vers l'est, y vers le nord, z l'altitude.
  */
@@ -42,7 +43,7 @@ export const SKI: Gear = {
   brake: 0.42,
   edge: { piste: 11, snow: 7, forest: 6 },
   skid: 0.6,
-  pop: 4.4,
+  pop: 5,
 };
 
 /** Le snowboard : un peu moins rapide sur piste, meilleur dans la poudreuse, virages plus larges. */
@@ -53,7 +54,7 @@ export const SNOWBOARD: Gear = {
   brake: 0.38,
   edge: { piste: 9.5, snow: 7.5, forest: 6 },
   skid: 0.55,
-  pop: 4.8,
+  pop: 5.2,
 };
 
 /** Ce que le joueur demande. */
@@ -65,7 +66,7 @@ export interface Input {
   push: boolean;
   /** Saut : on se ramasse tant que c'est tenu, on saute en relâchant. */
   jump?: boolean;
-  /** En l'air : attraper ses skis (ou sa planche), tant que c'est tenu. */
+  /** En l'air : la figure tenue (attraper ses skis ou sa planche, écart…). */
   grab?: Grab;
 }
 
@@ -84,9 +85,24 @@ export interface Held {
   brake: boolean;
 }
 
-/** Les façons d'attraper ses skis en l'air (« grabs »). */
-export type Grab = 'safety' | 'mute' | 'japan' | 'tail' | 'nose';
-export const GRABS: Grab[] = ['safety', 'mute', 'japan', 'tail', 'nose'];
+/**
+ * Les figures que l'on tient en l'air : attraper ses skis ou sa planche (« grabs »), ou les poser
+ * autrement (écart, daffy…). Les cinq premières existent sur les deux, sous des noms différents.
+ */
+export type Grab =
+  | 'safety' | 'mute' | 'japan' | 'tail' | 'nose'
+  | 'truck' | 'eagle' | 'daffy' | 'scratch'
+  | 'stale' | 'melon' | 'japanair' | 'shifty';
+/** À skis, dans l'ordre des touches 1 à 9. */
+export const SKI_GRABS: Grab[] = ['safety', 'mute', 'japan', 'tail', 'nose', 'truck', 'eagle', 'daffy', 'scratch'];
+/** En snowboard, dans l'ordre des touches 1 à 9. */
+export const BOARD_GRABS: Grab[] = ['safety', 'mute', 'japan', 'tail', 'nose', 'stale', 'melon', 'japanair', 'shifty'];
+export const GRABS: Grab[] = [...new Set([...SKI_GRABS, ...BOARD_GRABS])];
+/** Bras et jambes ouverts : comme un patineur qui ouvre les bras, on tourne moins vite. */
+const OPEN = new Set<Grab>(['eagle', 'daffy', 'shifty']);
+/** Rotation d'un corps ramassé sur ses skis, ou grand ouvert, par rapport à un corps normal. */
+const COMPACT = 1.14;
+const SPREAD = 0.72;
 /** Un grab compte s'il est tenu au moins ce temps (s). */
 export const GRAB_MIN = 0.25;
 
@@ -107,6 +123,10 @@ export interface Landing {
   /** Le grab tenu le plus longtemps, et combien de temps (s). */
   grab?: Grab;
   grabTime?: number;
+  /** Force du choc : vitesse (m/s) à laquelle on arrive sur la neige, perpendiculairement à elle. */
+  impact?: number;
+  /** Rattrapée de justesse (un peu de travers, ou très dure) : on vacille. */
+  rough?: boolean;
 }
 
 export interface Skier {
@@ -142,6 +162,8 @@ export interface Skier {
   charge: number;
   /** Au sol après une chute : secondes avant de se relever. */
   fallen: number;
+  /** Déséquilibre après une réception limite (s) : les bras battent, on se rétablit. */
+  wobble?: number;
   /**
    * Commandes déjà tenues au moment du décollage : elles ne lancent ni vrille ni salto tant qu'on
    * ne les a pas relâchées. Une bosse prise en virage ou en boule ne fait donc plus tomber.
@@ -173,7 +195,21 @@ const MAX_SPEED = 45;
 const CARVE = 1.25;
 /** Vitesses de rotation en l'air (radians par seconde). */
 export const SPIN_RATE = 7;
-export const FLIP_RATE = 5.5;
+export const FLIP_RATE = 6;
+/** Part de la rotation déjà lancée par les épaules au moment où l'on quitte la neige (saut tourné). */
+const WINDUP = 0.45;
+/**
+ * En sautant dans la pente, on garde l'élan vers le bas : le saut suit la pente au lieu de
+ * s'envoler à l'horizontale. (Tout garder serait exact ; on en rend un peu, pour avoir le temps
+ * d'une figure sans tremplin.)
+ */
+const KEEP_FALL = 0.72;
+/** Réception : choc (m/s) que les jambes encaissent sans rien perdre, choc limite, et choc qui fait tomber. */
+const SOFT = 4.5;
+const HARD = 10;
+export const CRASH = 14;
+/** Durée du déséquilibre après une réception limite (s). */
+export const WOBBLE_TIME = 0.8;
 /** Vivacité avec laquelle les skis prennent leur vitesse de pivotement, et le corps sa rotation en l'air (par seconde). */
 const YAW_EASE = 9;
 const SPIN_EASE = 7;
@@ -245,24 +281,36 @@ export function judge(spin: number, flip: number, air: number): Landing {
   const forward = off < (50 * Math.PI) / 180;
   const backward = Math.PI - off < (50 * Math.PI) / 180;
   const flipOk = Math.abs(wrap(flip)) < (60 * Math.PI) / 180;
+  const clean = (forward || backward) && flipOk;
+  // De travers ou penché de plus de la moitié de ce qui est permis : rattrapé de justesse.
+  const rough = clean && (Math.min(off, Math.PI - off) > (27 * Math.PI) / 180 || Math.abs(wrap(flip)) > (33 * Math.PI) / 180);
   return {
     spin: Math.round(spin / Math.PI) * 180,
     flips: Math.round(flip / (2 * Math.PI)),
     air,
-    clean: (forward || backward) && flipOk,
+    clean,
     switch: backward && !forward,
+    ...(rough ? { rough } : {}),
   };
 }
 
 /**
- * Commandes lâchées en l'air : la vitesse de rotation qui amène en douceur au multiple de `unit`
- * où l'élan finirait à peu près tout seul (s'il est à moins de `within` radians). Le skieur
- * ralentit sa rotation et s'aligne, au lieu de s'arrêter net.
+ * Commandes lâchées en l'air : la vitesse de rotation qui amène en douceur au demi-tour où l'élan
+ * finirait à peu près tout seul. Le skieur ralentit sa vrille et s'aligne, au lieu de s'arrêter net.
  */
-function settle(a: number, v: number, unit: number, within: number, most: number): number {
-  const rest = a + v / SETTLE_EASE;
-  const goal = Math.round(rest / unit) * unit;
-  return Math.abs(goal - rest) > within ? 0 : Math.max(-most, Math.min(most, (goal - a) * 7));
+function settle(a: number, v: number): number {
+  const goal = Math.round((a + v / SETTLE_EASE) / Math.PI) * Math.PI;
+  return Math.max(-SPIN_RATE, Math.min(SPIN_RATE, (goal - a) * 7));
+}
+
+/**
+ * Un salto lancé ne s'arrête pas la tête en bas : passé un tiers de tour, l'élan l'emmène jusqu'au
+ * bout, commandes lâchées (il faut seulement assez d'air) ; avant, le corps se redresse.
+ */
+function closeFlip(a: number, v: number): number {
+  const turns = Math.abs(a + v / SETTLE_EASE) / (2 * Math.PI);
+  const goal = Math.floor(turns + 0.68) * 2 * Math.PI * Math.sign(a + v / SETTLE_EASE);
+  return Math.max(-FLIP_RATE, Math.min(FLIP_RATE, (goal - a) * 7));
 }
 
 /** Le grab tenu le plus longtemps pendant le saut (s'il a été vraiment tenu). */
@@ -283,6 +331,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   let held: Held | undefined;
   let turnG = 0;
   fallen = Math.max(0, fallen - dt);
+  const wobble = Math.max(0, (s.wobble ?? 0) - dt) || undefined;
   const surface = ground.surface(s.x, s.y);
 
   if (!s.air) {
@@ -391,8 +440,10 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
     const wantFlip = early ? 0 : (push && !held?.push ? 1 : 0) - (brake && !held?.brake ? 1 : 0);
     const ease = (free: boolean) => 1 - Math.exp(-(free ? SETTLE_EASE : SPIN_EASE) * dt);
     // Commandes lâchées : le skieur « regarde sa réception » et finit de s'aligner tout seul.
-    const spinTo = Math.abs(twist) < 0.05 ? settle(spin, spinV, Math.PI, 1.6, SPIN_RATE) : twist * SPIN_RATE;
-    const flipTo = wantFlip ? wantFlip * FLIP_RATE : settle(flip, flipV, 2 * Math.PI, 2, FLIP_RATE);
+    // Ramassé sur ses skis, on tourne plus vite ; bras et jambes ouverts, moins vite.
+    const turn = !input.grab ? 1 : OPEN.has(input.grab) ? SPREAD : COMPACT;
+    const spinTo = Math.abs(twist) < 0.05 ? settle(spin, spinV) : twist * SPIN_RATE * turn;
+    const flipTo = wantFlip ? wantFlip * FLIP_RATE * turn : closeFlip(flip, flipV);
     spinV += (spinTo - spinV) * ease(Math.abs(twist) < 0.05);
     flipV += (flipTo - flipV) * ease(!wantFlip);
     spin += spinV * dt;
@@ -418,7 +469,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   const vy = (speed * dirY - side * dirX) * k;
   const nx = s.x + vx * dt;
   const ny = s.y + vy * dt;
-  const base = { heading, speed, side, yaw, spin, flip, spinV, flipV, fakie, grab, grabs, airTime, charge, fallen, turnG, stride, held, landing: undefined };
+  const base = { heading, speed, side, yaw, spin, flip, spinV, flipV, fakie, grab, grabs, airTime, charge, fallen, wobble, turnG, stride, held, landing: undefined };
   // Au sol : plus aucune rotation ni grab en cours.
   const still = { spin: 0, flip: 0, spinV: 0, flipV: 0, grab: undefined, grabs: {}, airTime: 0 };
   if (!ground.inside(nx, ny)) {
@@ -430,36 +481,60 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
   if (s.air) {
     vz -= G * dt;
     if (fly > h) return { ...base, x: nx, y: ny, z: fly, vz, air: true };
-    // Réception.
-    const landing: Landing = { ...judge(spin, flip, airTime), ...bestGrab(grabs), ...(fakie ? { from: true } : {}) };
+    // Réception. Ce qui va dans le sens de la pente reste de la vitesse (retomber dans une pente
+    // raide est doux et fait accélérer) ; ce qui s'écrase contre la neige est le choc.
+    const vh = Math.hypot(vx, vy);
+    const rise = vh > 0.01 ? (gx * vx + gy * vy) / vh : 0;
+    const len = Math.sqrt(1 + rise * rise);
+    const impact = Math.max(0, (vh * rise - vz) / len);
+    const carry = vh > 0.5 ? Math.max(0, Math.min(1.6, (vh + vz * rise) / len / vh)) : 1;
+    const landing: Landing = { ...judge(spin, flip, airTime), ...bestGrab(grabs), ...(fakie ? { from: true } : {}), impact };
+    if (impact > CRASH) {
+      landing.clean = false;
+      delete landing.rough;
+    } else if (landing.clean && impact > HARD) landing.rough = true;
     const out: Skier = { ...base, ...still, x: nx, y: ny, z: h, vz: 0, air: false, landing };
+    // Les jambes encaissent, et freinent d'autant plus que le choc est dur.
+    out.speed *= carry * (1 - Math.min(0.3, Math.max(0, impact - SOFT) * 0.035));
+    out.side *= carry;
     if (!landing.clean) {
       out.fallen = FALL_TIME;
+      out.wobble = undefined;
       out.speed *= 0.35;
       out.side = 0;
       out.fakie = false;
-    } else if (landing.switch) {
-      // Reçu à l'envers : on continue en marche arrière (ou on en ressort), un peu moins vite.
-      out.speed *= 0.95;
-      out.fakie = !fakie;
+    } else {
+      if (landing.switch) {
+        // Reçu à l'envers : on continue en marche arrière (ou on en ressort), un peu moins vite.
+        out.speed *= 0.95;
+        out.fakie = !fakie;
+      }
+      if (landing.rough) {
+        out.speed *= 0.86;
+        out.wobble = WOBBLE_TIME;
+      }
     }
     return out;
   }
   // Décollage : ce que l'on tient déjà n'est pas une figure (sauf le virage, pour un saut voulu).
   const taken = (jumped: boolean): Held => ({ calm: jumped ? 0 : HOP, steer: jumped || Math.abs(steer) < 0.05 ? 0 : Math.sign(steer), push, brake });
   const newVz = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, (h - s.z) / dt));
+  // En l'air, la vitesse compte à plat (au sol, elle est mesurée le long de la pente).
+  const flat = { speed: speed * k, side: side * k };
   if (!jump && charge > 0) {
-    // Saut ! Plus haut si on s'est bien ramassé.
-    const up = gear.pop * (0.55 + 0.45 * charge);
-    return { ...base, ...still, charge: 0, x: nx, y: ny, z: h + 0.05, vz: Math.max(newVz, 0) + up, air: true, held: taken(true) };
+    // Saut ! Plus haut si on s'est bien ramassé. L'impulsion s'ajoute à l'élan : vers le haut sur
+    // une bosse, vers le bas dans la pente. Épaules déjà tournées : la vrille part avec le saut.
+    const up = gear.pop * (0.5 + 0.5 * charge);
+    const wind = Math.abs(steer) > 0.3 ? steer * SPIN_RATE * WINDUP : 0;
+    return { ...base, ...flat, ...still, spinV: wind, charge: 0, x: nx, y: ny, z: h + 0.05, vz: newVz * (newVz < 0 ? KEEP_FALL : 1) + up, air: true, held: taken(true) };
   }
   if (speed > 3 && fly - h > 0.12) {
     // Le sol s'arrête net (le bord d'une bosse) : on part dans l'élan.
-    return { ...base, ...still, charge: 0, x: nx, y: ny, z: fly, vz: vz - G * dt, air: true, held: taken(false) };
+    return { ...base, ...flat, ...still, charge: 0, x: nx, y: ny, z: fly, vz: vz - G * dt, air: true, held: taken(false) };
   }
   if (speed > 6 && fly > h && takesOff(ground, nx, ny, vx, vy, h, newVz)) {
     // La neige se dérobe (bosse, rupture de pente) : on décolle.
-    return { ...base, ...still, x: nx, y: ny, z: h, vz: newVz, air: true, held: taken(false) };
+    return { ...base, ...flat, ...still, x: nx, y: ny, z: h, vz: newVz, air: true, held: taken(false) };
   }
   return { ...base, x: nx, y: ny, z: h, vz: newVz, air: false };
 }

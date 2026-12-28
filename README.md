@@ -45,6 +45,10 @@ réglages du Mourtis et de Bourg-d'Oueil sont gardés dans `src/stations.ts` pou
 - **Sans réseau** : après une première visite, l'application s'ouvre même sans connexion, avec le
   plan enregistré sur l'appareil. Les fonds de carte déjà vus restent souvent visibles ; les
   autres reviennent avec le réseau, comme le tableur.
+- **Ce qui attend d'être envoyé** : sans réseau, une pastille jaune « Hors réseau · 3 à envoyer »
+  s'affiche en haut. Tout continue de s'enregistrer sur l'appareil et part tout seul dans le
+  tableur au retour du réseau. Un appui sur la pastille montre le détail, propose d'envoyer tout
+  de suite, de télécharger le registre en CSV ou de reprendre un CSV (voir plus bas).
 - **Sur l'écran d'accueil du téléphone** : sur iPhone, bouton Partager puis « Sur l'écran
   d'accueil » ; sur Android, menu du navigateur puis « Installer l'application ». Il faut se
   connecter une fois dans l'application ainsi ajoutée.
@@ -75,6 +79,48 @@ Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source :
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
 
+### Version Windows (.exe)
+
+[Télécharger `Plan-des-Pistes-Installation.exe`](https://github.com/p69gp84gk7-arch/Pl4nd3sp15t33d1t0r/releases/latest/download/Plan-des-Pistes-Installation.exe),
+puis l'ouvrir. Le programme s'installe sans droits d'administrateur, avec une icône sur le bureau.
+Comme il n'est pas signé (un certificat est payant), Windows affiche la première fois « Windows a
+protégé votre ordinateur » : « Informations complémentaires », puis « Exécuter quand même ».
+
+C'est la même application que le site, dans sa propre fenêtre : même identifiant, même tableur,
+même script, et toujours à jour sans rien réinstaller. La toute première ouverture a besoin
+d'Internet (une minute) ; ensuite, elle s'ouvre et enregistre même sans réseau. Il faut se
+connecter une fois ; le plan revient du tableur, mais pas les photos de « Composer le plan »
+faites dans le navigateur.
+
+Elle ajoute des **fichiers de sauvegarde** dans `Documents\Plan des Pistes`, réécrits à chaque
+changement, avec ou sans réseau :
+
+- `registre-superbagneres-2026-12.csv` : le registre du mois, à ouvrir avec Excel. La colonne
+  « Envoyé au tableur » passe de « non » à « oui » quand la ligne est partie ;
+- `etat-des-pistes-superbagneres.csv` : le statut de chaque piste et remontée ;
+- `sorties.csv` : les sorties du Traqueur (sans les points GPS) ;
+- `plan-superbagneres.json` et, dans `plans`, une copie par jour de travail (les 30 dernières) : le
+  plan complet, à rouvrir dans l'Éditeur (**Projet** → **Ouvrir**).
+
+Chaque utilisateur a son propre dossier ; l'admin, celui du haut. Un fichier ouvert dans Excel ne
+peut pas être réécrit : l'application le signale et le met à jour dès qu'il est fermé.
+
+**Reprendre un CSV** (pastille du haut, ou **Ouverture des pistes** → **Pistes** → « Sauvegarde sans
+réseau ») : pour un PC qui n'a jamais de réseau, copiez son registre sur une clé et reprenez-le sur
+un autre appareil. Les lignes qui manquent sont ajoutées, avec le statut des pistes s'il est plus
+récent, puis envoyées ; aucune n'est comptée deux fois. Si la mémoire du programme est effacée, il
+reprend lui-même les lignes de ses CSV.
+
+**Deux appareils en même temps** : si un PC sans réseau ouvre une piste pendant qu'une tablette en
+ferme une autre, les deux changements sont gardés ; pour la même piste, c'est le plus récent. Pour
+le plan, la version la plus récente l'emporte et l'autre est rangée dans les sauvegardes du tableur.
+
+L'impression passe par un PDF, qui s'ouvre dans le lecteur du PC : on y voit la page à sa vraie
+taille avant de l'imprimer. Le GPS du Traqueur reste une affaire de téléphone.
+
+Pour la fabriquer soi-même (sous Windows) : `cd bureau`, `npm ci`, `npm run exe`. GitHub le fait à
+chaque changement du dossier `bureau/`, l'essaie sur un vrai Windows et la publie depuis `main`.
+
 ## Jeu : découvrir la station en skiant
 
 L'onglet **Jeu** fait descendre un skieur en 3D sur le **vrai relief** de la station (LiDAR
@@ -89,7 +135,10 @@ voisines sont damés aussi. Les zones marquées hors-piste ou randonnée restent
 neige non damée. Autour des pistes, la neige non damée est bosselée et un peu bleutée, et une
 **bande bleu-gris** (le bourrelet laissé par la dameuse) marque de près le **bord de la piste**.
 Si le plan n'a pas encore les zones des pistes, le menu du jeu le signale et explique comment
-importer le KMZ des pistes dans l'Éditeur (bouton Importer). La neige est damée aussi
+importer le KMZ des pistes dans l'Éditeur (bouton Importer). Une **couche de neige** recouvre les
+mouvements de terrain de l'été : en moyenne 70 cm de plus que la neige naturelle d'à côté, jusqu'à
+3,50 m dans les creux (fossés, chemins, terrassements), et elle finit en talus doux au bord. Les
+petites bosses disparaissent ; les vraies ruptures de pente et le dévers restent. La neige est damée aussi
 autour des **gares**, et jusqu'à la piste voisine. Les pistes sont **balisées par des jalons** comme sur le terrain : des piquets à la couleur de la piste plantés tous les
 25 m juste à l'extérieur du bord ; ceux du bord droit (en descendant) ont le haut **orange
 fluo**. De loin, les jalons sont dessinés plus épais pour rester visibles. Seul le bord du
@@ -170,18 +219,31 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   douzaine de kilomètres (mesures mondiales), avec ses forêts, ses crêtes enneigées et ses
   parois. On ne peut pas y skier : c'est le décor. Sans réseau, le ciel montre des montagnes
   peintes.
-- **Freestyle** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche pour
-  sauter. Il n'y a pas de tremplin ajouté : on saute sur les bosses et les ruptures de
-  pente du vrai relief. En l'air :
-  - **gauche / droite** : vrilles (180, 360, 540…) ; **accélérer / freiner** : salto avant /
-    arrière ; les deux ensemble : un **cork** ;
-  - **Sauter** de nouveau (ou **G**) : attraper ses skis, un **grab** ; une direction en même
-    temps choisit lequel (mute, japan, tail, nose, sinon safety), ou les touches **1** à **5** ;
+- **Sauts** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche pour sauter.
+  L'impulsion des jambes s'ajoute à l'élan qu'on a déjà : dans la pente, le saut **suit la
+  pente** (un à quatre mètres de haut, une à deux secondes en l'air) au lieu de s'envoler à
+  l'horizontale. Il n'y a pas de tremplin ajouté : pour aller plus loin, on saute sur les bosses
+  et les ruptures de pente du vrai relief. Pendant un vrai saut, la caméra se rapproche un peu.
+- **Réceptions** : retomber dans une pente est doux et garde la vitesse ; sur du plat, le choc
+  freine. Un peu de travers ou très dur, le skieur **vacille** et se rattrape de justesse (moins
+  de points) ; de travers, la tête en bas ou de vraiment trop haut, c'est la **chute**.
+- **Freestyle**, en l'air :
+  - **gauche / droite** : vrilles (180, 360, 540…) ; tourner en sautant lance déjà la vrille.
+    **Accélérer / freiner** : salto avant / arrière. Les deux ensemble : un **misty** (vers
+    l'avant), un **rodeo** ou un **cork** (vers l'arrière) ;
+  - **neuf figures à skis** (safety, mute, japan, tail, nose, truck driver, spread eagle, daffy,
+    back scratcher) et **neuf en snowboard** (indy, mute, method, tail, nose, stalefish, melon,
+    japan air, shifty), chacune avec sa vraie pose : la main va chercher le ski ou la planche, et
+    plus on la tient, plus elle est marquée. Le menu du jeu les explique toutes ;
+  - pour les choisir : les touches **1** à **9** ; **Espace** (ou **G**) avec une ou deux flèches ;
+    le **stick droit** de la manette ; au doigt, garder **Sauter** appuyé en l'air et **glisser**
+    dans une des huit directions (une petite grille montre les noms) ;
+  - ramassé sur ses skis, on tourne plus vite ; bras et jambes ouverts, moins vite ;
   - un demi-tour (180, 540…) fait repartir en **switch** (en arrière), et une figure lancée en
     switch rapporte plus ;
-  - la figure en cours s'affiche en haut ; en lâchant tout, le skieur finit de s'aligner seul ;
+  - la figure en cours s'affiche en haut ; en lâchant tout, le skieur finit de s'aligner seul, et
+    un salto bien lancé se termine tout seul ;
   - une nouvelle figure dans les 7 secondes fait une **série** : points multipliés, jusqu'à 4 fois ;
-  - réception de travers : c'est la chute ;
   - sur une simple bosse, sans avoir sauté, la direction ou l'accélération déjà tenues ne lancent
     **pas** de figure : on la lâche puis on la reprend pour tourner en l'air.
 - **Pentes un peu plus raides** : le relief est étiré de 20 % vers le haut. Les altitudes et les
@@ -213,14 +275,14 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Commandes** :
   - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↑** (ou **Z**) pour
     **accélérer** (pousser sur les bâtons, puis se mettre en boule une fois lancé), **↓** (ou
-    **S**) pour freiner, **Espace** pour sauter et faire un grab, **E** pour prendre une remontée, **R** pour
+    **S**) pour freiner, **Espace** pour sauter, puis **1** à **9** pour les figures en l'air, **E** pour prendre une remontée, **R** pour
     repartir du même départ (ou recommencer le défi, chrono compris), **C** pour changer de caméra, **Échap** pour la pause ;
   - sur tablette et téléphone : de gros boutons en bas de l'écran, **Gauche** et **Droite**
     sous le pouce gauche, **Accélérer**, **Freiner** et **Sauter** sous le pouce droit ; on
     peut en tenir plusieurs à la fois, et taper deux fois vite n'agrandit pas la page ;
   - à la **manette** : stick gauche (ou croix) pour tourner, **A** pour sauter, gâchette
-    droite pour accélérer, gâchette gauche pour freiner, **X** (ou
-    **LB / RB**) pour un grab, **B** pour changer de caméra, **Y** pour prendre une remontée, **Start** pour la pause.
+    droite pour accélérer, gâchette gauche pour freiner, **stick droit** (ou
+    **X**, **LB / RB**) pour les figures en l'air, **B** pour changer de caméra, **Y** pour prendre une remontée, **Start** pour la pause.
 - **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, changer de départ, et
   les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
@@ -246,7 +308,7 @@ Le menu du jeu a cinq onglets (le dernier, **Réglages**, est celui du menu paus
   (un message s'affiche). L'onglet montre le nombre de pistes découvertes, le **pourcentage du
   domaine**, la liste des pistes (cochées ou non), la distance skiée, la vitesse maximale, le
   plus long saut, la meilleure figure, et des **exploits** à réussir (toutes les couleurs, la
-  moitié du domaine, 80 km/h, un saut d'une seconde, un 360, un salto, une figure à 1 000
+  moitié du domaine, 80 km/h, un saut d'une seconde, un 360, un salto, cinq puis neuf figures tenues, une figure à 1 000
   points, 10 km skiés, une médaille d'or…). Un bouton efface tout.
 - **Équipement** : **skis** ou **snowboard** (le snowboard va un peu moins vite sur piste
   damée mais mieux dans la poudreuse, et tourne plus large), et les couleurs de la **veste**,
@@ -1007,6 +1069,7 @@ src/
   main.ts            point d'entrée : l'application (après connexion), un écran de diffusion ou le registre
   app.ts             l'application et ses onglets (la vue 3D, la Perspective et le Jeu sont chargés au premier besoin)
   pwa/               ouverture sans réseau (sw.js, register.ts)
+  bureau/            version Windows : lien avec le programme, fichiers de sauvegarde (CSV, plan)
   stations.ts        stations préréglées (centre, zone à télécharger)
   auth/
     admin.ts         connexion (vérifiée par le script du tableur), déconnexion
@@ -1052,7 +1115,8 @@ src/
     planDetails.ts   filets, barrières à neige et panneaux du plan
     settings.ts      les réglages du menu pause (caméra, finesse, pentes…)
     sky.ts           le ciel, le soleil, les reflets
-    skierModel.ts    le skieur : corps, squelette, gestes, grabs
+    skierModel.ts    le skieur : corps, squelette, gestes
+    airPoses.ts      les poses des figures de freestyle, à skis et en snowboard
     liftModels.ts    sièges, cabines, pylônes et gares d'après les vrais modèles
     buildings.ts     les bâtiments (chalets, résidences, Grand Hôtel)
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage
@@ -1108,11 +1172,15 @@ src/
     opsPanel.ts      panneau de gauche de l'onglet (Pistes, Écrans, Tableur)
     sheet.ts         liaison avec le tableur Google Sheet
     cloudSync.ts     plan le plus récent entre appareils (tableur)
+    mergeOps.ts      état des pistes changé sur deux appareils : on garde les deux
+    logBackup.ts     registre gardé en CSV, et repris (csv.ts : lecture et écriture)
     screenUrl.ts     adresse d'un écran de diffusion
     screen.ts        écran de diffusion
     registerPage.ts  page du registre (tableau, filtres, CSV, impression)
   db.ts              mémoire locale du navigateur
   ui/dom.ts          petits outils pour créer la page
+  ui/ask.ts          petites questions (un texte, un choix)
+  ui/syncChip.ts     « Hors réseau · 3 à envoyer » et la fenêtre des sauvegardes
   ui/home.ts         page d'accueil (une carte par partie)
   ui/scenery.ts      paysage dessiné de l'accueil et de la connexion
   ui/splash.ts       écran affiché pendant le chargement
@@ -1126,5 +1194,6 @@ src/
   ui/styleSection.ts thèmes et ombrage du relief
   ui/importDialog.ts fenêtre d'import d'un fichier
 tests/               tests automatiques
+bureau/                 version Windows (.exe) : fenêtre, fichiers de sauvegarde, essai complet
 docs/registre-google-sheet.gs  script à coller dans le tableur Google Sheet
 ```

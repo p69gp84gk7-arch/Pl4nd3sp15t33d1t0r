@@ -13,6 +13,7 @@ import {
   OTHER_ACTIVITIES,
   PISTE_DIFFICULTIES,
 } from '../osm/categories';
+import { toCsv } from './csv';
 
 export type OpsStatus = 'open' | 'closed' | 'opening' | 'partial';
 
@@ -779,8 +780,4 @@ export function logRow(e: LogEntry): string[] {
 }
 
 /** Registre au format CSV « à la française » (point-virgule), lisible directement par Excel. */
-export function logToCsv(entries: LogEntry[]): string {
-  const cell = (v: string) => (/[";\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const lines = [LOG_COLUMNS, ...[...entries].sort((a, b) => a.t - b.t).map(logRow)].map((r) => r.map(cell).join(';'));
-  return '\uFEFF' + lines.join('\r\n') + '\r\n';
-}
+export const logToCsv = (entries: LogEntry[]): string => toCsv([LOG_COLUMNS, ...[...entries].sort((a, b) => a.t - b.t).map(logRow)]);

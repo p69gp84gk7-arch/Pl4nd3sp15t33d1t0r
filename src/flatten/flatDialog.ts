@@ -6,6 +6,7 @@
  * plan des pistes peint. On enregistre ensuite la page en image ou on l'imprime.
  */
 import { dbDelete, dbGet, dbPut } from '../db';
+import { askChoice } from '../ui/ask';
 import { drawGlyph, icon } from '../ui/glyphs';
 import type { PlanMap } from '../map/planMap';
 import { drawPage, titleHit, type LegendEntry } from './compose';
@@ -883,13 +884,14 @@ export async function openFlatDialog(planMap: PlanMap, saved: unknown, opts: Com
    */
   const addSectorsPlan = async () => {
     addMenu.hidden = true;
-    const answer = prompt(
-      'Vers où regarde-t-on le domaine ? N, NE, E, SE, S, SO, O ou NO.\n(« S » : on regarde vers le sud, les sommets au fond, comme sur beaucoup de plans des pistes des Pyrénées.)',
-      'S',
+    const answer = await askChoice(
+      'Vers où regarde-t-on le domaine ?',
+      ['le nord', 'le nord-est', 'l’est', 'le sud-est', 'le sud', 'le sud-ouest', 'l’ouest', 'le nord-ouest'].map((d, i) => ({ value: String(i * 45), label: `Vers ${d}` })),
+      '180',
+      { hint: 'Vers le sud, les sommets sont au fond, comme sur beaucoup de plans des pistes des Pyrénées.' },
     );
     if (answer === null) return;
-    const dirs: Record<string, number> = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SO: 225, SW: 225, O: 270, W: 270, NO: 315, NW: 315 };
-    const bearing = dirs[answer.trim().toUpperCase()] ?? 180;
+    const bearing = Number(answer);
     const drawn = opts.sectors?.() ?? [];
     const sectors = drawn.length >= 2 ? orderAcross(drawn, bearing) : opts.domain ? splitDomain(opts.domain, 3, bearing) : drawn;
     if (!sectors.length) return;

@@ -2,6 +2,7 @@
  * Section « Vue et ambiance » du panneau : vue 3D, angle de cadrage,
  * hauteur du relief, hiver / été, et cadrages enregistrés.
  */
+import { askText } from './ask';
 import { icon } from './glyphs';
 import { AMBIANCES, type AmbianceId } from '../map/ambiance';
 import type { PlanMap } from '../map/planMap';
@@ -309,9 +310,9 @@ export class ViewSection {
     });
   }
 
-  private addCadrage(): void {
+  private async addCadrage(): Promise<void> {
     const map = this.planMap.map;
-    const name = prompt('Nom de ce cadrage :', `Vue ${this.settings.cadrages.length + 1}`);
+    const name = (await askText('Nom de ce cadrage', `Vue ${this.settings.cadrages.length + 1}`))?.trim();
     if (!name) return;
     const c = map.getCenter();
     this.settings.cadrages.push({

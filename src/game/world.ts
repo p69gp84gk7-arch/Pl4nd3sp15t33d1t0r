@@ -628,7 +628,7 @@ function nearPiste(w: World, x: number, y: number, reach = 120): boolean {
 }
 
 /** Autour d'une gare : rayon plat, puis rayon où l'on retrouve la pente (m). */
-const YARD = [13, 30];
+const YARD = [13, 38];
 
 /** Largeurs (m) : jusqu'à la première, un chemin est mis à plat en travers ; à la seconde, la piste garde son dévers. */
 const PATH_WIDTH = [16, 40];
@@ -726,44 +726,105 @@ export function levelPaths(w: World): void {
   }
 }
 
+/** Sur cette distance (m), la neige damée efface les bosses et les creux du terrain d'été. */
+const SNOW_SMOOTH = 15;
 /**
- * Le travail de la dameuse sur le relief : les pistes sont lissées (plus de petites bosses) et la
- * neige est aplanie au pied et en haut des remontées, pour que les gares soient posées à plat.
+ * Épaisseur de neige d'une piste, en plus de la neige naturelle d'à côté (m) : au milieu, au moins
+ * (sur une bosse), au plus (dans un creux). La neige de culture et les dameuses en mettent assez
+ * pour combler les fossés, les chemins et les terrassements de l'été ; les vraies ruptures de
+ * pente, plus grandes, restent.
  */
-export function groomRelief(w: World): void {
-  const { cols, rows, h } = w;
-  levelPaths(w);
-  for (let pass = 0; pass < 3; pass++) {
-    const from = h.slice();
+export const SNOW_COVER = { mean: 0.7, least: -0.2, most: 3.5 };
+
+/**
+ * La couche de neige des pistes : elle épouse la forme générale du versant, pas ses petits
+ * mouvements de terrain. Un peu plus haute que la neige d'à côté, elle finit en talus doux.
+ */
+export function snowCover(w: World): void {
+  const { cols, rows, h, piste, cell } = w;
+  const cells: number[] = [];
+  for (let r = 1; r < rows - 1; r++) for (let c = 1; c < cols - 1; c++) if (piste[r * cols + c]) cells.push(r * cols + c);
+  if (!cells.length) return;
+  const pairs = [1, cols, cols + 1, cols - 1];
+  // Chaque point va vers le milieu de ses voisins opposés, deux par deux et sur la piste seulement :
+  // une pente régulière ne bouge pas, même au bord, et le talus d'à côté ne penche pas la piste.
+  const relax = (z: Float32Array, passes: number) => {
+    for (let n = 0; n < passes; n++) {
+      const from = z.slice();
+      for (const i of cells) {
+        let sum = 0;
+        let k = 0;
+        for (const d of pairs) {
+          if (!piste[i - d] || !piste[i + d]) continue;
+          sum += (from[i - d] + from[i + d]) / 2;
+          k++;
+        }
+        if (k) z[i] = from[i] + (sum / k - from[i]) * 0.6;
+      }
+    }
+    return z;
+  };
+  // Chaque passage élargit le lissage : 0,45 case² de plus.
+  const even = relax(h.slice(), Math.min(60, Math.max(3, Math.round((SNOW_SMOOTH / cell) ** 2 / 0.45))));
+  const { mean, least, most } = SNOW_COVER;
+  const depth = new Float32Array(h.length);
+  const top = h.slice();
+  for (const i of cells) top[i] = h[i] + Math.max(least, Math.min(most, even[i] - h[i] + mean));
+  relax(top, 3);
+  for (const i of cells) depth[i] = top[i] - h[i];
+  // Le bord : la neige poussée par la lame redescend en deux cases vers la neige naturelle.
+  const done = Uint8Array.from(piste, (id) => (id ? 1 : 0));
+  for (const part of [0.55, 0.4]) {
+    const ring: [number, number][] = [];
     for (let r = 1; r < rows - 1; r++)
       for (let c = 1; c < cols - 1; c++) {
         const i = r * cols + c;
-        if (!w.piste[i]) continue;
-        // Seulement avec la neige damée voisine : le talus d'à côté ne doit pas pencher la piste.
+        if (done[i]) continue;
         let sum = 0;
-        let n = 0;
-        for (let dr = -1; dr <= 1; dr++)
-          for (let dc = -1; dc <= 1; dc++) {
-            const j = i + dr * cols + dc;
-            if (!w.piste[j]) continue;
-            sum += from[j];
-            n++;
-          }
-        h[i] = sum / n;
+        let k = 0;
+        for (const d of pairs)
+          for (const j of [i - d, i + d])
+            if (done[j]) {
+              sum += depth[j];
+              k++;
+            }
+        if (k) ring.push([i, (sum / k) * part]);
       }
+    for (const [i, t] of ring) {
+      depth[i] = t;
+      done[i] = 1;
+    }
   }
-  for (const l of w.lifts)
-    for (const p of [l.pts[0], l.pts[l.pts.length - 1]]) {
-      if (cellIndex(w, p[0], p[1]) < 0) continue;
-      const z = heightAt(w, p[0], p[1]);
-      const [c0, r0] = toCell(w, p[0], p[1]);
-      const n = Math.ceil(YARD[1] / w.cell);
-      for (let r = Math.max(0, Math.round(r0) - n); r <= Math.min(rows - 1, Math.round(r0) + n); r++)
-        for (let c = Math.max(0, Math.round(c0) - n); c <= Math.min(cols - 1, Math.round(c0) + n); c++) {
-          const d = Math.hypot(c - c0, r - r0) * w.cell;
-          const t = Math.max(0, Math.min(1, (YARD[1] - d) / (YARD[1] - YARD[0])));
-          h[r * cols + c] += (z - h[r * cols + c]) * t * t * (3 - 2 * t);
-        }
+  for (let i = 0; i < h.length; i++) h[i] += depth[i];
+}
+
+/**
+ * Le travail de la dameuse sur le relief : une couche de neige efface les petits mouvements du
+ * terrain sur les pistes, et la neige est aplanie au pied et en haut des remontées, pour que les
+ * gares soient posées à plat.
+ */
+export function groomRelief(w: World): void {
+  levelPaths(w);
+  const ends = w.lifts
+    .flatMap((l) => [l.pts[0], l.pts[l.pts.length - 1]])
+    .filter(([x, y]) => cellIndex(w, x, y) >= 0)
+    .map(([x, y]) => [x, y, heightAt(w, x, y)] as const);
+  for (const [x, y, z] of ends) flatten(w, x, y, z, YARD);
+  // La neige arrondit le bord de ces terrasses ; la gare elle-même reste à plat.
+  const before = ends.map(([x, y]) => heightAt(w, x, y));
+  snowCover(w);
+  ends.forEach(([x, y, z], i) => flatten(w, x, y, z + heightAt(w, x, y) - before[i], [YARD[0], YARD[0] + 9]));
+}
+
+/** Met la neige à l'altitude `z` autour d'un point : à plat jusqu'au premier rayon, la pente retrouvée au second (m). */
+function flatten(w: World, x: number, y: number, z: number, [near, far]: readonly number[]): void {
+  const { cols, rows, h, cell } = w;
+  const [c0, r0] = toCell(w, x, y);
+  const n = Math.ceil(far / cell);
+  for (let r = Math.max(0, Math.round(r0) - n); r <= Math.min(rows - 1, Math.round(r0) + n); r++)
+    for (let c = Math.max(0, Math.round(c0) - n); c <= Math.min(cols - 1, Math.round(c0) + n); c++) {
+      const i = r * cols + c;
+      h[i] += (z - h[i]) * smooth01((far - Math.hypot(c - c0, r - r0) * cell) / (far - near));
     }
 }
 

@@ -9,6 +9,8 @@ import { findStation } from '../stations';
 import { dbGet, dbPrefix, dbPut, dbPutMany } from '../db';
 import { userKey } from '../auth/space';
 import { canWrite, loadSheetConfig, logPayload, saveSheetConfig, type SheetConfig, sheetGet, sheetPost } from './sheet';
+import { readLogBackup, replayLog, withKey } from './logBackup';
+import { mergeOps, sameOps } from './mergeOps';
 import {
   type Domain,
   type EditChange,
@@ -37,6 +39,8 @@ const WHO_KEY = 'plan-des-pistes:operateur';
 const CHANNEL = 'plan-des-pistes:ops';
 
 const logKey = (e: LogEntry) => `${e.station}/${e.id}`;
+/** Le dernier état commun à cet appareil et au tableur (voir mergeOps). */
+const baseKey = (station: string) => `${station}#tableur`;
 const time = (t: number) => (t ? new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '');
 
 export class OpsModel {
@@ -58,8 +62,10 @@ export class OpsModel {
   private channel: BroadcastChannel | undefined;
   private saveTimer: number | undefined;
   private syncTimer: number | undefined;
-  private syncing = false;
+  private syncing: Promise<boolean> | undefined;
   private resync = false;
+  /** La liste des pistes envoyée la dernière fois (renvoyée si un nom ou un secteur change). */
+  private sentTable = '';
 
   constructor(readonly readOnly = false) {
     if (typeof BroadcastChannel !== 'undefined') {
@@ -140,29 +146,39 @@ export class OpsModel {
     return this.targets.find((t) => t.key === key);
   }
 
-  /** Un état reçu d'ailleurs (autre onglet, tableur) : on garde le plus récent. */
   /**
-   * Reprend l'état des pistes enregistré dans le tableur s'il est plus récent que celui de cet
-   * appareil (ouverture faite depuis un autre ordinateur, une tablette…). Lecture publique.
+   * Reprend du tableur les changements faits depuis un autre appareil (un autre ordinateur, une
+   * tablette…), sans perdre ceux d'ici qui ne sont pas encore partis. Lecture publique.
    */
   async pullState(): Promise<boolean> {
-    const cfg = this.sheet;
-    if (!cfg || this.readOnly || !this.station) return false;
+    if (!this.sheet || this.readOnly || !this.station) return false;
     try {
-      const r = await sheetGet(cfg.url, { what: 'state', station: this.station });
-      if (typeof r.state !== 'string' || !r.state) return false;
-      const s = normalizeOps(JSON.parse(r.state));
-      if (s.updated <= this.state.updated) return false;
-      this.state = s;
-      await dbPut('ops', this.station, this.state);
-      this.channel?.postMessage({ station: this.station, state: this.state });
-      this.emit();
-      return true;
+      return !!(await this.pull(this.sheet));
     } catch {
       return false;
     }
   }
 
+  /** L'état du tableur (undefined s'il n'en a pas encore), une fois celui d'ici mis d'accord avec lui. */
+  private async pull(cfg: SheetConfig): Promise<OpsState | undefined> {
+    const station = this.station;
+    const r = await sheetGet(cfg.url, { what: 'state', station });
+    if (typeof r.state !== 'string' || !r.state) return undefined;
+    const remote = normalizeOps(JSON.parse(r.state));
+    const saved = await dbGet('ops', baseKey(station));
+    if (station !== this.station) return undefined;
+    const merged = mergeOps(saved ? normalizeOps(saved) : undefined, this.state, remote);
+    if (!sameOps(merged, this.state)) {
+      this.state = merged;
+      await dbPut('ops', station, merged);
+      this.channel?.postMessage({ station, state: merged });
+      this.emit();
+    }
+    if (sameOps(merged, remote)) await dbPut('ops', baseKey(station), remote);
+    return remote;
+  }
+
+  /** Un état reçu d'un autre onglet : on garde le plus récent. */
   receive(raw: unknown): void {
     const s = normalizeOps(raw);
     if (s.updated < this.state.updated) return;
@@ -333,6 +349,44 @@ export class OpsModel {
     return dbPrefix<LogEntry>('ops-log', `${this.station}/`);
   }
 
+  /**
+   * Reprend un registre gardé dans un fichier CSV (voir logBackup.ts) : ajoute les lignes que cet
+   * appareil n'a pas, avec le statut des pistes qu'elles donnent, et les envoie au tableur.
+   */
+  async importLog(csv: string): Promise<{ added: number; known: number; skipped: number; other: number }> {
+    const read = readLogBackup(csv);
+    const here = new Map(read.entries.filter((e) => e.station === this.station).map((e) => [e.id, e]));
+    const other = read.entries.filter((e) => e.station !== this.station).length;
+    const all = here.size;
+    if (this.readOnly) return { added: 0, known: all, skipped: read.skipped, other };
+    for (const e of await this.entries()) here.delete(e.id);
+    const fresh = [...here.values()].map((e) => withKey(e, this.targets));
+    if (fresh.length) {
+      const next = replayLog(this.state, fresh);
+      if (next) {
+        this.state = next;
+        this.emit();
+      }
+      await this.addLog(fresh);
+    }
+    return { added: fresh.length, known: all - fresh.length, skipped: read.skipped, other };
+  }
+
+  /** L'état de chaque piste suivie, comme dans l'onglet « État » du tableur. */
+  stateRows(): { name: string; type: string; sector: string; status: string; since: string; note: string }[] {
+    return this.tracked.map((t) => {
+      const st = this.state.targets[t.key];
+      return {
+        name: t.name,
+        type: t.kindLabel,
+        sector: t.sector ?? '',
+        status: statusLabel(statusOf(this.state, t.key), t.family),
+        since: time(st?.since ?? 0),
+        note: st?.note ?? '',
+      };
+    });
+  }
+
   // ---------- Tableur Google Sheet ----------
 
   setSheet(cfg: SheetConfig | undefined): void {
@@ -357,47 +411,56 @@ export class OpsModel {
     this.syncTimer = window.setTimeout(() => void this.syncNow(), 1500);
   }
 
-  /** Envoie au tableur les lignes du registre pas encore envoyées, et l'état actuel. */
-  async syncNow(): Promise<boolean> {
+  /**
+   * Met cet appareil d'accord avec le tableur : reprend d'abord ce qui a changé ailleurs, puis
+   * envoie les lignes du registre pas encore parties, et l'état des pistes s'il est différent.
+   */
+  syncNow(): Promise<boolean> {
+    this.syncing ??= this.sync().finally(() => {
+      this.syncing = undefined;
+      if (this.resync) {
+        this.resync = false;
+        this.scheduleSync();
+      }
+    });
+    return this.syncing;
+  }
+
+  private async sync(): Promise<boolean> {
     const cfg = this.sheet;
-    if (!cfg || this.readOnly || this.syncing || !this.station) return false;
+    if (!cfg || this.readOnly || !this.station) return false;
     if (!canWrite(cfg)) {
       this.setSyncStatus('Tableur relié : tapez son mot de passe une fois sur cet appareil pour y envoyer le registre.');
       return false;
     }
-    this.syncing = true;
     try {
+      const station = this.station;
+      const remote = await this.pull(cfg);
+      if (station !== this.station) return false;
       const pending = (await this.entries()).filter((e) => !e.synced);
-      const table = this.tracked.map((t) => {
-        const st = this.state.targets[t.key];
-        return {
-          name: t.name,
-          type: t.kindLabel,
-          sector: t.sector ?? '',
-          status: statusLabel(statusOf(this.state, t.key), t.family),
-          since: time(st?.since ?? 0),
-          note: st?.note ?? '',
-        };
-      });
-      await sheetPost(cfg, logPayload(this.station, pending, this.state, table));
-      await dbPutMany(
-        'ops-log',
-        pending.map((e) => [logKey(e), { ...e, synced: true }]),
-      );
+      const table = this.stateRows();
+      const sent = structuredClone(this.state);
+      const names = JSON.stringify(table);
+      // Plan pas encore chargé : on ne vide pas l'onglet « État » du tableur.
+      const known = table.length > 0;
+      if (pending.length || !remote || !sameOps(sent, remote) || (known && names !== this.sentTable)) {
+        await sheetPost(cfg, logPayload(station, pending, sent, known ? table : undefined));
+        this.sentTable = names;
+        await dbPut('ops', baseKey(station), sent);
+        await dbPutMany(
+          'ops-log',
+          pending.map((e) => [logKey(e), { ...e, synced: true }]),
+        );
+        if (pending.length) for (const fn of this.logListeners) fn();
+      }
       this.setSyncStatus(`Tableur à jour (${new Date().toLocaleTimeString('fr-FR')}).`);
       return true;
     } catch (err) {
       const n = (await this.entries()).filter((e) => !e.synced).length;
       this.setSyncStatus(
-        `Envoi au tableur impossible pour l’instant (${err instanceof Error ? err.message : String(err)}). ${n} ligne${n > 1 ? 's' : ''} en attente, nouvel essai dans une minute.`,
+        `Envoi au tableur impossible pour l’instant (${err instanceof Error ? err.message : String(err)}). ${n ? `${n} ligne${n > 1 ? 's' : ''} en attente, n` : 'N'}ouvel essai dans une minute.`,
       );
       return false;
-    } finally {
-      this.syncing = false;
-      if (this.resync) {
-        this.resync = false;
-        this.scheduleSync();
-      }
     }
   }
 }

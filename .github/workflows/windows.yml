@@ -1,0 +1,80 @@
+# Fabrique la version Windows (dossier bureau/), l'essaie sur un vrai Windows, puis la publie dans
+# les « Releases » du dépôt quand elle arrive sur main. Adresse de téléchargement, toujours la même :
+# …/releases/latest/download/Plan-des-Pistes-Installation.exe
+name: Version Windows
+
+on:
+  pull_request:
+    paths: ['bureau/**', 'src/bureau/**', 'src/ops/**', 'src/pwa/**', 'src/app.ts', '.github/workflows/windows.yml']
+  push:
+    branches: [main]
+    paths: ['bureau/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            bureau/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm ci
+        working-directory: bureau
+      - name: Fabriquer le .exe
+        run: npm run exe
+        working-directory: bureau
+      - name: L’installer, comme le ferait l’utilisateur
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath "bureau\sortie\Plan-des-Pistes-Installation.exe" -ArgumentList '/S'
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Plan des Pistes.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'Programme installé introuvable' }
+          "EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: L’essayer (sans réseau, avec Excel ouvert, fermeture…)
+        shell: pwsh
+        run: node essai.mjs "$env:EXE"
+        working-directory: bureau
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: images-de-l-essai
+          path: bureau/essai
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Plan-des-Pistes-Installation
+          path: bureau/sortie/Plan-des-Pistes-Installation.exe
+          if-no-files-found: error
+
+  publier:
+    needs: exe
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Plan-des-Pistes-Installation
+      - run: |
+          tag="windows-v$(node -p "require('./bureau/package.json').version")"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" Plan-des-Pistes-Installation.exe --clobber
+          else
+            gh release create "$tag" Plan-des-Pistes-Installation.exe --target "$GITHUB_SHA" --latest \
+              --title "Plan des Pistes pour Windows ($tag)" \
+              --notes "Téléchargez Plan-des-Pistes-Installation.exe, puis ouvrez-le. Windows affiche « Windows a protégé votre ordinateur » car le programme n’est pas signé : « Informations complémentaires », puis « Exécuter quand même »."
+          fi

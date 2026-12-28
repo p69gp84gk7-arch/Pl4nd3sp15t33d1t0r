@@ -16,6 +16,7 @@ import { loadArea } from '../osm/fetch';
 import { ViewSection } from '../ui/viewSection';
 import { StyleSection } from '../ui/styleSection';
 import type { Geometry, Position } from 'geojson';
+import { askText } from '../ui/ask';
 import { button, el } from '../ui/dom';
 import { glyphNode, icon } from '../ui/glyphs';
 import { LIFT_GROUPS, PISTE_DIFFICULTIES } from '../osm/categories';
@@ -450,7 +451,7 @@ export async function startScreen(o: ScreenOptions): Promise<void> {
         await navigator.clipboard.writeText(u.toString());
         copy.replaceChildren(icon('check'), ' Copiée');
       } catch {
-        prompt('Adresse de l’écran :', u.toString());
+        void askText('Adresse de l’écran', u.toString(), { ok: 'Fermer' });
       }
     }, 'primary', 'link');
     const frame = button('Garder cette vue', 'Utiliser la vue actuelle de la carte comme cadrage de l’écran', () => {

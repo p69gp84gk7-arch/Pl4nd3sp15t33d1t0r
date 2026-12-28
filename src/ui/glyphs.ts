@@ -8,6 +8,8 @@
  * ci-dessous, tout autre texte (« WC », « P », « € »…) est écrit tel quel.
  */
 import {
+  CloudOff,
+  HardDrive,
   ArrowDownToLine,
   ArrowBigUp,
   ChevronsUp,
@@ -210,6 +212,8 @@ const ICONS = {
   pentagon: Pentagon,
   'cloud-upload': CloudUpload,
   'cloud-download': CloudDownload,
+  'cloud-off': CloudOff,
+  'hard-drive': HardDrive,
   stethoscope: Stethoscope,
   history: History,
   frame: Frame,
