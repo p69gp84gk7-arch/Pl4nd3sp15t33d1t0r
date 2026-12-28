@@ -45,6 +45,10 @@ réglages du Mourtis et de Bourg-d'Oueil sont gardés dans `src/stations.ts` pou
 - **Sans réseau** : après une première visite, l'application s'ouvre même sans connexion, avec le
   plan enregistré sur l'appareil. Les fonds de carte déjà vus restent souvent visibles ; les
   autres reviennent avec le réseau, comme le tableur.
+- **Ce qui attend d'être envoyé** : sans réseau, une pastille jaune « Hors réseau · 3 à envoyer »
+  s'affiche en haut. Tout continue de s'enregistrer sur l'appareil et part tout seul dans le
+  tableur au retour du réseau. Un appui sur la pastille montre le détail, propose d'envoyer tout
+  de suite, de télécharger le registre en CSV ou de reprendre un CSV (voir plus bas).
 - **Sur l'écran d'accueil du téléphone** : sur iPhone, bouton Partager puis « Sur l'écran
   d'accueil » ; sur Android, menu du navigateur puis « Installer l'application ». Il faut se
   connecter une fois dans l'application ainsi ajoutée.
@@ -74,6 +78,48 @@ branche `main` : <https://p69gp84gk7-arch.github.io/Pl4nd3sp15t33d1t0r/>.
 Réglage à faire une seule fois dans GitHub : **Settings → Pages → Source : GitHub Actions**.
 (Avec « Deploy from a branch », la page reste blanche : le navigateur reçoit le code
 source brut, qu'il ne sait pas lire.)
+
+### Version Windows (.exe)
+
+[Télécharger `Plan-des-Pistes-Installation.exe`](https://github.com/p69gp84gk7-arch/Pl4nd3sp15t33d1t0r/releases/latest/download/Plan-des-Pistes-Installation.exe),
+puis l'ouvrir. Le programme s'installe sans droits d'administrateur, avec une icône sur le bureau.
+Comme il n'est pas signé (un certificat est payant), Windows affiche la première fois « Windows a
+protégé votre ordinateur » : « Informations complémentaires », puis « Exécuter quand même ».
+
+C'est la même application que le site, dans sa propre fenêtre : même identifiant, même tableur,
+même script, et toujours à jour sans rien réinstaller. La toute première ouverture a besoin
+d'Internet (une minute) ; ensuite, elle s'ouvre et enregistre même sans réseau. Il faut se
+connecter une fois ; le plan revient du tableur, mais pas les photos de « Composer le plan »
+faites dans le navigateur.
+
+Elle ajoute des **fichiers de sauvegarde** dans `Documents\Plan des Pistes`, réécrits à chaque
+changement, avec ou sans réseau :
+
+- `registre-superbagneres-2026-12.csv` : le registre du mois, à ouvrir avec Excel. La colonne
+  « Envoyé au tableur » passe de « non » à « oui » quand la ligne est partie ;
+- `etat-des-pistes-superbagneres.csv` : le statut de chaque piste et remontée ;
+- `sorties.csv` : les sorties du Traqueur (sans les points GPS) ;
+- `plan-superbagneres.json` et, dans `plans`, une copie par jour de travail (les 30 dernières) : le
+  plan complet, à rouvrir dans l'Éditeur (**Projet** → **Ouvrir**).
+
+Chaque utilisateur a son propre dossier ; l'admin, celui du haut. Un fichier ouvert dans Excel ne
+peut pas être réécrit : l'application le signale et le met à jour dès qu'il est fermé.
+
+**Reprendre un CSV** (pastille du haut, ou **Ouverture des pistes** → **Pistes** → « Sauvegarde sans
+réseau ») : pour un PC qui n'a jamais de réseau, copiez son registre sur une clé et reprenez-le sur
+un autre appareil. Les lignes qui manquent sont ajoutées, avec le statut des pistes s'il est plus
+récent, puis envoyées ; aucune n'est comptée deux fois. Si la mémoire du programme est effacée, il
+reprend lui-même les lignes de ses CSV.
+
+**Deux appareils en même temps** : si un PC sans réseau ouvre une piste pendant qu'une tablette en
+ferme une autre, les deux changements sont gardés ; pour la même piste, c'est le plus récent. Pour
+le plan, la version la plus récente l'emporte et l'autre est rangée dans les sauvegardes du tableur.
+
+L'impression passe par un PDF, qui s'ouvre dans le lecteur du PC : on y voit la page à sa vraie
+taille avant de l'imprimer. Le GPS du Traqueur reste une affaire de téléphone.
+
+Pour la fabriquer soi-même (sous Windows) : `cd bureau`, `npm ci`, `npm run exe`. GitHub le fait à
+chaque changement du dossier `bureau/`, l'essaie sur un vrai Windows et la publie depuis `main`.
 
 ## Jeu : découvrir la station en skiant
 
@@ -1007,6 +1053,7 @@ src/
   main.ts            point d'entrée : l'application (après connexion), un écran de diffusion ou le registre
   app.ts             l'application et ses onglets (la vue 3D, la Perspective et le Jeu sont chargés au premier besoin)
   pwa/               ouverture sans réseau (sw.js, register.ts)
+  bureau/            version Windows : lien avec le programme, fichiers de sauvegarde (CSV, plan)
   stations.ts        stations préréglées (centre, zone à télécharger)
   auth/
     admin.ts         connexion (vérifiée par le script du tableur), déconnexion
@@ -1108,11 +1155,15 @@ src/
     opsPanel.ts      panneau de gauche de l'onglet (Pistes, Écrans, Tableur)
     sheet.ts         liaison avec le tableur Google Sheet
     cloudSync.ts     plan le plus récent entre appareils (tableur)
+    mergeOps.ts      état des pistes changé sur deux appareils : on garde les deux
+    logBackup.ts     registre gardé en CSV, et repris (csv.ts : lecture et écriture)
     screenUrl.ts     adresse d'un écran de diffusion
     screen.ts        écran de diffusion
     registerPage.ts  page du registre (tableau, filtres, CSV, impression)
   db.ts              mémoire locale du navigateur
   ui/dom.ts          petits outils pour créer la page
+  ui/ask.ts          petites questions (un texte, un choix)
+  ui/syncChip.ts     « Hors réseau · 3 à envoyer » et la fenêtre des sauvegardes
   ui/home.ts         page d'accueil (une carte par partie)
   ui/scenery.ts      paysage dessiné de l'accueil et de la connexion
   ui/splash.ts       écran affiché pendant le chargement
@@ -1126,5 +1177,6 @@ src/
   ui/styleSection.ts thèmes et ombrage du relief
   ui/importDialog.ts fenêtre d'import d'un fichier
 tests/               tests automatiques
+bureau/                 version Windows (.exe) : fenêtre, fichiers de sauvegarde, essai complet
 docs/registre-google-sheet.gs  script à coller dans le tableur Google Sheet
 ```

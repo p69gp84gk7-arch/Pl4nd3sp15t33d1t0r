@@ -34,11 +34,15 @@ const SLACK = 2000;
 export const readerDecision = (newest: SheetBackup | undefined, localSavedAt: number | undefined, mark: SyncMark | undefined): SyncAction =>
   newest && (localSavedAt === undefined || newest.id !== mark?.id) ? 'download' : 'none';
 
+/** Le plan de cet appareil a-t-il changé depuis son dernier accord avec le tableur ? */
+export const changedHere = (localSavedAt: number | undefined, mark: SyncMark | undefined): boolean =>
+  localSavedAt !== undefined && (!mark || localSavedAt > mark.at + SLACK);
+
 export function syncDecision(newest: SheetBackup | undefined, localSavedAt: number | undefined, mark: SyncMark | undefined): SyncAction {
   if (!newest) return localSavedAt ? 'upload' : 'none';
-  const changedHere = localSavedAt !== undefined && (!mark || localSavedAt > mark.at + SLACK);
-  if (mark && newest.id === mark.id) return changedHere ? 'upload' : 'none';
-  if (localSavedAt === undefined || !changedHere) return 'download';
+  const changed = changedHere(localSavedAt, mark);
+  if (mark && newest.id === mark.id) return changed ? 'upload' : 'none';
+  if (localSavedAt === undefined || !changed) return 'download';
   return backupTime(newest.id) > localSavedAt ? 'upload-then-download' : 'upload';
 }
 

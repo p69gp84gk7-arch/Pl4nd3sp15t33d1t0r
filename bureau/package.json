@@ -1,0 +1,54 @@
+{
+  "name": "plan-des-pistes-bureau",
+  "productName": "Plan des Pistes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plan des Pistes pour Windows : le site dans sa fenêtre, avec des sauvegardes en fichiers",
+  "author": "Plan des Pistes",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "essai": "node essai.mjs",
+    "exe": "electron-builder --win --publish never"
+  },
+  "build": {
+    "appId": "fr.plan-des-pistes.bureau",
+    "productName": "Plan des Pistes",
+    "copyright": "",
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "files.cjs",
+      "hors-ligne.html"
+    ],
+    "electronLanguages": [
+      "fr",
+      "en-US"
+    ],
+    "directories": {
+      "output": "sortie"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "../public/icone-512.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "artifactName": "Plan-des-Pistes-Installation.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.63.0"
+  }
+}

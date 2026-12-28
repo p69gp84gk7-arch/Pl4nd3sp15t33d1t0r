@@ -5,6 +5,7 @@
  */
 import type { PlanMap } from '../map/planMap';
 import type { Cadrage } from '../ui/viewSection';
+import { askText } from '../ui/ask';
 import { button, el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
 import { SubTabs } from '../ui/subTabs';
@@ -44,6 +45,8 @@ export interface OpsPanelDeps {
   publishPlan(): Promise<string>;
   /** Sauvegarde le projet dans le tableur ; renvoie un message. */
   backupNow(): Promise<string>;
+  /** Ce qui attend d'être envoyé, copies en fichier CSV. */
+  openBackups(): void;
   /** Remplace le projet par une sauvegarde du tableur ; renvoie un message. */
   restoreBackup(id: string): Promise<string>;
 }
@@ -316,7 +319,7 @@ export class OpsPanel {
       ),
       this.logList,
       open,
-      el('div', { class: 'buttons' }, exportDay),
+      el('div', { class: 'buttons' }, exportDay, button('Sauvegarde sans réseau', 'Ce qui attend d’être envoyé au tableur, copie complète en CSV, reprise d’un fichier', () => this.deps.openBackups(), '', 'hard-drive')),
     );
   }
 
@@ -451,7 +454,7 @@ export class OpsPanel {
             await navigator.clipboard.writeText(u);
             copy.replaceChildren(icon('check'));
           } catch {
-            prompt('Adresse de l’écran :', u);
+            void askText('Adresse de l’écran', u, { ok: 'Fermer' });
           }
           setTimeout(() => copy.replaceChildren(icon('link')), 1500);
         },

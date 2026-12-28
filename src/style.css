@@ -5594,3 +5594,171 @@ body.mode-game #map {
     gap: 6px;
   }
 }
+
+/* ---------- Sans réseau : pastille de la barre du haut et sa fenêtre ---------- */
+#topbar button.sync-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#topbar button.sync-chip[hidden] {
+  display: none;
+}
+#topbar button.sync-chip.icon-only {
+  padding: 0;
+}
+#topbar button.sync-chip:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+#topbar button.sync-chip.warn {
+  background: #ffd166;
+  color: #3a2a00;
+}
+#topbar button.sync-chip.warn:hover {
+  background: #ffdc85;
+}
+@media (max-width: 1440px) {
+  #topbar:has(.sync-chip.warn) .domain-chip {
+    display: none;
+  }
+}
+@media (max-width: 1080px) {
+  #topbar:has(.sync-chip:not([hidden])) .brand > span:not(.logo) {
+    display: none;
+  }
+}
+@media (max-width: 1240px) {
+  /* Tablette, téléphone : le nuage barré suffit, le détail est dans la fenêtre. */
+  #topbar button.sync-chip.warn {
+    padding: 0;
+  }
+  #topbar button.sync-chip.warn span {
+    display: none;
+  }
+}
+.sync-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #e8f3ec;
+  line-height: 1.4;
+}
+.sync-state.warn {
+  background: #fff3d1;
+}
+.sync-state svg {
+  flex: none;
+  margin-top: 1px;
+}
+.sync-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.sync-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.sync-list strong {
+  color: #2b7a43;
+  font-weight: 600;
+}
+.sync-list .wait strong {
+  color: #8a5a00;
+}
+.sync-files h3 {
+  margin: 16px 0 6px;
+}
+.sync-path {
+  margin: 8px 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #eef2f7;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.sync-files p.warn {
+  margin: 0 0 8px;
+  color: #8a3b00;
+}
+.sync-dialog .buttons {
+  flex-wrap: wrap;
+}
+
+/* ---------- Petites questions (un texte, un choix) ---------- */
+.ask-dialog {
+  width: min(420px, calc(100vw - 24px));
+  padding: 18px;
+  border: none;
+  border-radius: 14px;
+  box-shadow: 0 12px 48px rgb(13 39 66 / 0.4);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+.ask-dialog::backdrop {
+  background: rgb(13 39 66 / 0.5);
+}
+.ask-dialog label {
+  display: grid;
+  gap: 9px;
+  font-size: 15px;
+}
+.ask-dialog input,
+.ask-dialog select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+.ask-dialog .hint {
+  margin: 9px 0 0;
+}
+.ask-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.ask-buttons button {
+  min-height: 42px;
+  padding: 6px 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.ask-buttons button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}

@@ -68,6 +68,39 @@ export function isSheetUrl(url: unknown): url is string {
   }
 }
 
+// ---------- Le tableur répond-il ? ----------
+
+let reachable: boolean | undefined;
+const reachListeners = new Set<(ok: boolean) => void>();
+
+/**
+ * Le tableur a-t-il répondu la dernière fois ? (undefined : pas encore demandé.) Plus sûr que
+ * `navigator.onLine`, qui dit « en ligne » dès qu'un câble ou un wifi est branché, même sans Internet.
+ */
+export const sheetReachable = (): boolean | undefined => reachable;
+/** Prévient quand le tableur redevient joignable, ou ne l'est plus. */
+export const onReach = (fn: (ok: boolean) => void): void => void reachListeners.add(fn);
+
+function setReach(ok: boolean): void {
+  if (reachable === ok) return;
+  reachable = ok;
+  for (const fn of reachListeners) fn(ok);
+}
+
+/** Avec un réseau très faible, une demande peut rester sans fin : on l'abandonne et on réessaiera. */
+const TIMEOUT = 120_000;
+
+async function ask(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+  try {
+    const res = await fetchFn(url, { signal: AbortSignal.timeout(TIMEOUT), ...init });
+    setReach(true);
+    return res;
+  } catch (err) {
+    setReach(false);
+    throw err instanceof TypeError || (err instanceof DOMException && err.name === 'TimeoutError') ? new Error('pas de réseau') : err;
+  }
+}
+
 interface Reply {
   ok: boolean;
   error?: string;
@@ -85,7 +118,7 @@ async function readReply(res: Response): Promise<Reply> {
 }
 
 export async function sheetPost(cfg: SheetConfig, body: Record<string, unknown>, fetchFn: typeof fetch = fetch): Promise<Reply> {
-  const res = await fetchFn(cfg.url, {
+  const res = await ask(fetchFn, cfg.url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: signed(cfg, body),
@@ -99,7 +132,7 @@ export async function sheetPost(cfg: SheetConfig, body: Record<string, unknown>,
 export async function sheetGet(url: string, params: Record<string, string>, fetchFn: typeof fetch = fetch): Promise<Reply> {
   const u = new URL(url);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
-  const r = await readReply(await fetchFn(u.toString(), { redirect: 'follow' }));
+  const r = await readReply(await ask(fetchFn, u.toString(), { redirect: 'follow' }));
   if (!r.ok) throw new Error(r.error ?? 'Lecture du tableur impossible.');
   return r;
 }
@@ -109,7 +142,7 @@ export function logPayload(
   station: string,
   entries: LogEntry[],
   state: OpsState,
-  states: { name: string; type: string; sector: string; status: string; since: string; note: string }[],
+  states?: { name: string; type: string; sector: string; status: string; since: string; note: string }[],
 ) {
   return {
     action: 'log',
@@ -117,7 +150,7 @@ export function logPayload(
     columns: LOG_COLUMNS,
     rows: entries.map(logRow),
     state: JSON.stringify(state),
-    table: states,
+    ...(states ? { table: states } : {}),
   };
 }
 
@@ -281,7 +314,7 @@ export class OldScript extends Error {
 
 /** Une demande que les anciennes versions du script ne connaissent pas : lance alors `OldScript`. */
 export async function sheetPostNew(cfg: SheetConfig, body: Record<string, unknown>, fetchFn: typeof fetch = fetch): Promise<Reply> {
-  const res = await fetchFn(cfg.url, {
+  const res = await ask(fetchFn, cfg.url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: signed(cfg, body),
@@ -379,7 +412,7 @@ export interface LoginReply {
  * Lance `LoginRefused` si c'est refusé, une autre erreur si le tableur est injoignable.
  */
 export async function adminLogin(cfg: SheetConfig, id: string, fetchFn: typeof fetch = fetch): Promise<LoginReply> {
-  const res = await fetchFn(cfg.url, {
+  const res = await ask(fetchFn, cfg.url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ action: 'login', id: id.trim(), key: cfg.key }),

@@ -3,6 +3,7 @@
  * l'écran, en colonnes (une par secteur), chacune avec ses quatre boutons de statut.
  * Pensé pour la tablette : un seul toucher change le statut.
  */
+import { askText } from '../ui/ask';
 import { button, el } from '../ui/dom';
 import { shapeOf, statusImg } from './bubbles';
 import type { OpsModel } from './opsModel';
@@ -169,8 +170,8 @@ export class FullList {
       b.setAttribute('aria-pressed', String(s === status));
       choices.append(b);
     }
-    const name = button('', 'Ajouter ou changer la remarque', () => {
-      const v = prompt(`Remarque pour « ${t.name} » (vide = aucune) :`, st?.note ?? '');
+    const name = button('', 'Ajouter ou changer la remarque', async () => {
+      const v = await askText(`Remarque pour « ${t.name} »`, st?.note ?? '', { hint: 'Laissez vide pour enlever la remarque.' });
       if (v !== null) this.model.setNote(t.key, v);
     }, 'ops-full-name');
     name.append(
