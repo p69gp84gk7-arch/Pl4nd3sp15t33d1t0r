@@ -570,6 +570,10 @@ export interface Motion {
   flipV?: number;
   /** Déséquilibre après une réception limite (0 à 1). */
   wobble?: number;
+  /** Il glisse sur un box. */
+  box?: boolean;
+  /** Le film passe à l'envers (« Rembobiner »). */
+  back?: boolean;
 }
 
 /** La posture : des nombres, lissés d'une image à l'autre pour des gestes fluides. */
@@ -1133,7 +1137,10 @@ export class SkierModel {
     // mouvement depuis l'angle où il est (180° pour un demi-tour, quelques degrés sinon).
     if (snap) this.flipRest = this.flipRestV = 0;
     else {
-      if (this.lastSpin && !m.spin) this.pose.switchYaw += this.lastSpin;
+      if (m.back) {
+        // À l'envers : il reprend en l'air la rotation que la réception avait remise à zéro.
+        if (!this.lastSpin && m.spin) this.pose.switchYaw -= m.spin;
+      } else if (this.lastSpin && !m.spin) this.pose.switchYaw += this.lastSpin;
       if (this.lastFlip && !m.flip) this.flipRest = Math.atan2(Math.sin(this.lastFlip), Math.cos(this.lastFlip));
       [this.flipRest, this.flipRestV] = m.flip ? [0, 0] : spring(this.flipRest, this.flipRestV, 0, 9, 1, dt);
     }
@@ -1499,6 +1506,18 @@ export class SkierModel {
       sticks(0.15, -0.5, 0.85);
     }
     p.hip = BODY.hip - crouch * 0.37;
+    if (m.box) {
+      // Sur un box : bien à plat sur ses pieds, genoux souples, bras écartés pour l'équilibre. En
+      // travers, les skis s'écartent et le regard reste vers la sortie.
+      const s = Math.sin(m.spin);
+      const w = Math.abs(s);
+      const sway = 0.05 * drift(this.clock * 1.6, 3);
+      Object.assign(p, { lean: 0, chest: sway, lead: 0, gap: 0.12 + 0.09 * w, bend: 0.34 + 0.1 * w, back: 0.02, twist: -s * (this.look.board ? 0.45 : 0.6), look: -s * 0.75 });
+      p.hip = BODY.hip - 0.13 - 0.06 * w;
+      hands(0.42 + 0.06 * w, 0.24 + sway, -0.2);
+      p.ly -= sway * 2;
+      sticks(0.4, -0.5, 0.72);
+    }
     if (m.wobble) {
       // Réception limite : les bras battent l'air, le buste part d'un côté puis de l'autre.
       const w = smooth(m.wobble * 1.4);

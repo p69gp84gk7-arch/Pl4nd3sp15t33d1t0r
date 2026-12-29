@@ -6,6 +6,7 @@
  * Google Earth) en priorité, sinon une bande autour du tracé de la piste.
  */
 import type { Position } from 'geojson';
+import { ParkGround, type Park } from './park';
 import type { Ground, Surface } from './physics';
 
 export type Bbox = [number, number, number, number];
@@ -149,6 +150,8 @@ export interface World {
   base: number;
   /** Les bordures des pistes (contours des zones, en mètres) : `piste` = numéro + 1 dans `pistes`. */
   borders: { piste: number; ring: [number, number][]; open?: boolean }[];
+  /** Les snowparks : leurs kicks et leurs box, posés sur le relief. */
+  parks: Park[];
 }
 
 /** Grille vide (altitudes à remplir) couvrant une emprise locale, avec des cases de `cell` mètres. */
@@ -175,6 +178,7 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     relief: 1,
     base: 0,
     borders: [],
+    parks: [],
   };
 }
 
@@ -229,8 +233,18 @@ export function pisteAt(w: World, x: number, y: number): { name: string; kind: s
 export function groundOf(w: World): Ground {
   const [W, S, E, N] = worldBbox(w);
   const m = w.cell * 3;
+  const base = (x: number, y: number) => heightAt(w, x, y);
+  const park = new ParkGround(w.parks, base);
   return {
-    height: (x, y) => heightAt(w, x, y),
+    height: w.parks.length ? (x, y, z) => park.height(x, y, z) : base,
+    ...(w.parks.length
+      ? {
+          probe: (x: number, y: number) => park.probe(x, y),
+          lip: (x: number, y: number) => park.lip(x, y),
+          slow: (x: number, y: number) => park.slow(x, y),
+          rail: (x: number, y: number, z: number) => park.rail(x, y, z),
+        }
+      : {}),
     surface: (x, y): Surface => {
       const i = cellIndex(w, x, y);
       const s = i < 0 ? SNOW : w.surf[i];
@@ -337,6 +351,7 @@ export function paintWorld(w: World, src: GameSource): void {
   w.piste.fill(0);
   w.pistes = src.pistes.map((p) => ({ name: p.name, kind: p.kind }));
   w.borders = [];
+  w.parks = [];
   // Forêt : arbres mesurés par l'IGN, puis forêts dessinées sur le plan.
   if (w.canopy) for (let i = 0; i < w.canopy.length; i++) if (w.canopy[i] > TREE_MIN) w.surf[i] = FOREST;
   for (const poly of src.forests) fillPolygon(w, poly.map(local), (i) => (w.surf[i] = FOREST));
@@ -970,12 +985,14 @@ const norm = (s: string) =>
 /** Un endroit d'où partir. */
 export interface Departure {
   label: string;
-  /** « lift » : en haut d'une remontée ; « piste » : en haut d'une piste. */
-  type: 'lift' | 'piste';
+  /** « lift » : en haut d'une remontée ; « piste » : en haut d'une piste ; « park » : en haut d'un snowpark. */
+  type: 'lift' | 'piste' | 'park';
   kind: string;
   x: number;
   y: number;
   alt: number;
+  /** Direction de départ (radians, 0 = nord) ; sans elle, on part dans la pente. */
+  heading?: number;
 }
 
 /**
@@ -1009,6 +1026,10 @@ export function departures(w: World, src: GameSource): Departure[] {
       continue;
     }
     out.push({ label: l.name || 'Remontée', type: 'lift', kind: l.kind, x, y, alt: trueAltitude(w, heightAt(w, x, y)) });
+  }
+  for (const p of w.parks) {
+    const [[x, y], [bx, by]] = [p.path[0], p.path[Math.min(3, p.path.length - 1)]];
+    out.push({ label: p.name, type: 'park', kind: 'fun:snowpark', x, y, alt: trueAltitude(w, heightAt(w, x, y)), heading: Math.atan2(bx - x, by - y) });
   }
   const seen = new Set<string>();
   for (const p of usedPistes(src)) {

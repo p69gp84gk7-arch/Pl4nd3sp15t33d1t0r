@@ -1,9 +1,7 @@
 /** Ce que les skis font à la neige : les cristaux et la poudre soulevés, et les traces laissées derrière. */
 import * as THREE from 'three';
-import { meshHeight } from './scene';
 import type { SkateLeg } from './skate';
 import { HAZE } from './sky';
-import type { World } from './world';
 
 /**
  * La neige soulevée par les skis (virages appuyés, freinages, réceptions) : des petits cristaux qui
@@ -120,6 +118,8 @@ export class SnowSpray {
 export class SkiTracks {
   readonly mesh: THREE.Mesh;
   private pts: { corners: number[]; gap: boolean[] }[] = [];
+  /** Points posés depuis le départ : un repère pour revenir en arrière. */
+  private made = 0;
   private pos: Float32Array;
   private geo = new THREE.BufferGeometry();
   private lastX = NaN;
@@ -184,16 +184,31 @@ export class SkiTracks {
     this.geo.setIndex([]);
   }
 
+  /** Où en est la trace, pour y revenir avec `rewind`. */
+  get mark(): number {
+    return this.made;
+  }
+
+  /** Efface ce qui a été tracé depuis ce repère. */
+  rewind(mark: number): void {
+    if (this.made <= mark) return;
+    this.pts.length = Math.max(0, this.pts.length - (this.made - mark));
+    this.made = mark;
+    this.broken = [true, true];
+    this.lastX = this.lastY = NaN;
+    this.draw();
+  }
+
   /** Interrompt la trace (saut, arrêt, remontée). */
   lift(): void {
     this.broken = [true, true];
   }
 
   /**
-   * Ajoute un point de trace sous le skieur (direction des skis `heading`). En pas de patineur,
+   * Ajoute un point de trace sous le skieur (direction des skis `heading`), posé sur la neige `ground`. En pas de patineur,
    * `legs` donne la place de chaque ski : les traces s'ouvrent en V, l'une après l'autre.
    */
-  add(w: World, step: number, x: number, y: number, heading: number, board: boolean, deep = false, legs?: [SkateLeg, SkateLeg]): void {
+  add(ground: (x: number, y: number) => number, x: number, y: number, heading: number, board: boolean, deep = false, legs?: [SkateLeg, SkateLeg]): void {
     if (Math.hypot(x - this.lastX, y - this.lastY) < (legs ? 0.3 : 0.6)) return;
     this.lastX = x;
     this.lastY = y;
@@ -206,24 +221,32 @@ export class SkiTracks {
         const l = legs?.[i];
         const side = l ? (i ? l.x : -l.x) + (o - (a + b) / 2) : o;
         const [px, py] = [x + hx * side + hy * (l?.z ?? 0), y + hy * side - hx * (l?.z ?? 0)];
-        return [px, meshHeight(w, px, py, step) + 0.02, -py];
+        return [px, ground(px, py) + 0.02, -py];
       }),
     );
+    this.lanes = lanes.length;
+    this.made++;
     this.pts.push({ corners, gap: [0, 1].map((i) => this.broken[i] || !!legs && !legs[i].down) });
     this.broken = [0, 1].map((i) => !!legs && !legs[i].down);
     if (this.pts.length > this.max) this.pts.shift();
+    this.draw();
+  }
+  private lanes = 2;
+
+  /** Reconstruit la bande à partir des points gardés. */
+  private draw(): void {
     // Les traces ne pâlissent au bout que lorsque la mémoire est pleine.
     (this.mesh.material as THREE.ShaderMaterial).uniforms.oldest.value = this.pts.length >= this.max ? 1 : 0;
     const idx: number[] = [];
     this.pts.forEach((p, i) => {
       this.pos.set(p.corners, i * 12);
-      lanes.forEach((_, l) => {
+      for (let l = 0; l < this.lanes; l++) {
         const k = (i * 2 + l) * 2;
         if (i > 0 && !p.gap[l]) {
           const q = ((i - 1) * 2 + l) * 2;
           idx.push(q, q + 1, k, k, q + 1, k + 1);
         }
-      });
+      }
     });
     this.geo.setIndex(idx);
     this.geo.getAttribute('position').needsUpdate = true;
