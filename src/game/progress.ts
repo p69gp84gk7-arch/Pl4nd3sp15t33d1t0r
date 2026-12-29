@@ -4,7 +4,7 @@
  */
 import type { GameSource, World } from './world';
 import { heightAt, usedPistes } from './world';
-import type { Grab } from './physics';
+import type { Grab, Slide } from './physics';
 
 /** Une piste se reconnaît à sa couleur et à son nom (les pistes sans nom ne comptent pas). */
 export const pisteKey = (p: { name: string; kind: string }): string => (p.name ? `${p.kind}|${norm(p.name)}` : '');
@@ -40,9 +40,13 @@ export interface Progress {
   /** Grabs déjà réussis, et plus grand cork (degrés). */
   grabs: string[];
   cork: number;
+  /** Au snowpark : plus longue glisse sur un box, dont en travers (m), et figures réussies en partant d'un kick. */
+  box: number;
+  boxAcross: number;
+  kicks: number;
 }
 
-export const emptyProgress = (): Progress => ({ found: [], best: {}, done: [], grabs: [], cork: 0, distance: 0, maxSpeed: 0, maxAir: 0, bestTrick: 0, maxSpin: 0, maxFlips: 0 });
+export const emptyProgress = (): Progress => ({ found: [], best: {}, done: [], grabs: [], cork: 0, distance: 0, maxSpeed: 0, maxAir: 0, bestTrick: 0, maxSpin: 0, maxFlips: 0, box: 0, boxAcross: 0, kicks: 0 });
 
 /** Relit un enregistrement (en ignorant ce qui serait abîmé). */
 export function parseProgress(text: string | null): Progress {
@@ -55,7 +59,7 @@ export function parseProgress(text: string | null): Progress {
     if (Array.isArray(o.grabs)) p.grabs = o.grabs.filter((x) => typeof x === 'string');
     if (o.best && typeof o.best === 'object')
       for (const [k, v] of Object.entries(o.best)) if (typeof v === 'number' && v > 0) p.best[k] = v;
-    for (const k of ['distance', 'maxSpeed', 'maxAir', 'bestTrick', 'maxSpin', 'maxFlips', 'cork'] as const) if (typeof o[k] === 'number' && o[k]! >= 0) p[k] = o[k]!;
+    for (const k of ['distance', 'maxSpeed', 'maxAir', 'bestTrick', 'maxSpin', 'maxFlips', 'cork', 'box', 'boxAcross', 'kicks'] as const) if (typeof o[k] === 'number' && o[k]! >= 0) p[k] = o[k]!;
   } catch {
     /* enregistrement illisible : on repart de zéro */
   }
@@ -159,6 +163,9 @@ export interface Stats {
   maxFlips: number;
   grabs?: number;
   cork?: number;
+  box?: number;
+  boxAcross?: number;
+  kicks?: number;
 }
 
 /** Les exploits à réussir. */
@@ -177,6 +184,9 @@ export const ACHIEVEMENTS: { id: string; label: string; ok: (s: Stats) => boolea
   { id: 'grabs', label: 'Tenir cinq figures différentes en l’air', ok: (s) => (s.grabs ?? 0) >= 5 },
   { id: 'grabs-9', label: 'Tenir neuf figures différentes en l’air', ok: (s) => (s.grabs ?? 0) >= 9 },
   { id: 'trick', label: 'Une figure à 1 000 points', ok: (s) => s.bestTrick >= 1000 },
+  { id: 'kick', label: 'Réussir une figure sur un kick du snowpark', ok: (s) => (s.kicks ?? 0) >= 1 },
+  { id: 'box', label: 'Glisser sur un box du snowpark', ok: (s) => (s.box ?? 0) >= 5 },
+  { id: 'box-across', label: 'Glisser en travers sur un box', ok: (s) => (s.boxAcross ?? 0) >= 3 },
   { id: 'medal', label: 'Gagner une médaille à un défi', ok: (s) => s.medals >= 1 },
   { id: 'gold', label: 'Gagner une médaille d’or', ok: (s) => s.gold >= 1 },
 ];
@@ -194,7 +204,7 @@ export function statsOf(p: Progress, all: { key: string; kind: string }[], list:
     if (m) medals++;
     if (m === 'or') gold++;
   }
-  return { found: all.filter((x) => found.has(x.key)).length, total: all.length, colors, distance: p.distance, maxSpeed: p.maxSpeed, maxAir: p.maxAir, medals, gold, bestTrick: p.bestTrick, maxSpin: p.maxSpin, maxFlips: p.maxFlips, grabs: p.grabs.length, cork: p.cork };
+  return { found: all.filter((x) => found.has(x.key)).length, total: all.length, colors, distance: p.distance, maxSpeed: p.maxSpeed, maxAir: p.maxAir, medals, gold, bestTrick: p.bestTrick, maxSpin: p.maxSpin, maxFlips: p.maxFlips, grabs: p.grabs.length, cork: p.cork, box: p.box, boxAcross: p.boxAcross, kicks: p.kicks };
 }
 
 /** Exploits nouvellement réussis (ajoutés à `p.done`). */
@@ -314,3 +324,12 @@ export function trickName(t: TrickLike, board = false): string {
 export function trickPoints(t: TrickLike): number {
   return Math.round(((Math.abs(t.spin) / 180) * 150 + Math.abs(t.flips) * 500 + Math.min(4, t.air) * 60 + (t.switch ? 50 : 0) + (t.from ? 100 : 0) + (t.grab ? (GRAB_BASE[t.grab] ?? 120) + Math.min(1.5, t.grabTime ?? 0) * 160 : 0)) * (t.rough ? 0.7 : 1));
 }
+
+/** Nom d'une glisse sur un box : droite (« 50-50 ») ou en travers. */
+export function slideName(s: Slide, board = false): string {
+  if (s.across < 1.5) return board ? 'Box 50-50' : 'Box tout droit';
+  return board ? 'Boardslide' : 'Slide en travers';
+}
+
+/** Points d'une glisse sur un box : la longueur compte, en travers bien plus. */
+export const slidePoints = (s: Slide): number => Math.round(s.length * 8 + s.across * 24);

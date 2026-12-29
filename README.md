@@ -222,8 +222,25 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Sauts** : on tient **Sauter** pour s'élancer (le skieur se ramasse), on lâche pour sauter.
   L'impulsion des jambes s'ajoute à l'élan qu'on a déjà : dans la pente, le saut **suit la
   pente** (un à quatre mètres de haut, une à deux secondes en l'air) au lieu de s'envoler à
-  l'horizontale. Il n'y a pas de tremplin ajouté : pour aller plus loin, on saute sur les bosses
-  et les ruptures de pente du vrai relief. Pendant un vrai saut, la caméra se rapproche un peu.
+  l'horizontale. Pour aller plus loin, on saute sur les bosses et les ruptures de pente du vrai
+  relief, ou sur les kicks des snowparks (les seuls tremplins ajoutés). Pendant un vrai saut, la
+  caméra se rapproche un peu.
+- **Deux snowparks** : **Snowpark Céciré**, sur l'espace ludique du plan le plus proche de la
+  remontée du Céciré, et **Snowpark Téchous**, sur la piste du haut des Téchous. On y va par
+  l'onglet Départs ; un portique marque l'entrée.
+  - Des **kicks** (tremplins de neige) S, M puis L, avec leur table et leur réception, le bord
+    marqué en bleu et des drapeaux : on file droit dessus ; tenir **Sauter** jusqu'au bord donne
+    plus d'élan. Leur taille est calculée pour la pente de l'endroit.
+  - Des **box** colorés, droits ou bombés : on les prend par leur petite rampe ; dessus,
+    gauche / droite met les skis **en travers** (plus de points). Pris par le côté, un box arrête.
+  - Le jeu les place seul, là où la piste est assez large, loin des canons, pylônes, filets et
+    bâtiments. Pour choisir l'endroit : dessiner dans l'Éditeur un **Espace ludique** de type
+    **Snowpark** ; il remplace celui des deux qui est à moins de 700 m.
+- **Rembobiner** : on tient le bouton (touche **B** ou **Retour arrière**, bouton **Select** de la
+  manette), et la descente repasse à l'envers, de plus en plus vite, jusqu'à 20 secondes ; on
+  relâche, et l'on repart de là, au ralenti la première seconde. Un petit appui revient d'environ
+  deux secondes. Points et traces reviennent aussi en arrière ; le **chrono d'un défi**, non.
+  Après une chute, le bouton devient jaune.
 - **Réceptions** : retomber dans une pente est doux et garde la vitesse ; sur du plat, le choc
   freine. Un peu de travers ou très dur, le skieur **vacille** et se rattrape de justesse (moins
   de points) ; de travers, la tête en bas ou de vraiment trop haut, c'est la **chute**.
@@ -236,8 +253,10 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
     japan air, shifty), chacune avec sa vraie pose : la main va chercher le ski ou la planche, et
     plus on la tient, plus elle est marquée. Le menu du jeu les explique toutes ;
   - pour les choisir : les touches **1** à **9** ; **Espace** (ou **G**) avec une ou deux flèches ;
-    le **stick droit** de la manette ; au doigt, garder **Sauter** appuyé en l'air et **glisser**
-    dans une des huit directions (une petite grille montre les noms) ;
+    le **stick droit** de la manette ; sur téléphone et tablette, **neuf boutons**
+    s'affichent dès que le skieur est en l'air pour un vrai saut : on en tient un, on glisse le
+    doigt pour en changer (un appui bref suffit aussi). En même temps, les boutons Gauche et
+    Droite deviennent **Vrille**, Accélérer et Freiner deviennent **Salto** avant et arrière ;
   - ramassé sur ses skis, on tourne plus vite ; bras et jambes ouverts, moins vite ;
   - un demi-tour (180, 540…) fait repartir en **switch** (en arrière), et une figure lancée en
     switch rapporte plus ;
@@ -276,13 +295,13 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↑** (ou **Z**) pour
     **accélérer** (pousser sur les bâtons, puis se mettre en boule une fois lancé), **↓** (ou
     **S**) pour freiner, **Espace** pour sauter, puis **1** à **9** pour les figures en l'air, **E** pour prendre une remontée, **R** pour
-    repartir du même départ (ou recommencer le défi, chrono compris), **C** pour changer de caméra, **Échap** pour la pause ;
+    repartir du même départ (ou recommencer le défi, chrono compris), **B** (ou **Retour arrière**, tenu) pour rembobiner, **C** pour changer de caméra, **Échap** pour la pause ;
   - sur tablette et téléphone : de gros boutons en bas de l'écran, **Gauche** et **Droite**
-    sous le pouce gauche, **Accélérer**, **Freiner** et **Sauter** sous le pouce droit ; on
-    peut en tenir plusieurs à la fois, et taper deux fois vite n'agrandit pas la page ;
+    sous le pouce gauche, **Accélérer**, **Freiner** et **Sauter** sous le pouce droit, **Rembobiner** à gauche, et
+    les neuf figures à droite quand le skieur est en l'air ; on peut en tenir plusieurs à la fois, et taper deux fois vite n'agrandit pas la page ;
   - à la **manette** : stick gauche (ou croix) pour tourner, **A** pour sauter, gâchette
     droite pour accélérer, gâchette gauche pour freiner, **stick droit** (ou
-    **X**, **LB / RB**) pour les figures en l'air, **B** pour changer de caméra, **Y** pour prendre une remontée, **Start** pour la pause.
+    **X**, **LB / RB**) pour les figures en l'air, **B** pour changer de caméra, **Y** pour prendre une remontée, **Select** pour rembobiner, **Start** pour la pause.
 - **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, changer de départ, et
   les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton

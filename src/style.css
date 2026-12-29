@@ -5498,7 +5498,7 @@ body.mode-game #map {
   background: var(--accent);
   color: #fff;
 }
-.game-pause .game-actions button {
+.game-card .game-actions button {
   padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -5508,7 +5508,7 @@ body.mode-game #map {
   font-weight: 600;
   cursor: pointer;
 }
-.game-pause .game-actions button.primary {
+.game-card .game-actions button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
@@ -5573,36 +5573,128 @@ body.mode-game #map {
   height: 96px;
   background: rgba(255, 236, 179, 0.7);
 }
-/* En l'air, au doigt : les neuf figures, dans la direction où l'on glisse. */
+/* En l'air, au doigt : les neuf boutons des figures. */
 .game-wheel {
   position: absolute;
   right: 0;
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + 12px);
   display: grid;
-  grid-template-columns: repeat(3, 82px);
-  gap: 4px;
-  pointer-events: none;
+  grid-template-columns: repeat(3, 104px);
+  gap: 7px;
+  pointer-events: auto;
+  touch-action: none;
+  animation: game-rise 0.16s ease-out;
 }
 .game-wheel[hidden] {
   display: none;
 }
-.game-wheel span {
+.game-fig {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 30px;
-  padding: 2px 4px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.62);
+  min-height: 52px;
+  padding: 4px 5px;
+  border: none;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.74);
+  box-shadow: 0 2px 8px rgba(20, 40, 70, 0.2);
   color: var(--ink);
-  font-size: 11.5px;
-  font-weight: 600;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
   line-height: 1.1;
   text-align: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.game-wheel span.on {
-  background: rgba(31, 111, 209, 0.92);
+.game-fig.on {
+  background: rgba(31, 111, 209, 0.94);
   color: #fff;
+}
+@keyframes game-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+/* En l'air, les boutons de vrille et de salto ressortent : ils viennent de changer de rôle. */
+.game-pads.air .game-pad:not(.back):not(.on) {
+  background: rgba(214, 232, 255, 0.82);
+}
+.game-pads.air :is(.push, .brake) {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+/* Rembobiner : au doigt, au-dessus du bouton Gauche ; à la souris, en haut avec les autres. */
+.game-pad-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.game-pad.back {
+  flex-direction: row;
+  gap: 7px;
+  height: 46px;
+  padding: 0 16px 0 13px;
+  border-radius: 23px;
+  font-size: 13.5px;
+}
+.game-hud-buttons .game-back {
+  touch-action: none;
+}
+@media (pointer: coarse) {
+  .game-hud-buttons .game-back {
+    display: none;
+  }
+}
+.rewinding .game-pad.back,
+.rewinding .game-hud-buttons .game-back {
+  background: rgba(31, 111, 209, 0.94);
+  color: #fff;
+}
+.fell .game-pad.back,
+.fell .game-hud-buttons .game-back {
+  background: #ffd76a;
+  animation: game-pulse 0.7s ease-in-out infinite alternate;
+}
+@keyframes game-pulse {
+  to {
+    transform: scale(1.07);
+  }
+}
+.game-film {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-bottom: 34vh;
+  pointer-events: none;
+  color: #fff;
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 8px rgba(10, 25, 50, 0.75);
+  /* Un voile de vieille bande vidéo : bords sombres et fines lignes. */
+  background:
+    repeating-linear-gradient(0deg, rgba(10, 25, 50, 0.1) 0 2px, transparent 2px 5px),
+    radial-gradient(ellipse at center, transparent 45%, rgba(10, 25, 50, 0.42) 100%);
+}
+.game-film[hidden] {
+  display: none;
+}
+.game-film svg {
+  filter: drop-shadow(0 1px 5px rgba(10, 25, 50, 0.7));
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-wheel,
+  .fell .game-pad.back,
+  .fell .game-hud-buttons .game-back {
+    animation: none;
+  }
 }
 @media (max-width: 640px) {
   /* Sous le petit plan. */
@@ -5626,6 +5718,47 @@ body.mode-game #map {
   }
   .game-pad-group {
     gap: 6px;
+  }
+  .game-wheel {
+    grid-template-columns: repeat(3, 84px);
+    gap: 5px;
+  }
+  .game-fig {
+    min-height: 46px;
+    font-size: 12.5px;
+  }
+}
+/* Téléphone couché : tout tient dans la hauteur. */
+@media (max-height: 480px) and (pointer: coarse) {
+  .game-minimap:not(.big) {
+    width: 104px;
+    height: 104px;
+  }
+  .game-pad-left {
+    flex-direction: row-reverse;
+    align-items: flex-end;
+  }
+  .game-pad.left,
+  .game-pad.right,
+  .game-pad.jump {
+    width: 78px;
+    height: 78px;
+  }
+  .game-pad.push,
+  .game-pad.brake {
+    width: 58px;
+    height: 58px;
+  }
+  .game-wheel {
+    bottom: calc(100% + 6px);
+    gap: 4px;
+  }
+  .game-fig {
+    min-height: 38px;
+  }
+  /* Le temps d'un saut, les boutons du haut laissent leur place aux figures. */
+  .game:has(.game-wheel:not([hidden])) .game-hud-buttons {
+    visibility: hidden;
   }
 }
 

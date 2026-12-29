@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { advanceRide, arrival, boardable, cableAt, cableProfile, carriersAt, liftLines, liftSpec, RIDE_TIME, type LiftModel } from '../src/game/lifts';
-import { challenges, comboFactor, Discovery, discoverable, formatDistance, formatTime, GRAB_DIRS, grabHow, grabName, medalFor, newAchievements, parseProgress, pickGrab, pisteKey, statsOf, trickName, trickPoints } from '../src/game/progress';
+import { challenges, comboFactor, Discovery, discoverable, formatDistance, formatTime, GRAB_DIRS, grabHow, grabName, medalFor, newAchievements, parseProgress, pickGrab, pisteKey, slideName, slidePoints, statsOf, trickName, trickPoints } from '../src/game/progress';
 import { BOARD_GRABS, CRASH, downhill, judge, SKI, SKI_GRABS, SNOWBOARD, SPIN_RATE, startSkier, step, timeToLand, type Gear, type Grab, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
 import { meshHeight, polePositions } from '../src/game/scene';
 import { buildingStyle, tightBox } from '../src/game/buildings';
@@ -11,6 +11,9 @@ import { treeSpots, trunkRadius } from '../src/game/trees';
 import { crosses, fenceSegments } from '../src/game/planDetails';
 import { parseSettings, SIZES } from '../src/game/settings';
 import { skateLeg } from '../src/game/skate';
+import { Film, FILM, TAP } from '../src/game/film';
+import { boxTop, buildParks, kickProfile, moduleLength, ParkGround, parkSites, placed, traceParks, type Box, type Kick, type Park } from '../src/game/park';
+import { gatePosts } from '../src/game/parkModels';
 import { SKIER_HEIGHT, SkierModel, solveLimb, type Motion } from '../src/game/skierModel';
 import * as THREE from 'three';
 import {
@@ -40,6 +43,7 @@ import {
   SNOW,
   paintWorld,
   type GameSource,
+  type World,
   snowCover,
 } from '../src/game/world';
 
@@ -1093,6 +1097,23 @@ describe('jeu : le personnage', () => {
     }
   });
 
+  it('rembobiné à travers une réception, le corps ne pivote pas d’un coup non plus', () => {
+    const k = new SkierModel();
+    const yaw = () => new THREE.Euler().setFromQuaternion(k.root.quaternion, 'YXZ').y;
+    const air = { ...still, speed: 8, air: true, z: 1, spin: Math.PI };
+    for (let i = 0; i < 40; i++) k.update({ ...air, spin: Math.min(Math.PI, i * 0.1) }, 1 / 60);
+    for (let i = 0; i < 40; i++) k.update({ ...still, speed: 8, fakie: true }, 1 / 60);
+    const before = yaw();
+    for (let i = 0; i < 40; i++) {
+      k.update({ ...air, back: true }, 1 / 60);
+      expect(Math.cos(yaw() - before)).toBeGreaterThan(0.99);
+    }
+    // Revenu avant l'envol, il est de nouveau face à la pente.
+    for (let i = 40; i >= 0; i--) k.update({ ...air, spin: Math.min(Math.PI, i * 0.1), back: true }, 1 / 60);
+    for (let i = 0; i < 40; i++) k.update({ ...still, speed: 8 }, 1 / 60);
+    expect(Math.cos(yaw() - before)).toBeLessThan(-0.95);
+  });
+
   it('dans chaque figure, la main tient vraiment le ski ou la planche', () => {
     type Inside = { hands: THREE.Group[]; skis: THREE.Group[]; grips: ({ ski: number; at: [number, number, number] } | undefined)[]; shown: { hold: number; holdL: number } };
     for (const board of [false, true])
@@ -1312,5 +1333,175 @@ describe('relief, filets et réglages', () => {
     expect(parseSettings(null, false)).toMatchObject({ camera: 'normal', slopes: 'steep', quality: 'fine' });
     expect(parseSettings('{"camera":"far","quality":"toString","map":false}', true)).toMatchObject({ camera: 'far', quality: 'normal', map: false });
     expect(parseSettings('pas du json', true).camera).toBe('normal');
+  });
+});
+
+describe('jeu : snowparks', () => {
+  const frame = new Frame(0.56, 42.77);
+  const ll = (x: number, y: number) => frame.toLngLat(x, y);
+  const square = (x0: number, y0: number, x1: number, y1: number) => [[ll(x0, y0), ll(x1, y0), ll(x1, y1), ll(x0, y1), ll(x0, y0)]] as [number, number][][];
+  type Piste = GameSource['pistes'][number];
+  const piste = (name: string, kind: string, x0: number, y0: number, x1: number, y1: number): Piste => ({ name, kind, areas: [square(x0, y0, x1, y1)], lines: [] });
+  /** Un domaine dans une pente régulière vers le sud, avec ces pistes. */
+  const domain = (pistes: Piste[], extra: Partial<GameSource> = {}, slope = 0.27): World => {
+    const src: GameSource = { area: [...ll(-600, -400), ...ll(600, 400)] as [number, number, number, number], pistes, lifts: [], forests: [], ...extra };
+    const w = emptyWorld(frame, [-600, -400, 600, 400], 4);
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 2000 + (w.north - (r + 0.5) * w.cell) * slope;
+    paintWorld(w, src);
+    const base = (x: number, y: number) => heightAt(w, x, y);
+    const lines = traceParks(w, base);
+    groomRelief(w);
+    setRelief(w, 1);
+    w.parks = buildParks(lines, base);
+    return w;
+  };
+  const kicks = (p: Park) => p.modules.filter((m): m is Kick => m.type === 'kick');
+  const boxes = (p: Park) => p.modules.filter((m): m is Box => m.type === 'box');
+  const drawn = () => domain([piste('Snowpark', 'fun:snowpark', -45, -200, 45, 200)]);
+  /** File sur un module depuis `back` mètres avant, jusqu'à ce que `done` soit vrai (6 s au plus). */
+  const ride = (w: World, m: Kick | Box, back: number, speed: number, input: (s: Skier) => Input, done: (s: Skier) => boolean): Skier[] => {
+    const g = groundOf(w);
+    const [x, y] = placed(m, -back, 0);
+    let s: Skier = { ...startSkier(x, y, m.dir, g), speed };
+    const out = [s];
+    for (let i = 0; i < 360 && !done(s); i++) out.push((s = step(s, input(s), 1 / 60, g)));
+    return out;
+  };
+
+  it('une zone Snowpark dessinée : des kicks de plus en plus gros, et des box, tous dedans et sans se gêner', () => {
+    const w = drawn();
+    expect(w.parks.map((p) => p.name)).toEqual(['Snowpark']);
+    const [p] = w.parks;
+    expect(kicks(p).map((k) => k.size)).toEqual(['S', 'M', 'L', 'L']);
+    expect(boxes(p).length).toBeGreaterThanOrEqual(3);
+    for (const m of p.modules) for (const u of [0, moduleLength(m)]) for (const v of [-m.half, m.half]) expect(pisteAt(w, ...placed(m, u, v))?.name).toBe('Snowpark');
+    for (const [i, a] of p.modules.entries())
+      for (const b of p.modules.slice(i + 1)) {
+        const [mid, other] = [placed(a, moduleLength(a) / 2, 0), placed(b, moduleLength(b) / 2, 0)];
+        const along = Math.abs(mid[1] - other[1]);
+        if (along < (moduleLength(a) + moduleLength(b)) / 2) expect(Math.abs(mid[0] - other[0])).toBeGreaterThan(a.half + b.half + 0.8);
+      }
+    // On part de l'entrée, entre les deux poteaux du portique.
+    const d = departures(w, { area: [0, 0, 0, 0], pistes: [], lifts: [], forests: [] }).find((x) => x.type === 'park')!;
+    expect(d.label).toBe('Snowpark');
+    expect(new ParkGround(w.parks, () => 0).at(d.x, d.y)).toBe(p);
+    for (const [x, y] of gatePosts(p)) expect(Math.hypot(x - d.x, y - d.y)).toBeGreaterThan(1.5);
+  });
+
+  it('sans zone dessinée : un au Céciré (l’espace ludique prévu) et un aux Téchous', () => {
+    const plan = [piste('espace', 'fun:ludique', -400, 0, -320, 60), piste('Autre espace', 'fun:ludique', 500, 0, 560, 60), piste('Téchous du haut', 'bleue', 300, -200, 380, 250), piste('Téchous du bas', 'verte', 300, -390, 380, -230)];
+    const lifts = [{ name: 'Céciré Express', kind: 'chair_lift', line: [ll(-500, -300), ll(-500, 300)] }];
+    const w = domain(plan, { lifts });
+    expect(parkSites(w).map((s) => [s.name, [...s.ids]])).toEqual([['Snowpark Céciré', [1]], ['Snowpark Téchous', [3]]]);
+    expect(w.parks.map((p) => p.name)).toEqual(['Snowpark Céciré', 'Snowpark Téchous']);
+    for (const p of w.parks) expect([kicks(p).length > 0, boxes(p).length > 0]).toEqual([true, true]);
+    // Une zone Snowpark dessinée tout près prend la place ; ailleurs, sans ces noms, il n'y a rien.
+    expect(parkSites(domain([...plan, piste('Mon park', 'fun:snowpark', 420, -200, 500, 200)], { lifts })).map((s) => s.name)).toEqual(['Snowpark Mon park', 'Snowpark Céciré']);
+    expect(domain([piste('Coumes', 'rouge', -40, -200, 40, 200)]).parks).toEqual([]);
+  });
+
+  it('un kick : la rampe monte sans cassure, on s’envole et on se pose dans la réception sans tomber', () => {
+    const w = drawn();
+    const [p] = w.parks;
+    for (const k of kicks(p)) {
+      expect(kickProfile(k, 0)).toBeCloseTo(0, 5);
+      expect(kickProfile(k, k.ramp)).toBeCloseTo(k.lip, 2);
+      for (const push of [false, true]) {
+        let flew = false;
+        const film = ride(w, k, 16, 11, () => ({ ...none, push }), (s) => (flew ||= s.air && !!s.airTime) && !s.air);
+        const [first, last] = [film.find((s) => s.air)!, film[film.length - 1]];
+        expect(last.fallen).toBe(0);
+        const landing = film.map((s) => s.landing).find(Boolean)!;
+        // Assez de temps en l'air pour une figure.
+        expect(landing.air).toBeGreaterThan(k.size === 'S' ? 0.5 : 0.8);
+        expect(Math.hypot(last.x - first.x, last.y - first.y)).toBeGreaterThan(k.size === 'S' ? 3 : 7);
+      }
+    }
+  });
+
+  it('un box : on glisse dessus d’un bout à l’autre, tout droit ou en travers, sans tomber', () => {
+    const w = drawn();
+    for (const b of boxes(w.parks[0])) {
+      for (const steer of [0, 1, -1]) {
+        const film = ride(w, b, 8, 9, (s) => ({ ...none, steer: s.onBox ? steer : 0 }), (s) => !!s.slid);
+        const slid = film[film.length - 1].slid!;
+        expect(film[film.length - 1].fallen).toBe(0);
+        expect(slid.length).toBeGreaterThan(b.len * 0.85);
+        if (steer) expect(slid.across).toBeGreaterThan(2);
+        else expect(slid.across).toBe(0);
+        const on = film.filter((s) => s.onBox);
+        for (const s of on) expect(s.z).toBeGreaterThan(Math.min(b.z0, b.z1) - 0.05);
+      }
+    }
+  });
+
+  it('un box pris par le côté arrête ; par-dessus, non', () => {
+    const w = drawn();
+    const g = new ParkGround(w.parks, (x, y) => heightAt(w, x, y));
+    const b = boxes(w.parks[0])[0];
+    const [x, y] = placed(b, b.ramp + b.len / 2, b.half);
+    const top = boxTop(b, 0.5);
+    const ring = g.wall(x, y, heightAt(w, x, y))!;
+    expect(ring).toHaveLength(4);
+    expect(g.wall(x, y, top)).toBeUndefined();
+    const [ox, oy] = outsideRing(ring, x, y, 0.02);
+    expect(g.wall(ox, oy, heightAt(w, ox, oy))).toBeUndefined();
+  });
+
+  it('glisses sur les box : noms et points, en travers rapporte plus', () => {
+    expect(slideName({ length: 8, across: 0 })).toBe('Box tout droit');
+    expect(slideName({ length: 8, across: 6 }, true)).toBe('Boardslide');
+    expect(slidePoints({ length: 8, across: 6 })).toBeGreaterThan(slidePoints({ length: 8, across: 0 }));
+    const p = parseProgress(JSON.stringify({ box: 8, boxAcross: 5, kicks: 2 }));
+    expect(newAchievements(p, statsOf(p, [], []))).toEqual(expect.arrayContaining(['kick', 'box', 'box-across']));
+  });
+});
+
+describe('jeu : rembobiner', () => {
+  const dt = 1 / 60;
+  const shoot = (seconds: number) => {
+    const film = new Film<number>();
+    for (let i = 1; i <= seconds * 60; i++) film.record(dt, i);
+    return film;
+  };
+
+  it('garde les vingt dernières secondes, pas plus', () => {
+    expect(shoot(5).length).toBeCloseTo(5, 1);
+    const long = shoot(60).length;
+    expect(long).toBeGreaterThanOrEqual(FILM - 0.1);
+    expect(long).toBeLessThan(FILM + 1);
+  });
+
+  it('un petit appui revient de plus d’une seconde, un appui long va jusqu’au début du film et y reste', () => {
+    const film = shoot(10);
+    let shown = film.back(true, dt)!;
+    for (let t = dt; t < TAP; t += dt) {
+      const next = film.back(false, dt)!;
+      expect(next).toBeLessThanOrEqual(shown);
+      shown = next;
+    }
+    while (film.back(false, dt) !== undefined) shown--;
+    expect(film.rewinding).toBe(false);
+    expect(film.length).toBeLessThan(10 - 1.2);
+    expect(film.length).toBeGreaterThan(10 - 3);
+    // On repart au ralenti, puis au temps normal.
+    expect(film.ease(dt)).toBeLessThan(dt * 0.3);
+    for (let i = 0; i < 120; i++) film.ease(dt);
+    expect(film.ease(dt)).toBe(dt);
+    // La suite se tourne par-dessus.
+    const left = film.length;
+    film.record(dt, 9999);
+    expect(film.length).toBeCloseTo(left + dt, 5);
+    let last: number | undefined;
+    for (let i = 0; i < 600; i++) last = film.back(true, dt);
+    expect(last).toBe(1);
+    expect(film.length).toBe(0);
+  });
+
+  it('sans rien de filmé, le bouton ne fait rien', () => {
+    expect(new Film<number>().back(true, dt)).toBeUndefined();
+    const film = shoot(3);
+    film.clear();
+    expect(film.back(true, dt)).toBeUndefined();
   });
 });
