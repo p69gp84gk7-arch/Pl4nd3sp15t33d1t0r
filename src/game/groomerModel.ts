@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BLADE, MACHINE, type Groomer } from './groomer';
+import { BLADE, MACHINE, PANEL, reachOf, type Groomer } from './groomer';
 import { painted } from './liftModels';
 
 const RED = '#d8181f';
@@ -388,17 +388,19 @@ function turret(): Geo[] {
   ];
 }
 
-/** La lame : trois panneaux creux, le central et deux ailes avancées, avec grille et couteau. */
-function blade(): Geo[] {
+/** Le pli entre la lame et ses oreilles, devant son dos (m). */
+const HINGE = 0.2;
+
+/**
+ * Un panneau creux de la lame, de `from` à `to` (m, vers la droite), avec sa grille et son couteau.
+ * Repère : f = 0 au dos de la lame, y = 0 au couteau. `low` : de combien la grille descend au bout.
+ */
+function bladePanel(from: number, to: number, low: (x: number) => number, ribs: number[]): Geo[] {
   const p = (g: Geo, hex: string) => painted(g, hex);
-  // Repère : f = 0 au dos de la lame, y = 0 au couteau.
   const PROFILE: FY[] = [[0.3, 0], [0.2, 0.1], [0.14, 0.26], [0.12, 0.44], [0.16, 0.62], [0.27, 0.8]];
-  const [MID, HALF, AHEAD] = [1.45, 2.3, 0.42];
-  // Où est la lame, le long de sa largeur : les ailes partent vers l'avant.
-  const ahead = (x: number) => (Math.abs(x) <= MID ? 0 : ((Math.abs(x) - MID) / (HALF - MID)) * AHEAD);
-  const xs = [-HALF, -MID, MID, HALF];
+  const xs = [from, to];
   const out: Geo[] = [];
-  const line = (y: number, f: number, back = 0) => xs.map((x) => new THREE.Vector3(x, y, -(f + ahead(x) - back)));
+  const line = (y: number, f: number, back = 0) => xs.map((x) => new THREE.Vector3(x, y, -(f - back)));
   for (let i = 1; i < PROFILE.length; i++) {
     const [a, b] = [PROFILE[i - 1], PROFILE[i]];
     out.push(p(sheet(line(a[1], a[0]), line(b[1], b[0])), i % 2 ? '#393532' : '#443f3b'));
@@ -407,22 +409,46 @@ function blade(): Geo[] {
   }
   out.push(p(sheet(line(0.8, 0.27, 0.09), line(0.8, 0.27)), GREY), p(sheet(line(0, 0.3), line(0, 0.3, 0.09)), BLACK));
   // Le couteau et ses dents.
-  for (const [a, b] of [[-HALF, -MID], [-MID, MID], [MID, HALF]]) out.push(p(bar([a, 0.03, 0.31 + ahead(a)], [b, 0.03, 0.31 + ahead(b)], 0.035, 0.035, 5), STEEL));
-  for (let x = -HALF + 0.1; x < HALF; x += 0.17) out.push(p(new THREE.ConeGeometry(0.03, 0.09, 4).rotateX(Math.PI).translate(x, -0.03, -(0.31 + ahead(x))), STEEL));
+  out.push(p(bar([from, 0.03, 0.31], [to, 0.03, 0.31], 0.035, 0.035, 5), STEEL));
+  for (let x = from + 0.1; x < to; x += 0.17) out.push(p(new THREE.ConeGeometry(0.03, 0.09, 4).rotateX(Math.PI).translate(x, -0.03, -0.31), STEEL));
   // Les joues et nervures.
-  for (const x of [-HALF, -MID, -0.5, 0.5, MID, HALF]) out.push(p(box(0.04, 0.78, 0.14, x, 0.42, 0.1 + ahead(x)), BLACK));
-  // La grille au-dessus : on voit le pied de la lame au travers. Elle descend vers les bouts.
-  const top = (x: number) => (Math.abs(x) <= MID ? 1.2 : 1.2 - ((Math.abs(x) - MID) / (HALF - MID)) * 0.34);
-  for (let i = 1; i < xs.length; i++) {
-    const [a, b] = [xs[i - 1], xs[i]];
-    out.push(p(bar([a, top(a), 0.42 + ahead(a)], [b, top(b), 0.42 + ahead(b)], 0.028, 0.028, 6), BLACK));
-    out.push(p(bar([a, 1.0 - (1.2 - top(a)) * 0.5, 0.35 + ahead(a)], [b, 1.0 - (1.2 - top(b)) * 0.5, 0.35 + ahead(b)], 0.012, 0.012, 5), DARK));
+  for (const x of [from, ...ribs, to]) out.push(p(box(0.04, 0.78, 0.14, x, 0.42, 0.1), BLACK));
+  // La grille au-dessus : on voit le pied de la lame au travers.
+  const top = (x: number) => 1.2 - low(x);
+  out.push(p(bar([from, top(from), 0.42], [to, top(to), 0.42], 0.028, 0.028, 6), BLACK));
+  out.push(p(bar([from, 1.0 - low(from) * 0.5, 0.35], [to, 1.0 - low(to) * 0.5, 0.35], 0.012, 0.012, 5), DARK));
+  const n = Math.round((to - from) / 0.115);
+  for (let i = 0; i <= n; i++) {
+    const x = from + ((to - from) * i) / n;
+    out.push(p(bar([x, 0.79, 0.27], [x, top(x), 0.42], i % n === 0 || Math.abs(x) < 0.05 ? 0.026 : 0.011, undefined, 5), BLACK));
   }
-  for (let x = -HALF; x <= HALF + 0.01; x += 0.115) out.push(p(bar([x, 0.79, 0.27 + ahead(x)], [x, top(x), 0.42 + ahead(x)], Math.abs(Math.abs(x) - MID) < 0.06 || Math.abs(x) < 0.05 ? 0.026 : 0.011, undefined, 5), Math.abs(x) < MID ? BLACK : DARK));
-  // Derrière : tablier, vérins et rotule.
-  out.push(p(box(1.7, 0.5, 0.12, 0, 0.42, -0.16), DARK), p(new THREE.SphereGeometry(0.17, 14, 10).translate(0, 0.42, 0.3), GREY));
-  out.push(...both((s) => [p(bar([s * 0.35, 0.72, -0.22], [s * 1.5, 0.6, 0.02], 0.045), DARK), p(bar([s * 1.2, 0.63, -0.04], [s * 1.95, 0.55, 0.22], 0.028), STEEL), p(hose([[s * 0.2, 0.6, -0.35], [s * 0.5, 1.02, -0.2], [s * 0.95, 0.85, -0.12], [s * 1.2, 0.66, -0.02]]), BLACK)]));
   return out;
+}
+
+/** Le milieu de la lame, avec son tablier, ses vérins et sa rotule. */
+function blade(): Geo[] {
+  const p = (g: Geo, hex: string) => painted(g, hex);
+  return [
+    ...bladePanel(-PANEL.mid, PANEL.mid, () => 0, [-0.5, 0.5]),
+    p(box(1.7, 0.5, 0.12, 0, 0.42, -0.16), DARK),
+    p(new THREE.SphereGeometry(0.17, 14, 10).translate(0, 0.42, 0.3), GREY),
+    ...both((s) => [
+      p(bar([s * 0.35, 0.72, -0.22], [s * 1.36, 0.62, -0.06], 0.045), DARK),
+      p(hose([[s * 0.2, 0.6, -0.35], [s * 0.5, 1.02, -0.2], [s * 0.95, 0.85, -0.12], [s * 1.2, 0.66, -0.08]]), BLACK),
+      // L'axe de l'oreille.
+      p(bar([s * PANEL.mid, 0.02, HINGE], [s * PANEL.mid, 0.86, HINGE], 0.05), STEEL),
+    ]),
+  ];
+}
+
+/** Une oreille (`s` : −1 à gauche, 1 à droite), dessinée depuis son axe. */
+function ear(s: number): Geo[] {
+  const low = (x: number) => (Math.abs(x) / PANEL.ear) * 0.34;
+  const parts = s < 0 ? bladePanel(-PANEL.ear, 0, low, []) : bladePanel(0, PANEL.ear, low, []);
+  parts.push(painted(bar([s * 0.05, 0.6, 0.0], [s * 0.52, 0.56, 0.06], 0.03), STEEL), painted(box(0.12, 0.16, 0.08, s * 0.55, 0.56, 0.07), DARK));
+  // Le bout, peint : on le voit bien depuis la cabine.
+  parts.push(painted(box(0.05, 0.86, 0.2, s * PANEL.ear, 0.44, 0.2), ORANGE));
+  return parts.map((g) => g.translate(0, 0, HINGE));
 }
 
 /** La fraise : bras, carter articulé en deux moitiés, bavette et finisseurs. */
@@ -507,6 +533,8 @@ export class GroomerModel {
   private cabin: THREE.Mesh;
   private panes: THREE.Mesh;
   private blade = new THREE.Group();
+  /** Les oreilles de la lame, chacune sur son axe : gauche, droite. */
+  private ears: THREE.Mesh[] = [];
   private arms: THREE.Group;
   private tillerArm: THREE.Group;
   private shaft: THREE.Mesh;
@@ -567,7 +595,14 @@ export class GroomerModel {
     this.root.add(this.turret);
 
     // La lame et son tas de neige.
+    this.blade.rotation.order = 'YXZ';
     this.blade.add(merged(blade(), dull));
+    for (const s of [-1, 1]) {
+      const e = merged(ear(s), dull);
+      e.position.set(s * PANEL.mid, 0, -HINGE);
+      this.ears.push(e);
+      this.blade.add(e);
+    }
     this.heap = new THREE.Mesh(heap(), new THREE.MeshLambertMaterial({ color: '#f2f6fd', side: THREE.DoubleSide }));
     this.heap.castShadow = this.heap.receiveShadow = true;
     this.blade.add(this.heap);
@@ -654,11 +689,17 @@ export class GroomerModel {
     // La lame : posée à sa hauteur, un peu relevée du nez quand elle est haute.
     const up = Math.min(1, s.blade / BLADE.up);
     this.blade.position.set(0, Math.max(0.02, s.blade), -(MACHINE.blade.at - 0.32));
-    this.blade.rotation.x = up * 0.12;
+    // Penchée vers l'avant par le gavage, tournée par l'orientation ; les oreilles sur leur axe.
+    this.blade.rotation.set(up * 0.12 - s.now.bite * 0.24, -s.now.angle, 0);
+    this.ears[0].rotation.y = -s.now.left * PANEL.fold;
+    this.ears[1].rotation.y = s.now.right * PANEL.fold;
     this.arms.rotation.x = Math.atan2(this.blade.position.y + 0.42 - ARMS.y, ARMS.long);
     const full = Math.cbrt(Math.min(1, s.load / MACHINE.blade.holds));
     this.heap.visible = s.load > 0.15;
-    this.heap.scale.set(0.55 + full * 0.45, full, 0.35 + full * 0.65);
+    // Le tas s'élargit avec les oreilles, et glisse du côté où la neige file.
+    const [l, r] = [reachOf(s.now.left), reachOf(s.now.right)];
+    this.heap.scale.set(((0.55 + full * 0.45) * (l + r)) / 4.6, full, 0.35 + full * 0.65);
+    this.heap.position.x = (r - l) / 2 + Math.sin(s.now.angle) * 1.1 * (1.2 - full * 0.6);
 
     // La fraise descend au sol, ou se relève.
     this.tillerArm.rotation.x += ((s.tilling || (s.tiller && Math.abs(s.speed) < 0.2) ? 0 : -0.26) - this.tillerArm.rotation.x) * Math.min(1, dt * 4);

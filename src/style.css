@@ -6205,6 +6205,94 @@ body.mode-game #map {
   height: 62px;
   font-size: 11px;
 }
+/* Le réglage de la lame : son dessin, et un curseur par mouvement. */
+.groom-set {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 100%;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(17, 24, 39, 0.84);
+  color: #fff;
+  pointer-events: auto;
+}
+.groom-set[hidden] {
+  display: none;
+}
+.groom-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.groom-drawing {
+  width: 176px;
+}
+.groom-drawing path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.groom-body rect {
+  fill: #6b7686;
+}
+.groom-plate {
+  stroke: #fff;
+  stroke-width: 5;
+}
+.groom-tips {
+  stroke: #ff8a1f;
+  stroke-width: 5;
+}
+.groom-flow {
+  stroke: #8fc7ff;
+  stroke-width: 2.4;
+}
+.groom-snow {
+  stroke: #8fc7ff;
+  stroke-width: 3;
+}
+.groom-rows {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 18px;
+}
+.groom-rows label {
+  display: block;
+  width: 206px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.groom-rows label > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap;
+}
+.groom-rows output {
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+.groom-rows input {
+  display: block;
+  width: 100%;
+  height: 26px;
+  margin: 0;
+  accent-color: #ff8a1f;
+  touch-action: none;
+}
+.groom-rows small {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -3px;
+  font-size: 11px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.78);
+}
+.groom-rows small i {
+  font-style: normal;
+}
 @media (pointer: coarse) {
   .groom-pads {
     display: flex;
@@ -6223,10 +6311,13 @@ body.mode-game #map {
   }
 }
 @media (max-width: 760px) {
+  .groom-bar {
+    gap: 5px;
+  }
   .groom-tool {
     width: 68px;
-    padding: 6px 2px 8px;
-    font-size: 12px;
+    padding: 6px 1px 8px;
+    font-size: 11.5px;
   }
   .groom-tool small {
     font-size: 10.5px;
@@ -6253,6 +6344,25 @@ body.mode-game #map {
   .groom-low {
     gap: 6px;
   }
+  .groom-set {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .groom-view {
+    display: none;
+  }
+  .groom-rows {
+    gap: 4px 14px;
+  }
+  .groom-rows label {
+    width: auto;
+    min-width: 0;
+    font-size: 12px;
+  }
+  .groom-rows label > span {
+    flex-wrap: wrap;
+    gap: 0 6px;
+  }
 }
 /* Petits écrans : la légende du radar tient en une bande. */
 @media (max-width: 760px), (max-height: 480px) {
@@ -6270,6 +6380,7 @@ body.mode-game #map {
 @media (max-height: 480px) and (pointer: coarse) {
   .groom-low {
     bottom: 8px;
+    left: calc(50% + 15px);
   }
   .groom-hint {
     top: 58px;
@@ -6278,15 +6389,42 @@ body.mode-game #map {
   .groom-legend {
     top: 58px;
   }
+  /* Entre les commandes de gauche et celles de droite. */
+  .groom-bar {
+    gap: 5px;
+  }
   .groom-tool {
-    width: 82px;
-    padding: 4px 2px 7px;
-    font-size: 12px;
+    width: clamp(52px, calc((100vw - 336px) / 6 - 5px), 82px);
+    padding: 4px 1px 7px;
+    font-size: 11px;
+  }
+  .groom-tool small {
+    font-size: 10px;
   }
   .groom-panel {
     flex-wrap: nowrap;
     padding: 4px;
     gap: 4px;
+  }
+  .groom-set {
+    padding: 5px 10px;
+    gap: 10px;
+  }
+  .groom-set .groom-act {
+    display: none;
+  }
+  .groom-drawing {
+    width: 132px;
+  }
+  .groom-rows {
+    gap: 2px 14px;
+  }
+  .groom-rows label {
+    width: 158px;
+    font-size: 11.5px;
+  }
+  .groom-rows small {
+    display: none;
   }
   .groom-act {
     min-height: 34px;

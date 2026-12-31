@@ -379,8 +379,8 @@ export class GameView {
       if (e.cancelable) e.preventDefault();
     };
     for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) this.root.addEventListener(ev, stop, { passive: false });
-    // Les menus gardent leur défilement et leurs boutons ; les autres boutons, leur clic.
-    const free = (e: Event) => !!(e.target as Element | null)?.closest?.('.game-menu, .game-minimap, button:not(.game-pad):not(.game-fig)');
+    // Les menus gardent leur défilement et leurs boutons ; les autres boutons et les curseurs, leur geste.
+    const free = (e: Event) => !!(e.target as Element | null)?.closest?.('.game-menu, .game-minimap, input, button:not(.game-pad):not(.game-fig)');
     for (const ev of ['touchstart', 'touchend']) this.root.addEventListener(ev, (e) => !free(e) && stop(e), { passive: false });
   }
 
@@ -876,6 +876,7 @@ export class GameView {
     const steps = [
       row('Conduire', t ? 'à gauche : tourner (elle pivote sur place) ; à droite : avancer, reculer. Un doigt sur l’image tourne la vue.' : 'flèches ou ZQSD ; elle pivote sur place. Souris tenue sur l’image : tourner la vue.'),
       row('Lame', t ? 'touchez Lame pour la baisser ou la lever ; Lame + et Lame − règlent sa hauteur.' : 'Espace la baisse ou la lève ; Page haut / Page bas, U / J ou la molette règlent sa hauteur.'),
+      row('Réglages', t ? 'touchez Réglages : des curseurs pour orienter la lame, la gaver (penchée devant, elle mord ; derrière, elle glisse) et ouvrir ou fermer ses oreilles.' : 'B et N orientent la lame ; I et K règlent son gavage (penchée devant, elle mord ; derrière, elle glisse) ; O et L ouvrent et ferment ses oreilles. G : le dessin et les curseurs.'),
       row('Fraise', `${t ? 'touchez Fraise' : 'F'} : baissée, elle lisse et couche la neige en marche avant.`),
       row('Treuil', `${t ? 'touchez Treuil' : 'T'}, machine arrêtée, à moins de 30 m d’un poteau orange : pour tenir et remonter les fortes pentes.`),
       row('Radar', `${t ? 'touchez Radar' : 'V'} : la neige en trop en orange et rouge, les creux en bleu, avec les volumes.`),

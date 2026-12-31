@@ -188,14 +188,16 @@ export class SnowPack {
 
   /**
    * Un coup de lame : la neige plus haute que `keep` (m) est prise dans la lame, les creux sont
-   * comblés jusqu'à `keep` tant qu'elle a de la neige. Renvoie ce qu'il y a dans la lame après (m³).
+   * comblés jusqu'à `keep` tant qu'elle a de la neige. `most` : l'épaisseur qu'elle prend au plus en
+   * un coup (m). Renvoie ce qu'il y a dans la lame après (m³).
    */
-  cut(p: Patch, keep: number, load: number): number {
+  cut(p: Patch, keep: number, load: number, most = Infinity): number {
     this.each(p, (i, j) => {
       const d = this.get(i, j);
       if (d > keep) {
-        load += (d - keep) * AREA;
-        this.set(i, j, keep);
+        const off = Math.min(most, d - keep);
+        load += off * AREA;
+        this.set(i, j, d - off);
       } else if (load > 0 && d < keep - 0.004) {
         const add = Math.min(keep - d, load / AREA);
         load -= add * AREA;

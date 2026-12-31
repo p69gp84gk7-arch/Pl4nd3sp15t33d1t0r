@@ -362,6 +362,13 @@ n'est pas compté.
 - **Les tas des canons** : chaque canon au bord d'une piste a laissé un tas de neige (un ventilateur
   plus qu'une perche). La **lame** le pousse et l'étale ; pleine (14 m³), elle déborde en cordons sur
   les côtés. La neige n'est ni créée ni perdue. Le tas est « étalé » quand il en reste moins de 45 cm.
+- **La lame se règle comme la vraie** (bouton **Réglages** : un dessin et un curseur par mouvement) :
+  - **l'orientation**, jusqu'à 25° à gauche ou à droite : la neige file en cordon du côté choisi ;
+  - **le gavage**, son angle d'attaque : penchée vers l'avant, elle mord et creuse jusqu'à 14 cm sous
+    la hauteur réglée, mais demande plus de force ; vers l'arrière, elle glisse sur la neige, la prend
+    peu à peu et en garde un peu plus devant elle ;
+  - **les oreilles**, chacune la sienne : ouvertes, la lame est plus large mais laisse filer la neige
+    sur les côtés ; fermées, elles la retiennent (jusqu'à 18 m³).
 - **Les creux** : les skieurs ont creusé les pistes par endroits. La neige des tas sert à les combler.
 - **La fraise** : baissée, en marche avant, elle laisse la neige damée en fines rainures. Le haut de
   l'écran dit quelle part de la piste est faite, et le petit plan la colorie.
@@ -384,14 +391,16 @@ n'est pas compté.
   « Nouvelle nuit ».
 - **Commandes** :
   - clavier et souris : flèches ou **ZQSD** pour conduire (elle pivote sur place), **Espace** pour la
-    lame, **Page haut / bas**, **U / J** ou la molette pour sa hauteur, **F** pour la fraise, **T**
-    pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
+    lame, **Page haut / bas**, **U / J** ou la molette pour sa hauteur, **B / N** pour
+    l'orienter, **I / K** pour le gavage, **O / L** pour ouvrir et fermer les oreilles, **G** pour le
+    panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
     **Entrée** pour poser. La souris tenue sur l'image tourne la vue ; **C** change de caméra
     (cabine comprise), **R** ramène au départ ;
   - tablette et téléphone : **Gauche / Droite** à gauche, **Avancer / Reculer** et **Lame + / −** à
     droite, les outils au milieu ; un doigt sur l'image tourne la vue ;
-  - manette : stick gauche et gâchettes pour conduire, croix pour la hauteur de la lame, **A** lame
-    ou poser, **X** fraise, **Y** treuil, **LB** radar, **RB** snowpark, **B** caméra, stick droit
+  - manette : stick gauche et gâchettes pour conduire, croix pour la hauteur (haut, bas) et
+    l'orientation (gauche, droite) de la lame, stick gauche enfoncé pour les oreilles, stick droit
+    enfoncé pour le gavage, **A** lame ou poser, **X** fraise, **Y** treuil, **LB** radar, **RB** snowpark, **B** caméra, stick droit
     pour la vue, **Start** pour la pause.
 
 ## Éditeur : pistes retirées du plan et ski de randonnée
@@ -1202,6 +1211,7 @@ src/
     snowpack.ts      la neige à travailler : tas, creux, volumes, part damée
     groomer.ts       la dameuse : conduite, adhérence, lame, fraise, treuil et ancrages
     groomerModel.ts  la dameuse en 3D
+    bladePanel.ts    le panneau de réglage de la lame (dessin et curseurs)
     packMesh.ts      le dessin de la neige travaillée
     groomMode.ts     le mode damage : commandes, radar, outils du snowpark, caméra
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage
