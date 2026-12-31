@@ -282,6 +282,8 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   d'accentuer encore.
 - **Sapins** à leur vraie hauteur, aux branches tombantes chargées de neige, rochers dans les
   pentes très raides.
+- **Le sommet est toujours enneigé** : sur les 250 derniers mètres du Pic de Céciré, la neige tient
+  même dans les faces raides ; les rochers ne percent que plus bas.
 - **Les remontées tournent** : sièges des télésièges, cabines, perches des téléskis avancent
   sur leurs câbles, et les grandes roues des gares tournent. Elles sont détaillées :
   - le **câble** est bas dans les gares et porté par des **pylônes** posés là où le relief

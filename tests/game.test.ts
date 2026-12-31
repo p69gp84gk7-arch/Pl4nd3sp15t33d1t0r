@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { advanceRide, arrival, boardable, cableAt, cableProfile, carriersAt, liftLines, liftSpec, RIDE_TIME, type LiftModel } from '../src/game/lifts';
 import { challenges, comboFactor, Discovery, discoverable, formatDistance, formatTime, GRAB_DIRS, grabHow, grabName, medalFor, newAchievements, parseProgress, pickGrab, pisteKey, slideName, slidePoints, statsOf, trickName, trickPoints } from '../src/game/progress';
 import { BOARD_GRABS, CRASH, downhill, judge, SKI, SKI_GRABS, SNOWBOARD, SPIN_RATE, startSkier, step, timeToLand, type Gear, type Grab, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
-import { meshHeight, polePositions } from '../src/game/scene';
+import { groundTexture, meshHeight, polePositions, snowCap } from '../src/game/scene';
 import { buildingStyle, tightBox } from '../src/game/buildings';
 import { HARD_HIT, RoundIndex, slideAlong } from '../src/game/collide';
 import { carrierGeometry, farCarrier } from '../src/game/liftModels';
@@ -1503,5 +1503,44 @@ describe('jeu : rembobiner', () => {
     const film = shoot(3);
     film.clear();
     expect(film.back(true, dt)).toBeUndefined();
+  });
+});
+
+describe('jeu : un sommet toujours enneigé', () => {
+  /** Une face très raide (pente de 150 %), de 1 000 m à plus de 2 400 m. */
+  const cliff = () => {
+    const w = emptyWorld(new Frame(0.58, 42.76), [-480, -480, 480, 480], 4);
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) w.h[r * w.cols + c] = 1000 + c * w.cell * 1.5;
+    return w;
+  };
+
+  it('la neige tient partout en haut, le rocher ne perce que plus bas', () => {
+    const w = cliff();
+    const data = groundTexture(w).image.data as Uint8Array;
+    const red = (below: number) => {
+      const top = w.h[w.cols - 1];
+      const c = Math.round((top - below - 1000) / (w.cell * 1.5));
+      return data[((w.rows >> 1) * w.cols + c) * 4];
+    };
+    for (const below of [20, 100, 240]) expect(red(below)).toBeGreaterThan(230);
+    for (const below of [400, 700]) expect(red(below)).toBeLessThan(140);
+  });
+
+  it('se mesure en mètres réels, même quand le relief est accentué', () => {
+    const w = cliff();
+    const top = w.h[w.cols - 1];
+    expect(snowCap(w)(top - 240)).toBe(1);
+    w.relief = 1.2;
+    expect(snowCap(w)(top - 240 * 1.2)).toBe(1);
+    expect(snowCap(w)(top - 400 * 1.2)).toBe(0);
+  });
+
+  it('au-dessus de la limite des arbres, un bloc mesuré par le laser n’est pas un arbre', () => {
+    const w = cliff();
+    w.canopy = new Float32Array(w.h.length).fill(8);
+    paintWorld(w, { area: [0, 0, 1, 1], pistes: [], lifts: [], forests: [] });
+    const at = (z: number) => w.surf[(w.rows >> 1) * w.cols + Math.round((z - 1000) / (w.cell * 1.5))];
+    expect(at(1700)).toBe(FOREST);
+    expect(at(2200)).toBe(SNOW);
   });
 });

@@ -41,6 +41,11 @@ export function groundImage(w: World): PlanImage {
         const t = tints[w.piste[i] - 1];
         col = [t[0] * 0.55 + 255 * 0.45, t[1] * 0.55 + 255 * 0.45, t[2] * 0.55 + 255 * 0.45];
       } else if (w.surf[i] === FOREST) col = [150, 178, 160];
+      else {
+        // La neige à l'ombre est bleue : grise, elle passerait pour du rocher.
+        const shade = Math.max(0, 1 - light) / 0.45;
+        col = [(246 - 54 * shade) / light, (249 - 45 * shade) / light, (253 - 32 * shade) / light];
+      }
       const k = (py * W + px) * 4;
       img.data[k] = Math.min(255, col[0] * light);
       img.data[k + 1] = Math.min(255, col[1] * light);

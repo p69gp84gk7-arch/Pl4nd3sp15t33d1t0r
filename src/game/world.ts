@@ -324,6 +324,8 @@ export function strokeLine(w: World, line: [number, number][], half: number, pai
 export const LINE_PISTE_HALF = 14;
 /** Au-dessus de cette hauteur d'arbres (m), c'est de la forêt. */
 export const TREE_MIN = 3;
+/** Plus haut que ça (m, réels), aucun arbre : ce que la mesure prend pour des arbres, ce sont des blocs de rocher. */
+export const TREE_LINE = 2100;
 
 /**
  * Remplit le sol de la grille d'après le plan : pistes (zones d'abord, puis bandes autour des
@@ -358,7 +360,7 @@ export function paintWorld(w: World, src: GameSource): void {
   w.borders = [];
   w.parks = [];
   // Forêt : arbres mesurés par l'IGN, puis forêts dessinées sur le plan.
-  if (w.canopy) for (let i = 0; i < w.canopy.length; i++) if (w.canopy[i] > TREE_MIN) w.surf[i] = FOREST;
+  if (w.canopy) for (let i = 0; i < w.canopy.length; i++) if (w.canopy[i] > TREE_MIN && trueAltitude(w, w.h[i]) < TREE_LINE) w.surf[i] = FOREST;
   for (const poly of src.forests) fillPolygon(w, poly.map(local), (i) => (w.surf[i] = FOREST));
   // Les zones de pistes (vraies bordures), puis les tracés seuls.
   src.pistes.forEach((p, n) => {

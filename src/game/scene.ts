@@ -41,6 +41,20 @@ const POWDER_RGB: [number, number, number] = [242, 246, 252];
 const FOREST_RGB: [number, number, number] = [214, 224, 220];
 const ROCK_RGB: [number, number, number] = [126, 122, 118];
 
+/** Hauteur (m, réels) sous le point le plus haut où la neige tient partout, puis où le rocher revient. */
+const CAP = 250;
+const CAP_FADE = 130;
+
+/**
+ * Le haut du plus haut sommet est toujours enneigé, même dans ses faces raides : 1 tout en haut (pas
+ * de rocher), 0 plus bas.
+ */
+export function snowCap(w: World): (z: number) => number {
+  let top = -Infinity;
+  for (const z of w.h) if (z > top) top = z;
+  return (z) => Math.max(0, Math.min(1, 1 - ((top - z) / w.relief - CAP) / CAP_FADE));
+}
+
 /** Image du sol naturel : neige, sous-bois, rochers. Les pistes damées viennent par-dessus (edgeTexture). */
 export function groundTexture(w: World): THREE.DataTexture {
   const { cols, rows, surf, h, cell } = w;
@@ -48,6 +62,7 @@ export function groundTexture(w: World): THREE.DataTexture {
   // Petites variations de la neige, toujours les mêmes (graine fixe).
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+  const cap = snowCap(w);
   for (let r = 0; r < rows; r++)
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
@@ -60,7 +75,7 @@ export function groundTexture(w: World): THREE.DataTexture {
         const gx = at(1, -1) + 2 * at(1, 0) + at(1, 1) - at(-1, -1) - 2 * at(-1, 0) - at(-1, 1);
         const gy = at(-1, 1) + 2 * at(0, 1) + at(1, 1) - at(-1, -1) - 2 * at(0, -1) - at(1, -1);
         const steep = Math.hypot(gx, gy) / 8 / cell / w.relief;
-        col = steep > 1.1 ? ROCK_RGB : steep > 0.85 ? mix(POWDER_RGB, ROCK_RGB, (steep - 0.85) / 0.25) : POWDER_RGB;
+        col = steep > 0.85 ? mix(POWDER_RGB, ROCK_RGB, Math.min(1, (steep - 0.85) / 0.25) * (1 - cap(h[i]))) : POWDER_RGB;
       }
       const n = rand() * 12;
       data[i * 4] = Math.max(0, Math.min(255, col[0] + n));
