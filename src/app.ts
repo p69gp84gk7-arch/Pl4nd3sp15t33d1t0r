@@ -64,7 +64,7 @@ import { EQUIPMENT, POI_CATEGORIES } from './osm/categories';
 import { icon } from './ui/glyphs';
 import { OrientSection } from './orienteering/orientSection';
 import { adminSession, logOut } from './auth/admin';
-import { can, isAdmin, type Part } from './auth/space';
+import { can, isAdmin, userKey, type Part } from './auth/space';
 import { openUsers } from './auth/usersDialog';
 import type { GamePiste, GameSource } from './game/world';
 import { type HomeCard, HomeView, openingText, startsAtHome } from './ui/home';
@@ -92,10 +92,26 @@ const mayEdit = can('editor');
 let chip: SyncChip | undefined;
 let files: BackupFiles | undefined;
 
+/** Snowparks refaits à la dameuse (onglet Jeu) : ils voyagent avec le projet, donc aussi dans le tableur. */
+let snowparks: Record<string, unknown> = {};
+/** Sans accès à l'Éditeur, ils restent sur cet appareil : le plan du tableur ne les efface pas. */
+const ownParksKey = () => userKey(`plan-des-pistes:jeu-snowparks:${station.id}`);
+function readSnowparks(project?: { snowparks?: Record<string, unknown> }): void {
+  snowparks = project?.snowparks ?? {};
+  if (mayEdit) return;
+  try {
+    snowparks = (JSON.parse(localStorage.getItem(ownParksKey()) ?? 'null') as typeof snowparks | null) ?? snowparks;
+  } catch {
+    /* illisible : ceux du plan */
+  }
+}
+
+const currentProject = () => makeProject(station.id, store.serialize(), viewSection.current, styleSection.current, snowparks);
+
 async function saveNow(): Promise<void> {
   window.clearTimeout(saveTimer);
   saveTimer = undefined;
-  const ok = await saveProject(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current));
+  const ok = await saveProject(currentProject());
   if (!mayEdit) {
     // Rien à envoyer : la copie de cet appareil sert à travailler sans réseau.
   } else if (liveMode === false) {
@@ -158,7 +174,7 @@ async function sendLive(): Promise<void> {
   liveBusy = true;
   liveDirty = false;
   window.clearTimeout(liveTimer);
-  const project = makeProject(station.id, store.serialize(), viewSection.current, styleSection.current);
+  const project = currentProject();
   try {
     const id = await sheetSave(cfg, station.id, project, { who: opsModel.who, count: project.features.length, base: readMark(station.id)?.id });
     liveMode = true;
@@ -245,7 +261,7 @@ let lastAutoBackup = 0;
 
 /** Range le plan de cet appareil dans les sauvegardes du tableur. Lance une erreur s'il est injoignable. */
 async function sendBackup(cfg: SheetConfig): Promise<void> {
-  const project = makeProject(station.id, store.serialize(), viewSection.current, styleSection.current);
+  const project = currentProject();
   const id = await sheetBackup(cfg, station.id, project, { who: opsModel.who, count: project.features.length });
   backupDirty = false;
   // Avec l'enregistrement à chaque modification, la marque suit le « projet actuel », pas les sauvegardes.
@@ -418,6 +434,7 @@ async function loadProject(project: ReturnType<typeof makeProject>): Promise<voi
     (document.getElementById('station-select') as HTMLSelectElement).value = s.id;
   }
   editor.select(undefined);
+  readSnowparks(project);
   store.reset(project.features, project.deletedOsm);
   viewSection.apply(project.settings);
   perspective.view?.apply(viewSection.perspective);
@@ -462,6 +479,7 @@ async function openStation(s: Station): Promise<void> {
     // Version Windows : les lignes du registre gardées en fichier, si cet appareil ne les a plus.
     await files?.restore().catch(() => 0);
     const saved = await loadSavedProject(s.id);
+    readSnowparks(saved);
     viewSection.apply(saved?.settings);
     perspective.view?.apply(viewSection.perspective);
     styleSection.apply(saved?.style);
@@ -535,7 +553,7 @@ const panel = new Panel(document.getElementById('panel')!, planMap, station.id, 
     const date = new Date().toISOString().slice(0, 10);
     download(
       `projet-${station.id}-${date}.json`,
-      JSON.stringify(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current)),
+      JSON.stringify(currentProject()),
       'application/json',
     );
   },
@@ -814,7 +832,7 @@ if (desktop) {
     importLog: (csv) => opsModel.importLog(csv),
     state: () => (opsModel.readOnly ? [] : opsModel.stateRows()),
     tracks: allSessions,
-    plan: () => (mayEdit && !loading ? JSON.stringify(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current)) : undefined),
+    plan: () => (mayEdit && !loading ? JSON.stringify(currentProject()) : undefined),
   });
   opsModel.onLog(() => files?.touch('log'));
   opsModel.onChange(() => files?.touch('state'));
@@ -1284,7 +1302,18 @@ const game = new LazyTab(
   document.getElementById('game')!,
   async () => {
     const { GameView } = await import('./game/gameView');
-    return () => new GameView(document.getElementById('game')!, { source: gameSource, stationId: () => station.id });
+    return () => new GameView(document.getElementById('game')!, {
+      source: gameSource,
+      stationId: () => station.id,
+      snowparks: {
+        read: () => snowparks,
+        write: (edits) => {
+          snowparks = edits;
+          if (mayEdit) scheduleSave();
+          else localStorage.setItem(ownParksKey(), JSON.stringify(edits));
+        },
+      },
+    });
   },
   'Le jeu se prépare…',
 );
@@ -1320,7 +1349,7 @@ const opsPanel = new OpsPanel(document.getElementById('ops-panel')!, opsModel, {
     const cfg = opsModel.sheet;
     if (!cfg) return 'Reliez d’abord un tableur (adresse du script et mot de passe).';
     try {
-      const plan = packPlan(makeProject(station.id, store.serialize(), viewSection.current, styleSection.current));
+      const plan = packPlan(currentProject());
       await sheetPost(cfg, { action: 'plan', station: station.id, plan });
       await opsModel.syncNow();
       return `Plan publié (${Math.round(plan.length / 1024)} ko) : les écrans des autres appareils l’affichent sous 15 minutes (ou en rechargeant la page).`;

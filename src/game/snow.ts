@@ -57,23 +57,93 @@ export function snowDetail(size = 256): THREE.DataTexture {
 }
 
 /**
+ * Ce que le mode damage change à la neige, partagé par le relief et par la neige à travailler.
+ * `work` : 1 en mode damage ; `workMap` : ce qui est damé (R) et là où le relief laisse la place à la
+ * neige à travailler (G) ; `reach` : distance (m) jusqu'où elle est dessinée ; `radar` : 1 quand il
+ * est allumé, `radarAt` : la machine (x, z), `sweep` : rayon de l'onde qui balaie (m).
+ */
+export interface WorkUniforms {
+  work: { value: number };
+  workMap: { value: THREE.Texture };
+  reach: { value: number };
+  radar: { value: number };
+  radarAt: { value: THREE.Vector2 };
+  sweep: { value: number };
+}
+
+export function workUniforms(): WorkUniforms {
+  const none = new THREE.DataTexture(new Uint8Array([255, 0]), 1, 1, THREE.RGFormat);
+  none.unpackAlignment = 1;
+  none.needsUpdate = true;
+  return { work: { value: 0 }, workMap: { value: none }, reach: { value: 0 }, radar: { value: 0 }, radarAt: { value: new THREE.Vector2() }, sweep: { value: 0 } };
+}
+
+/** Les couleurs du radar : la neige qui manque (bleu), le plat, et la neige en trop (orange puis rouge) ; en m. */
+export const RADAR: [height: number, color: [number, number, number]][] = [
+  [-0.6, [22, 48, 160]],
+  [-0.25, [38, 118, 226]],
+  [-0.08, [140, 196, 250]],
+  [0, [226, 233, 238]],
+  [0.1, [250, 214, 130]],
+  [0.5, [250, 146, 30]],
+  [1.2, [220, 50, 25]],
+  [2.4, [122, 10, 36]],
+];
+
+/** La couleur du radar pour une hauteur (m), de 0 à 255. */
+export function radarColor(d: number): [number, number, number] {
+  let i = 1;
+  while (i < RADAR.length - 1 && d > RADAR[i][0]) i++;
+  const [[a, p], [b, q]] = [RADAR[i - 1], RADAR[i]];
+  const t = Math.max(0, Math.min(1, (d - a) / (b - a)));
+  return [0, 1, 2].map((k) => Math.round(p[k] + (q[k] - p[k]) * t)) as [number, number, number];
+}
+
+/** La même échelle de couleurs, pour la carte graphique (couleurs en lumière linéaire). */
+const radarGlsl = (): string => {
+  const col = ([r, g, b]: [number, number, number]) => {
+    const c = new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
+    return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
+  };
+  const steps = RADAR.slice(1).map(([h, c], i) => `c = mix(c, ${col(c)}, clamp((d - (${RADAR[i][0].toFixed(3)})) / ${(h - RADAR[i][0]).toFixed(3)}, 0.0, 1.0));`);
+  return `vec3 radarColor(float d) { vec3 c = ${col(RADAR[0][1])}; ${steps.join(' ')} return c; }`;
+};
+
+/**
  * La matière du relief : l'image du sol naturel (map), et par-dessus la neige damée des pistes, au
  * bord net (edges : distance au bord en mètres) : rainures fines du dameur et passages qui suivent
  * la piste. De près, le grain de la neige accroche la lumière et brille.
+ *
+ * En mode damage (`work`), les pistes sont celles d'une fin de journée, hachées par les skieurs, sauf
+ * là où la dameuse est passée. `layer` : la neige à travailler elle-même (voir packMesh.ts), qui dit
+ * en chaque point son état et sa place dans le passage de la machine.
  */
-export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World): THREE.MeshLambertMaterial {
+export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World, work: WorkUniforms = workUniforms(), layer = false): THREE.MeshLambertMaterial {
   const mat = new THREE.MeshLambertMaterial({ map });
-  mat.addEventListener('dispose', () => edges.dispose());
+  if (layer) {
+    mat.defines = { WORK_LAYER: '' };
+    Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  } else mat.addEventListener('dispose', () => edges.dispose());
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       detailMap: { value: snowDetail() },
       edgeMap: { value: edges },
       sunDir: { value: SUN_DIR },
       grid: { value: new THREE.Vector3(1 / w.cols, 1 / w.rows, w.cell) },
+      ...work,
     });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSnowPos;\nvarying vec3 vSnowNormal;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSnowPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvSnowNormal = normalize(mat3(modelMatrix) * objectNormal);');
+      .replace('#include <common>', `#include <common>
+        varying vec3 vSnowPos;
+        varying vec3 vSnowNormal;
+        #ifdef WORK_LAYER
+          // État (damée, tassée), place en travers et en long du passage (m), et neige en trop (m).
+          attribute vec4 lay;
+          attribute float over;
+          varying highp vec4 vLay;
+          varying float vOver;
+        #endif`)
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSnowPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvSnowNormal = normalize(mat3(modelMatrix) * objectNormal);\n#ifdef WORK_LAYER\nvLay = lay;\nvOver = over;\n#endif');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -84,8 +154,19 @@ export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World)
         uniform vec3 grid;
         varying vec3 vSnowPos;
         varying vec3 vSnowNormal;
+        uniform float work;
+        uniform sampler2D workMap;
+        uniform float reach;
+        uniform float radar;
+        uniform vec2 radarAt;
+        uniform float sweep;
+        #ifdef WORK_LAYER
+          varying highp vec4 vLay;
+          varying float vOver;
+        #endif
         vec2 snowTilt = vec2(0.0);
-        float snowGlint = 0.0;`,
+        float snowGlint = 0.0;
+        ${radarGlsl()}`,
       )
       .replace(
         '#include <map_fragment>',
@@ -103,6 +184,19 @@ export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World)
           float rim = d + (mid.r - 0.5) * 0.7;
           float soft = max(0.12, fwidth(d) * 0.75);
           float groomed = smoothstep(-soft, soft, rim);
+          // Mode damage : ce que la dameuse a déjà fait, et là où le relief s'ouvre.
+          vec2 job = texture2D(workMap, vMapUv).rg;
+          #ifdef WORK_LAYER
+            groomed = 1.0;
+            float fresh = vLay.x;
+            float pressed = vLay.y * (1.0 - vLay.x);
+          #else
+            if (work > 0.5 && job.g > 0.5 && dist < reach) discard;
+            float fresh = 1.0;
+            float pressed = 0.0;
+            if (work > 0.5) fresh = smoothstep(0.35, 0.65, job.r);
+          #endif
+          float worn = groomed * (1.0 - fresh);
           float near = 1.0 - smoothstep(90.0, 700.0, dist);
           float close = 1.0 - smoothstep(14.0, 60.0, dist);
           // Hors piste : neige ventée, bleutée dans les creux, qui se lisse au loin.
@@ -125,6 +219,14 @@ export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World)
           vec2 fall = vSnowNormal.xz / max(length(vSnowNormal.xz), 1e-4);
           float far = step(${(EDGE_MAX - 6).toFixed(1)}, d);
           float across = mix(d, dot(vSnowPos.xz, vec2(-fall.y, fall.x)), far);
+          #ifdef WORK_LAYER
+            across = vLay.z;
+            // Vers où croît la place en travers : c'est la direction des rainures.
+            vec3 px = dFdx(vSnowPos);
+            vec3 py = dFdy(vSnowPos);
+            float det = px.x * py.z - py.x * px.z;
+            vec2 lay = vec2(dFdx(across) * py.z - dFdy(across) * px.z, dFdy(across) * px.x - dFdx(across) * py.x) / (abs(det) < 1e-9 ? 1e-9 : det);
+          #endif
           float ridges = 0.0;
           float seen = 0.0;
           float side = 0.5;
@@ -135,6 +237,12 @@ export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World)
             // Là où deux passages se rejoignent, les rainures s'effacent (pas de ronds dans la neige).
             float clean = mix(smoothstep(0.55, 0.9, length(way)), 1.0, far);
             way = mix(way, vec2(-fall.y, fall.x), far);
+            #ifdef WORK_LAYER
+              // Entre deux passages, la place en travers saute d'un bord à l'autre : pas de rainures là.
+              clean = 1.0 - smoothstep(1.3, 2.2, length(lay));
+              way = lay / max(length(lay), 1e-4);
+            #endif
+            clean *= fresh;
             float grain = fwidth(across) / 0.14;
             float sharp = (1.0 - smoothstep(0.18, 0.55, grain)) * clean;
             float phase = across * 6.2832 / 0.14;
@@ -144,20 +252,70 @@ export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World)
             seen = (1.0 - smoothstep(0.15, 0.5, blur)) * (1.0 - smoothstep(60.0, 170.0, dist)) * clean;
             side = smoothstep(-0.04 - blur, 0.04 + blur, sin(lane * 3.14159));
             cordon = 1.0 - smoothstep(0.02, 0.05 + blur, abs(fract(lane + 0.5) - 0.5));
+            #ifdef WORK_LAYER
+              // Le bord d'un passage : un petit cordon ; et chaque passage couche la neige à sa façon.
+              cordon = smoothstep(2.5, 2.72, abs(across)) * step(length(lay), 4.0);
+              side = 0.5;
+              seen = (1.0 - smoothstep(60.0, 170.0, dist)) * fresh;
+            #endif
             snowTilt -= way * cos(phase) * 0.34 * sharp * groomed;
           }
           vec3 flat_ = vec3(0.985, 0.99, 1.0) * (0.965 + g * 0.06);
           flat_ *= 1.0 + ridges * 0.05 + (side - 0.5) * 0.05 * seen - cordon * 0.07 * seen;
           snowTilt += (fine.gb - 0.5) * 0.16 * close * groomed;
+          // Pas encore damée : une neige hachée, grise dans les creux, et les traces des skieurs qui serpentent.
+          if (worn > 0.01) {
+            float chop = mid.r * 0.6 + fine.r * 0.4;
+            float drift = dot(vSnowPos.xz, vec2(-fall.y, fall.x)) + (broad.r - 0.5) * 26.0 + (mid.r - 0.5) * 5.0;
+            float line_ = abs(fract(drift / 1.7) - 0.5) * 2.0;
+            float trace = (1.0 - smoothstep(0.05, 0.16 + fwidth(drift) * 1.5, line_)) * (1.0 - smoothstep(30.0, 140.0, dist)) * step(fwidth(drift), 0.8);
+            vec3 tired = vec3(0.90, 0.93, 0.975) * (0.86 + chop * 0.22) - vec3(0.10, 0.075, 0.045) * trace;
+            #ifdef WORK_LAYER
+              // Un tas de neige de culture : bien blanc, en gros grains. Ou les barrettes des chenilles.
+              vec3 heap = vec3(0.93, 0.96, 1.0) * (0.93 + chop * 0.13);
+              float bars = fract(vLay.w / 0.165);
+              float seenBars = (1.0 - smoothstep(0.25, 0.6, fwidth(vLay.w / 0.165))) * step(length(lay), 1.6);
+              float groove = smoothstep(0.55, 0.7, bars) * (1.0 - smoothstep(0.85, 1.0, bars)) * seenBars;
+              vec3 packed = vec3(0.955, 0.97, 0.995) * (0.94 + chop * 0.08) * (1.0 - groove * 0.2);
+              tired = mix(heap, packed, clamp(pressed / max(worn, 0.01), 0.0, 1.0));
+              worn *= 0.8;
+            #endif
+            flat_ = mix(flat_, tired, worn);
+            snowTilt += ((mid.gb - 0.5) * 0.55 * near + (fine.gb - 0.5) * 0.85 * close) * worn;
+          }
           // À l'ombre, la lumière est diffuse : le grain s'y voit à peine.
           snowTilt *= 0.25 + 0.75 * smoothstep(0.05, 0.4, dot(normalize(vSnowNormal), sunDir));
           diffuseColor.rgb = mix(powder, flat_, groomed);
           // Le petit bourrelet au bord, visible de près seulement.
           float edge = 1.0 - smoothstep(0.0, 0.9 + soft, abs(rim + 0.3));
+          #ifdef WORK_LAYER
+            edge = 0.0;
+          #endif
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.78, 0.84, 0.94), edge * 0.7 * (1.0 - smoothstep(40.0, 220.0, dist)));
           // Versants au soleil un peu dorés, versants à l'ombre plus bleus : le relief se lit de loin.
           float lit = clamp(dot(normalize(vSnowNormal), sunDir) * 1.3 - 0.1, 0.0, 1.0);
           diffuseColor.rgb *= mix(vec3(0.86, 0.935, 1.06), vec3(1.02, 1.0, 0.975), lit);
+          // Le radar : la neige en trop en orange et rouge, celle qui manque en bleu, des courbes tous les
+          // 25 cm, et l'onde qui part de la machine.
+          if (radar > 0.01) {
+            float far_ = distance(vSnowPos.xz, radarAt);
+            float seen_ = radar * (1.0 - smoothstep(reach * 0.8, reach, far_));
+            float extra = 0.0;
+            float lines = 0.0;
+            #ifdef WORK_LAYER
+              extra = vOver;
+              float level = vOver / 0.25;
+              float thin = fwidth(level);
+              lines = (1.0 - smoothstep(0.06, 0.06 + thin * 1.5, abs(fract(level + 0.5) - 0.5))) * (1.0 - smoothstep(0.3, 0.7, thin)) * step(0.18, abs(vOver));
+            #endif
+            vec3 shade = diffuseColor.rgb * 0.35 + 0.62;
+            vec3 tone = radarColor(extra) * shade;
+            tone = mix(tone, tone * 0.45, lines * 0.7);
+            float force = seen_ * (extra == 0.0 ? 0.35 * groomed : mix(0.45, 0.92, smoothstep(0.04, 0.14, abs(extra))));
+            diffuseColor.rgb = mix(diffuseColor.rgb, tone, force);
+            float ring = 1.0 - smoothstep(0.0, 2.2, abs(far_ - sweep));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.62, 0.72), ring * 0.5 * seen_ * (1.0 - sweep / max(reach, 1.0)));
+          }
           // Paillettes : chaque cristal ne brille que sous un certain angle.
           vec2 cell = vSnowPos.xz * 1.35 + floor(cameraPosition.xz * 2.0) * 0.137;
           snowGlint = smoothstep(0.82, 0.98, texture2D(detailMap, cell).a) * (1.0 - smoothstep(3.0, 26.0, dist)) * (1.0 - rock) * lit;

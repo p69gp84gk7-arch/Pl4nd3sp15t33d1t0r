@@ -21,6 +21,8 @@ export interface Project {
   settings?: ViewSettings;
   /** Thème graphique, ombrage, fond de carte (absent avant l'étape 4). */
   style?: StyleSettings;
+  /** Snowparks refaits à la dameuse, dans le jeu (relu par game/parkEdit.ts). */
+  snowparks?: Record<string, unknown>;
 }
 
 export function makeProject(
@@ -28,8 +30,10 @@ export function makeProject(
   data: { features: EditableFeature[]; deletedOsm: string[] },
   settings?: ViewSettings,
   style?: StyleSettings,
+  snowparks?: Record<string, unknown>,
 ): Project {
-  return { format: PROJECT_FORMAT, version: PROJECT_VERSION, stationId, savedAt: Date.now(), ...data, settings, style };
+  const parks = snowparks && Object.keys(snowparks).length ? { snowparks } : {};
+  return { format: PROJECT_FORMAT, version: PROJECT_VERSION, stationId, savedAt: Date.now(), ...data, settings, style, ...parks };
 }
 
 /** Vérifie qu'un fichier ouvert est bien un projet, et le renvoie. */
