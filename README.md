@@ -235,7 +235,8 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
     gauche / droite met les skis **en travers** (plus de points). Pris par le côté, un box arrête.
   - Le jeu les place seul, là où la piste est assez large, loin des canons, pylônes, filets et
     bâtiments. Pour choisir l'endroit : dessiner dans l'Éditeur un **Espace ludique** de type
-    **Snowpark** ; il remplace celui des deux qui est à moins de 700 m.
+    **Snowpark** ; il remplace celui des deux qui est à moins de 700 m. Pour les refaire soi-même :
+    le **damage**, plus bas.
 - **Rembobiner** : on tient le bouton (touche **B** ou **Retour arrière**, bouton **Select** de la
   manette), et la descente repasse à l'envers, de plus en plus vite, jusqu'à 20 secondes ; on
   relâche, et l'on repart de là, au ralenti la première seconde. Un petit appui revient d'environ
@@ -316,9 +317,10 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
 
-Le menu du jeu a cinq onglets (le dernier, **Réglages**, est celui du menu pause) :
+Le menu du jeu a six onglets (le dernier, **Réglages**, est celui du menu pause) :
 
 - **Départs** : la liste des départs ci-dessus.
+- **Damage** : prendre la dameuse (voir plus bas), et ce qui est déjà fait cette nuit.
 - **Défis** : une descente chronométrée par piste nommée (assez longue), du haut jusqu'au
   bas de la piste. Une banderole rouge marque l'arrivée, le chrono part au premier mouvement.
   Médailles d'**or**, d'**argent** et de **bronze** selon le temps (calculé d'après la longueur
@@ -336,6 +338,48 @@ Le menu du jeu a cinq onglets (le dernier, **Réglages**, est celui du menu paus
 À la fin d'une descente (quand on prend une remontée), un petit bilan s'affiche : distance,
 temps, vitesse maximale, points de figures. La tenue et la progression sont gardées dans l'appareil (une
 progression par domaine).
+
+### Damage : la dameuse à treuil
+
+L'onglet **Damage** du menu met au volant d'une grande dameuse à treuil de 520 ch (sans marque ni
+logo, dessinée d'après les cotes de la vraie machine : lame, fraise, chenilles, treuil tournant).
+Elle part **du haut du Baby** ; on peut aussi l'emmener en haut d'une autre remontée. Le carburant
+n'est pas compté.
+
+- **Les tas des canons** : chaque canon au bord d'une piste a laissé un tas de neige (un ventilateur
+  plus qu'une perche). La **lame** le pousse et l'étale ; pleine (14 m³), elle déborde en cordons sur
+  les côtés. La neige n'est ni créée ni perdue. Le tas est « étalé » quand il en reste moins de 45 cm.
+- **Les creux** : les skieurs ont creusé les pistes par endroits. La neige des tas sert à les combler.
+- **La fraise** : baissée, en marche avant, elle laisse la neige damée en fines rainures. Le haut de
+  l'écran dit quelle part de la piste est faite, et le petit plan la colorie.
+- **Le treuil** : sans lui, la machine patine au-delà de 50 % de pente environ, bien avant si la lame
+  est pleine. Machine arrêtée à moins de 30 m d'un **poteau orange**, on accroche le câble (1 000 m) :
+  elle tient, descend et remonte les pistes les plus raides.
+- **Le radar** : la neige en trop en orange puis en rouge, les creux en bleu, le plat en blanc, avec
+  une ligne tous les 25 cm. Des étiquettes donnent le volume de chaque tas et de chaque creux, la
+  légende la hauteur juste devant la lame et ce qui reste à faire.
+- **Les outils du snowpark** (seulement dans la zone d'un snowpark ; la vue monte) :
+  - **casser une bosse** : elle redevient un tas de neige, à étaler ou à réutiliser ;
+  - **former une bosse** S, M ou L : la préforme se place devant la lame (verte si la place convient,
+    rouge sinon, avec la raison). On y pousse la neige demandée ; la machine reculée, la bosse se
+    forme seule. Une réserve de neige attend en haut de chaque snowpark ;
+  - **déplacer un box** : on le prend, on le conduit, on le pose.
+- **De retour à ski**, les tas et les creux n'existent plus et les pistes sont damées. Les snowparks,
+  eux, restent comme on les a refaits. Ils sont enregistrés **avec le plan**, donc aussi dans le
+  tableur (sans accès à l'Éditeur : dans l'appareil seulement). « Remettre les snowparks d'origine »
+  annule tout. Le damage des pistes, lui, dure jusqu'à la fermeture de la page, ou jusqu'à
+  « Nouvelle nuit ».
+- **Commandes** :
+  - clavier et souris : flèches ou **ZQSD** pour conduire (elle pivote sur place), **Espace** pour la
+    lame, **Page haut / bas**, **U / J** ou la molette pour sa hauteur, **F** pour la fraise, **T**
+    pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
+    **Entrée** pour poser. La souris tenue sur l'image tourne la vue ; **C** change de caméra
+    (cabine comprise), **R** ramène au départ ;
+  - tablette et téléphone : **Gauche / Droite** à gauche, **Avancer / Reculer** et **Lame + / −** à
+    droite, les outils au milieu ; un doigt sur l'image tourne la vue ;
+  - manette : stick gauche et gâchettes pour conduire, croix pour la hauteur de la lame, **A** lame
+    ou poser, **X** fraise, **Y** treuil, **LB** radar, **RB** snowpark, **B** caméra, stick droit
+    pour la vue, **Start** pour la pause.
 
 ## Éditeur : pistes retirées du plan et ski de randonnée
 
@@ -1138,6 +1182,13 @@ src/
     airPoses.ts      les poses des figures de freestyle, à skis et en snowboard
     liftModels.ts    sièges, cabines, pylônes et gares d'après les vrais modèles
     buildings.ts     les bâtiments (chalets, résidences, Grand Hôtel)
+    park.ts          les snowparks : kicks et box (parkModels.ts : leur dessin)
+    parkEdit.ts      refaire un snowpark : préformes, place libre, enregistrement
+    snowpack.ts      la neige à travailler : tas, creux, volumes, part damée
+    groomer.ts       la dameuse : conduite, adhérence, lame, fraise, treuil et ancrages
+    groomerModel.ts  la dameuse en 3D
+    packMesh.ts      le dessin de la neige travaillée
+    groomMode.ts     le mode damage : commandes, radar, outils du snowpark, caméra
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage
   editor/            l'éditeur
     store.ts         liste des objets, annuler / rétablir, mise à jour OSM

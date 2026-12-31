@@ -140,6 +140,13 @@ import {
   ListOrdered,
   Copy,
   Keyboard,
+  Shovel,
+  Tractor,
+  Cable,
+  Radar,
+  Fan,
+  Hammer,
+  Package,
 } from 'lucide';
 
 type IconNode = [tag: string, attrs: Record<string, string | number | undefined>][];
@@ -323,6 +330,13 @@ const ICONS = {
   triangle: Triangle,
   circle: Circle,
   'list-ordered': ListOrdered,
+  shovel: Shovel,
+  tractor: Tractor,
+  cable: Cable,
+  radar: Radar,
+  fan: Fan,
+  hammer: Hammer,
+  package: Package,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

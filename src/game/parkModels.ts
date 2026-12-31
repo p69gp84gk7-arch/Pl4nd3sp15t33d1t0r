@@ -17,38 +17,54 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 export function buildParkModels(w: World, step: number): THREE.Group {
   const group = new THREE.Group();
   const solid: THREE.BufferGeometry[] = [];
+  // Les portiques à part : ils sont repliés pendant le damage.
+  const gates = new THREE.Group();
+  const masts: THREE.BufferGeometry[] = [];
+  gates.name = 'gates';
   const ground = (x: number, y: number) => meshHeight(w, x, y, step);
   for (const p of w.parks) {
     let n = 0;
-    for (const m of p.modules) {
-      const snow = new THREE.Mesh(snowShape(m, ground), new THREE.MeshLambertMaterial({ map: snowPaint(m) }));
-      snow.castShadow = snow.receiveShadow = true;
-      group.add(snow);
-      if (m.type === 'kick') {
-        group.add(sizeBoard(m, ground, solid));
-        // Un fanion de chaque côté de la lèvre : on la voit de loin.
-        for (const side of [-1, 1]) solid.push(...flag(...placed(m, m.ramp - 0.2, side * (m.half + bank(m.lip) + 0.5)), m.dir, ground, SIZE_COLORS[m.size]));
-      } else {
-        const color = BOX_COLORS[n++ % BOX_COLORS.length];
-        const top = new THREE.Mesh(boxSheet(m), new THREE.MeshStandardMaterial({ map: sheetPaint(color, p.name, m.len), roughness: 0.32, metalness: 0 }));
-        top.castShadow = top.receiveShadow = true;
-        group.add(top);
-        solid.push(...boxFrame(m, ground, color));
-      }
-    }
-    group.add(gate(p, ground, solid));
+    for (const m of p.modules) group.add(...moduleModel(m, p.name, m.type === 'box' ? n++ : 0, ground, solid));
+    gates.add(gate(p, ground, masts));
   }
-  if (solid.length) {
-    const flat = solid.map((g) => {
-      const out = g.index ? g.toNonIndexed() : g;
-      out.deleteAttribute('uv');
-      return out;
-    });
-    const mesh = new THREE.Mesh(mergeGeometries(flat)!, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide }));
-    mesh.castShadow = mesh.receiveShadow = true;
-    group.add(mesh);
-  }
+  if (solid.length) group.add(solidMesh(solid));
+  if (masts.length) gates.add(solidMesh(masts));
+  group.add(gates);
   return group;
+}
+
+/** Tout ce qui est en couleurs unies (fanions, tubes, mâts), réuni en une seule forme. */
+function solidMesh(solid: THREE.BufferGeometry[]): THREE.Mesh {
+  const flat = solid.map((g) => {
+    const out = g.index ? g.toNonIndexed() : g;
+    out.deleteAttribute('uv');
+    return out;
+  });
+  const mesh = new THREE.Mesh(mergeGeometries(flat)!, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide }));
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Un module et ce qui l'accompagne ; ses pièces unies vont dans `solid`. */
+function moduleModel(m: ParkModule, park: string, n: number, ground: (x: number, y: number) => number, solid: THREE.BufferGeometry[]): THREE.Object3D[] {
+  const snow = new THREE.Mesh(snowShape(m, ground), new THREE.MeshLambertMaterial({ map: snowPaint(m) }));
+  snow.castShadow = snow.receiveShadow = true;
+  if (m.type === 'kick') {
+    // Un fanion de chaque côté de la lèvre : on la voit de loin.
+    for (const side of [-1, 1]) solid.push(...flag(...placed(m, m.ramp - 0.2, side * (m.half + bank(m.lip) + 0.5)), m.dir, ground, SIZE_COLORS[m.size]));
+    return [snow, sizeBoard(m, ground, solid)];
+  }
+  const color = BOX_COLORS[n % BOX_COLORS.length];
+  const top = new THREE.Mesh(boxSheet(m), new THREE.MeshStandardMaterial({ map: sheetPaint(color, park, m.len), roughness: 0.32, metalness: 0 }));
+  top.castShadow = top.receiveShadow = true;
+  solid.push(...boxFrame(m, ground, color));
+  return [snow, top];
+}
+
+/** Un box seul : celui que la dameuse déplace. */
+export function boxModel(m: Box, park: string, ground: (x: number, y: number) => number): THREE.Group {
+  const solid: THREE.BufferGeometry[] = [];
+  return new THREE.Group().add(...moduleModel(m, park, 0, ground, solid), solidMesh(solid));
 }
 
 /** Une bande de surface entre des rangées de points (chacune de gauche à droite). */
@@ -80,8 +96,11 @@ function strip(rows: { p: THREE.Vector3; uv: [number, number] }[][]): THREE.Buff
 const reach = (m: ParkModule) => m.half + bank(m.type === 'kick' ? m.lip : m.height);
 const snowLength = (m: ParkModule) => (m.type === 'kick' ? moduleLength(m) : m.ramp);
 
-/** La neige d'un module : rampe, marche nette sous la lèvre, table et réception, talus sur les côtés. */
-function snowShape(m: ParkModule, ground: (x: number, y: number) => number): THREE.BufferGeometry {
+/**
+ * La neige d'un module : rampe, marche nette sous la lèvre, table et réception, talus sur les côtés.
+ * `grow` (0 à 1) : une bosse qui sort de terre.
+ */
+export function snowShape(m: ParkModule, ground: (x: number, y: number) => number, grow = 1): THREE.BufferGeometry {
   const total = snowLength(m);
   const wide = reach(m);
   const height = (u: number) => (m.type === 'kick' ? kickProfile(m, u) : moduleSnow(m, u, 0));
@@ -95,7 +114,7 @@ function snowShape(m: ParkModule, ground: (x: number, y: number) => number): THR
       const [x, y] = placed(m, u, v);
       // Le pied des talus et les deux bouts s'enfoncent un peu : aucune fente avec la piste.
       const rim = i === 0 || i === across.length - 1 || u <= 0 || (m.type === 'kick' && u >= total);
-      return { p: V(x, ground(x, y) + moduleSnow(m, from, v) - (rim ? 0.12 : -0.015), -y), uv: [(v + wide) / (2 * wide), u / total] as [number, number] };
+      return { p: V(x, ground(x, y) + moduleSnow(m, from, v) * grow - (rim ? 0.12 : -0.015), -y), uv: [(v + wide) / (2 * wide), u / total] as [number, number] };
     });
   };
   const ticks = (a: number, b: number, d: number) => {
@@ -125,7 +144,7 @@ function canvasTexture(wd: number, ht: number, draw: (c: CanvasRenderingContext2
 }
 
 /** La neige d'un module vue de dessus : damée à la main, avec les traits bleus de repère. */
-function snowPaint(m: ParkModule): THREE.Texture {
+export function snowPaint(m: ParkModule): THREE.Texture {
   const total = snowLength(m);
   const wide = reach(m);
   const [W, H] = [256, Math.min(1024, Math.max(128, Math.round(total * 32)))];

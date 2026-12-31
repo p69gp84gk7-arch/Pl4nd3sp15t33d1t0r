@@ -46,6 +46,8 @@ export interface Box {
   /** Altitude du dessus aux deux bouts (m). */
   z0: number;
   z1: number;
+  /** Son modèle (numéro dans BOXES). */
+  style?: number;
 }
 
 export type ParkModule = Kick | Box;
@@ -57,8 +59,10 @@ export interface Park {
   path: [number, number][];
   /** Demi-largeur du couloir du snowpark (m). */
   half: number;
-  /** Rectangle qui contient tout, avec une marge : ouest, sud, est, nord. */
+  /** Rectangle qui contient tout, avec une marge : ouest, sud, est, nord (voir setModules). */
   box: [number, number, number, number];
+  /** Les pistes de sa zone dessinée (numéros), quand elle lui est réservée. */
+  zone?: Set<number>;
 }
 
 /** La marche nette sous la lèvre d'un kick (m) : c'est là qu'on quitte la neige. */
@@ -134,6 +138,15 @@ export interface Rail {
   /** Altitude du dessus et pente dans le sens de la descente. */
   z: number;
   slope: number;
+}
+
+/** Change les modules d'un snowpark, et le rectangle qui les contient : la glisse ne regarde que là. */
+export function setModules(p: Park, modules: ParkModule[]): void {
+  p.modules = modules;
+  const pts = [...p.path, ...modules.flatMap((m) => [placed(m, 0, 0), placed(m, moduleLength(m), 0)])];
+  const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
+  const m = p.half + 14;
+  p.box = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m];
 }
 
 const inPark = (p: Park, x: number, y: number) => x > p.box[0] && x < p.box[2] && y > p.box[1] && y < p.box[3];
@@ -251,7 +264,7 @@ export class ParkGround {
 export const SLOW = 0.0085;
 
 /** Distance (m) d'un point à une ligne. */
-function pathDistance(path: [number, number][], x: number, y: number): number {
+export function pathDistance(path: [number, number][], x: number, y: number): number {
   let best = Infinity;
   for (let i = 1; i < path.length; i++) {
     const [ax, ay] = path[i - 1];
@@ -334,6 +347,7 @@ export interface ParkLine {
   name: string;
   path: [number, number][];
   free: [left: number, right: number][];
+  zone?: Set<number>;
 }
 
 /** Pas entre deux points de l'axe (m), longueur la plus grande, et largeur libre au moins (de chaque côté). */
@@ -459,12 +473,12 @@ function bestPath(w: World, site: ParkSite, base: (x: number, y: number) => numb
 }
 
 /** Les tailles de kick : rampe, lèvre et demi-largeur (m). */
-const SIZES: Record<Kick['size'], { ramp: number; lip: number; half: number }> = {
+export const SIZES: Record<Kick['size'], { ramp: number; lip: number; half: number }> = {
   S: { ramp: 5, lip: 0.85, half: 2.1 },
   M: { ramp: 7, lip: 1.5, half: 2.6 },
   L: { ramp: 9, lip: 2.2, half: 3.1 },
 };
-const BOXES: Pick<Box, 'len' | 'height' | 'arch' | 'ramp'>[] = [
+export const BOXES: Pick<Box, 'len' | 'height' | 'arch' | 'ramp'>[] = [
   { len: 8, height: 0.38, arch: 0, ramp: 2.6 },
   { len: 9, height: 0.32, arch: 0.42, ramp: 2.4 },
   { len: 11, height: 0.45, arch: 0, ramp: 3 },
@@ -482,6 +496,64 @@ export function flight(k: Pick<Kick, 'ramp' | 'lip'>, v: number, slope: number):
   return (vx * (b + Math.sqrt(b * b + 2 * G * drop))) / G;
 }
 
+/** Où poser un module : le bas de sa rampe, et sa direction. */
+export interface Place {
+  x: number;
+  y: number;
+  dir: number;
+}
+
+type Base = (x: number, y: number) => number;
+
+/** Vitesse d'un skieur qui descend l'axe tout droit depuis le départ, sans pousser, en chaque point (m/s). */
+function paces(path: [number, number][], base: Base): number[] {
+  const speeds: number[] = [2];
+  for (let i = 1; i < path.length; i++) {
+    const long = Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]) || 1;
+    const fall = (base(...path[i - 1]) - base(...path[i])) / long;
+    const k = 1 / Math.hypot(1, fall);
+    const v = speeds[i - 1];
+    speeds.push(Math.sqrt(Math.max(4, v * v + (2 * (G * k * (fall - SKI.mu.piste) - (SKI.drag.piste + SLOW) * v * v) * long) / k)));
+  }
+  return speeds;
+}
+
+/** La même vitesse, au point de l'axe le plus proche. */
+export function paceAt(path: [number, number][], base: Base, x: number, y: number): number {
+  let [best, near] = [0, Infinity];
+  path.forEach((p, i) => {
+    const d = Math.hypot(p[0] - x, p[1] - y);
+    if (d < near) [best, near] = [i, d];
+  });
+  return paces(path, base)[best] ?? 2;
+}
+
+/** Un kick posé sur le relief : sa table et sa réception s'adaptent à la pente et à l'élan (`pace`, m/s). */
+export function makeKick(p: Place, size: Kick['size'], pace: number, base: Base): Kick {
+  const c = SIZES[size];
+  const [x, y] = placed(p, c.ramp, 0);
+  const [fx, fy] = placed(p, c.ramp + 24, 0);
+  const slope = clamp((base(x, y) - base(fx, fy)) / 24, 0.05, 0.6);
+  // À l'allure normale (les modules d'avant ont pris un peu d'élan), on dépasse la table et on se
+  // reçoit dans la pente ; avec un saut bien armé, plus bas dans la réception.
+  const table = clamp(flight(c, pace * 0.9, slope) * 0.68, 2.5, 14);
+  return { type: 'kick', size, x: p.x, y: p.y, dir: p.dir, ...c, table, land: Math.max(4, (1.5 * c.lip * KNUCKLE) / LANDING) };
+}
+
+/** Un box posé sur le relief, d'aplomb entre ses deux bouts. */
+export function makeBox(p: Place, style: number, base: Base): Box {
+  const n = ((style % BOXES.length) + BOXES.length) % BOXES.length;
+  const c = BOXES[n];
+  const z = (t: number) => base(...placed(p, c.ramp + c.len * t, 0));
+  let [z0, z1] = [z(0) + c.height, z(1) + c.height];
+  // Une bosse de neige ne doit pas dépasser du caisson.
+  let over = 0;
+  for (let t = 0; t <= 1; t += 0.1) over = Math.max(over, z(t) + c.height * 0.6 - (z0 + (z1 - z0) * t));
+  z0 += over * 0.5;
+  z1 += over;
+  return { type: 'box', x: p.x, y: p.y, dir: p.dir, ...c, half: 0.6, z0, z1, style: n };
+}
+
 /** Demi-largeur du couloir d'un snowpark (m), et décalage le plus grand d'une ligne de modules. */
 const CORRIDOR = 13;
 const SIDE = 7;
@@ -491,7 +563,7 @@ const SIDE = 7;
  * côte si la piste est assez large, sinon les uns après les autres. Chacun garde de la place autour
  * de lui et ne gêne ni l'élan ni la réception des autres.
  */
-export function layPark({ name, path, free }: ParkLine, base: (x: number, y: number) => number): Park | undefined {
+export function layPark({ name, path, free, zone }: ParkLine, base: (x: number, y: number) => number): Park | undefined {
   const total = (path.length - 1) * STEP_PATH;
   const at = (s: number): { x: number; y: number; dir: number } => {
     const i = clamp(Math.floor(s / STEP_PATH), 0, path.length - 2);
@@ -501,44 +573,15 @@ export function layPark({ name, path, free }: ParkLine, base: (x: number, y: num
     const [p, q] = [path[Math.max(0, i - 2)], path[Math.min(path.length - 1, i + 4)]];
     return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, dir: Math.atan2(q[0] - p[0], q[1] - p[1]) };
   };
-  // Vitesse d'un skieur qui descend tout droit depuis le départ, sans pousser.
-  const speeds: number[] = [2];
-  for (let i = 1; i < path.length; i++) {
-    const fall = (base(...path[i - 1]) - base(...path[i])) / STEP_PATH;
-    const k = 1 / Math.hypot(1, fall);
-    const v = speeds[i - 1];
-    speeds.push(Math.sqrt(Math.max(4, v * v + (2 * (G * k * (fall - SKI.mu.piste) - (SKI.drag.piste + SLOW) * v * v) * STEP_PATH) / k)));
-  }
+  const speeds = paces(path, base);
   const modules: ParkModule[] = [];
   const shift = (s: number, o: number) => {
     const p = at(s);
     const [x, y] = placed(p, 0, o);
     return { x, y, dir: p.dir };
   };
-  const kick = (s: number, size: Kick['size'], o: number): Kick => {
-    const p = shift(s, o);
-    const c = SIZES[size];
-    const [x, y] = placed(p, c.ramp, 0);
-    const [fx, fy] = placed(p, c.ramp + 24, 0);
-    const slope = clamp((base(x, y) - base(fx, fy)) / 24, 0.05, 0.6);
-    const v = speeds[Math.min(speeds.length - 1, Math.round(s / STEP_PATH))];
-    // À l'allure normale (les modules d'avant ont pris un peu d'élan), on dépasse la table et on se
-    // reçoit dans la pente ; avec un saut bien armé, plus bas dans la réception.
-    const table = clamp(flight(c, v * 0.9, slope) * 0.68, 2.5, 14);
-    return { type: 'kick', size, ...p, ...c, table, land: Math.max(4, (1.5 * c.lip * KNUCKLE) / LANDING) };
-  };
-  const box = (s: number, n: number, o: number): Box => {
-    const p = shift(s, o);
-    const c = BOXES[n % BOXES.length];
-    const z = (t: number) => base(...placed(p, c.ramp + c.len * t, 0));
-    let [z0, z1] = [z(0) + c.height, z(1) + c.height];
-    // Une bosse de neige ne doit pas dépasser du caisson.
-    let over = 0;
-    for (let t = 0; t <= 1; t += 0.1) over = Math.max(over, z(t) + c.height * 0.6 - (z0 + (z1 - z0) * t));
-    z0 += over * 0.5;
-    z1 += over;
-    return { type: 'box', ...p, ...c, half: 0.6, z0, z1 };
-  };
+  const kick = (s: number, size: Kick['size'], o: number) => makeKick(shift(s, o), size, speeds[Math.min(speeds.length - 1, Math.round(s / STEP_PATH))], base);
+  const box = (s: number, n: number, o: number) => makeBox(shift(s, o), n, base);
   // Place libre, au plus étroit, entre deux points de l'axe.
   const roomAt = (from: number, to: number): [number, number] => {
     let [l, r] = [Infinity, Infinity];
@@ -582,11 +625,9 @@ export function layPark({ name, path, free }: ParkLine, base: (x: number, y: num
     s += m ? moduleLength(m) + 24 : STEP_PATH;
   }
   if (!modules.length) return undefined;
-  const half = CORRIDOR;
-  const xs = path.map((p) => p[0]);
-  const ys = path.map((p) => p[1]);
-  const m = half + 14;
-  return { name, modules, path, half, box: [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m] };
+  const park: Park = { name, modules, path, half: CORRIDOR, box: [0, 0, 0, 0], ...(zone ? { zone } : {}) };
+  setModules(park, modules);
+  return park;
 }
 
 
@@ -599,7 +640,7 @@ export function traceParks(w: World, base: (x: number, y: number) => number): Pa
     const line = bestPath(w, site, base);
     if (!line) return [];
     if (site.open) groomCorridor(w, line.path, CORRIDOR, Math.min(...site.ids));
-    return [{ name: site.name, path: line.path, free: line.free }];
+    return [{ name: site.name, path: line.path, free: line.free, ...(site.open ? { zone: site.ids } : {}) }];
   });
 }
 

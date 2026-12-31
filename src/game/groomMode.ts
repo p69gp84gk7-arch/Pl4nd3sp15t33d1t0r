@@ -1,0 +1,1295 @@
+/**
+ * Le mode « Damage » : au volant de la dameuse à treuil. On étale les tas des canons, on comble les
+ * creux, on fraise les pistes, et on refait les snowparks.
+ *
+ * Ce fichier relie les calculs (groomer.ts, snowpack.ts, parkEdit.ts) aux commandes, au dessin et à
+ * l'écran ; l'onglet Jeu (gameView.ts) lui prête sa scène, sa caméra et ses messages.
+ */
+import * as THREE from 'three';
+import { el } from '../ui/dom';
+import { icon, type IconName } from '../ui/glyphs';
+import type { RoundIndex } from './collide';
+import type { SnowSpray } from './effects';
+import { anchorsOf, drive, holds, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
+import { GroomerModel } from './groomerModel';
+import { painted } from './liftModels';
+import { PackMesh, refreshWork, workTexture } from './packMesh';
+import { local, moduleSnow, placed, setModules, type Box, type Kick, type Park, type ParkGround, type ParkModule } from './park';
+import { inFront, moduleVolume, nearestModule, onZone, preform, whyNot, zoneAt, type Plan, type Preform } from './parkEdit';
+import { gatePosts, snowPaint, snowShape } from './parkModels';
+import type { FenceSegment } from './planDetails';
+import { meshHeight, pisteColor, pisteLabel } from './scene';
+import type { CameraId } from './settings';
+import { reflect } from './sky';
+import { RADAR, radarColor, type WorkUniforms } from './snow';
+import { FILLED, GroomMap, hollowsOf, layHollow, layPile, pilesOf, SnowPack, SPREAD, type Hollow, type Pile } from './snowpack';
+import { buildingAt, cellIndex, FOREST, heightAt, inRing, outsideRing, PISTE, pisteAt, trueAltitude, type World } from './world';
+
+/** Ce que l'onglet Jeu prête au mode damage. */
+export interface GroomHost {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  spray: SnowSpray;
+  work: WorkUniforms;
+  env(): THREE.Texture | undefined;
+  /** Pas du relief dessiné près de la caméra (cases), et matière de la neige à travailler. */
+  step(): number;
+  layer(): THREE.Material;
+  parks(): ParkGround;
+  posts(): RoundIndex;
+  trunks(): RoundIndex;
+  fences(): FenceSegment[];
+  cameraId(): CameraId;
+  toast(msg: string, big?: boolean): void;
+  /** Les snowparks ont changé : les redessiner et, si `save`, les enregistrer. */
+  parksChanged(save: boolean): void;
+  /** Un geste vient de changer l'état des boutons (pour les écrans tactiles). */
+  touch(): boolean;
+}
+
+/** Où chaque caméra se place : derrière la machine et au-dessus (m). */
+const CAMS: Record<CameraId, { label: string; back: number; up: number }> = {
+  near: { label: 'Proche', back: 11.5, up: 5 },
+  normal: { label: 'Normale', back: 16, up: 7.5 },
+  far: { label: 'Éloignée', back: 30, up: 17 },
+  head: { label: 'Cabine', back: 0, up: 0 },
+  side: { label: 'De côté', back: 13, up: 3.6 },
+};
+
+const PARK_CAM = { label: '', back: 15, up: 17 };
+
+/** Les tas et les creux sont posés pour de vrai quand la machine en approche (m). */
+const LAY = 260;
+/** Rayon des ronds qui font le tour de la machine, et leur place le long d'elle (m). */
+const ROUND = 1.95;
+const ROUNDS = [3.1, 1, -1, -2.9];
+
+const KEYS = {
+  left: ['ArrowLeft', 'KeyA', 'KeyQ'],
+  right: ['ArrowRight', 'KeyD'],
+  go: ['ArrowUp', 'KeyW', 'KeyZ'],
+  back: ['ArrowDown', 'KeyS'],
+  up: ['PageUp', 'KeyU'],
+  down: ['PageDown', 'KeyJ'],
+};
+type Hold = keyof typeof KEYS;
+
+/** Une nuit de damage : tout ce qui a été fait à la neige. */
+interface Night {
+  key: string;
+  w: World;
+  pack: SnowPack;
+  map: GroomMap;
+  piles: Pile[];
+  hollows: Hollow[];
+  /** Pistes déjà félicitées. */
+  told: Set<number>;
+}
+
+/** Une bosse en construction : la préforme, puis la bosse qui sort de terre (`t` : 0 à 1). */
+interface Build {
+  p: Preform;
+  mesh: THREE.Group;
+  t: number;
+  snow?: THREE.Mesh;
+  /** Neige apportée (m³). */
+  have: number;
+}
+
+const num = (v: number, digits = 0) => v.toFixed(digits).replace('.', ',').replace(/^-/, '−');
+const signed = (v: number, digits = 0) => (v > 0 ? '+' : '') + num(v, digits);
+/** Une hauteur, en cm sous un mètre, en m au-delà. */
+const tall = (v: number) => (Math.abs(v) < 0.995 ? `${signed(Math.round(v * 100))} cm` : `${signed(v, 1)} m`);
+
+export class GroomMode {
+  active = false;
+  s?: Groomer;
+  /** Au volant : la barre d'outils, les étiquettes, et les boutons tactiles. */
+  readonly root = el('div', { class: 'groom', hidden: '' });
+  private w?: World;
+  private night?: Night;
+  private anchors: Anchor[] = [];
+  private anchorsFor?: World;
+  private model?: GroomerModel;
+  private mesh?: PackMesh;
+  private tex?: THREE.DataTexture;
+  private posts3d?: THREE.InstancedMesh;
+  private rope = new Rope();
+  /** Les mâts des portiques des snowparks, repliés la nuit : ils n'arrêtent pas la machine. */
+  private gates: [number, number][] = [];
+  /** Depuis combien de temps les chenilles patinent (s). */
+  private slipped = 0;
+  private keys = new Set<string>();
+  private held: Partial<Record<Hold, boolean>> = {};
+  private wheel = 0;
+  private radar = false;
+  private glowing = 0;
+  private clock = 0;
+  private slow = 0;
+  private far = [Infinity, Infinity];
+  private warned = -10;
+  private start?: { x: number; y: number; heading?: number; label: string };
+
+  // Snowpark.
+  private tools = false;
+  private park?: Park;
+  private plan?: Plan;
+  /** Le box pris, et là où il était. */
+  private taken?: { box: Box; park: Park };
+  private ghost?: { m: ParkModule; mesh: THREE.Group; why: string };
+  private ghostAge = 1;
+  private build?: Build;
+
+  // Caméra : un doigt (ou la souris) la fait tourner autour de la machine.
+  private camPos = new THREE.Vector3();
+  private camHeading = 0;
+  private look = { yaw: 0, lift: 0, held: false, rest: 0 };
+
+  private bar = el('div', { class: 'groom-bar', role: 'toolbar', 'aria-label': 'Outils de la dameuse' });
+  private buttons: Record<'blade' | 'tiller' | 'rope' | 'radar' | 'park', { b: HTMLButtonElement; sub: HTMLElement }>;
+  private gauge = el('i');
+  private hint = el('div', { class: 'groom-hint', hidden: '' });
+  private panel = el('div', { class: 'groom-panel', hidden: '' });
+  private panelKey = '';
+  private legend = el('div', { class: 'groom-legend', hidden: '' });
+  private ahead = el('b', {}, '');
+  private left = el('span', { class: 'groom-left' }, '');
+  private labels = el('div', { class: 'groom-labels', 'aria-hidden': 'true' });
+  private pool: HTMLElement[] = [];
+  readonly pads = el('div', { class: 'game-pads groom-pads' });
+  /** Ce qui est damé, sur le petit plan. */
+  private mapLayer?: HTMLCanvasElement;
+
+  constructor(private host: GroomHost) {
+    const tool = (key: string, glyph: IconName, label: string, run: () => void) => {
+      const sub = el('small', {}, '');
+      const b = el('button', { type: 'button', class: 'groom-tool', title: `${label} (${key})` }, icon(glyph, 22), el('span', {}, label), sub, el('kbd', {}, key)) as HTMLButtonElement;
+      b.addEventListener('click', () => {
+        // Le bouton ne garde pas le clavier : Espace doit rester la lame.
+        b.blur();
+        run();
+      });
+      this.bar.append(b);
+      return { b, sub };
+    };
+    this.buttons = {
+      blade: tool('Espace', 'shovel', 'Lame', () => this.toggleBlade()),
+      tiller: tool('F', 'fan', 'Fraise', () => this.toggleTiller()),
+      rope: tool('T', 'cable', 'Treuil', () => this.toggleRope()),
+      radar: tool('V', 'radar', 'Radar', () => this.toggleRadar()),
+      park: tool('P', 'hammer', 'Snowpark', () => this.toggleTools()),
+    };
+    this.buttons.blade.b.append(el('i', { class: 'groom-load' }, this.gauge));
+    this.legend.append(...legendOf(), el('p', {}, el('span', {}, 'Devant la lame '), this.ahead), el('p', {}, this.left));
+    this.buildPads();
+    this.root.append(this.labels, this.legend, this.hint, el('div', { class: 'groom-low' }, this.panel, this.bar), this.pads);
+  }
+
+  // ---------- Début et fin ----------
+
+  /** Le domaine vient d'être (re)préparé : la nuit en cours continue si les pistes n'ont pas changé. */
+  setWorld(w: World): void {
+    this.w = w;
+    this.ground = this.groundFor(w);
+    this.gates = w.parks.flatMap(gatePosts);
+    this.anchorsFor = undefined;
+    this.dropGhost();
+    this.taken = undefined;
+    this.plan = undefined;
+    this.park = undefined;
+    if (this.night && (this.night.w !== w || this.night.key !== nightKey(w))) this.forget();
+    this.clearView();
+    if (!this.active) return;
+    if (!this.night) this.newNight();
+    this.makeView();
+    if (this.s) this.place(this.s.x, this.s.y, this.s.heading);
+  }
+
+  private forget(): void {
+    this.night = undefined;
+    this.build = undefined;
+  }
+
+  /** Tout ce que le mode a mis dans la scène. */
+  private clearView(): void {
+    this.mesh?.dispose();
+    this.mesh = undefined;
+    this.tex?.dispose();
+    this.tex = undefined;
+    if (this.posts3d) {
+      this.posts3d.removeFromParent();
+      this.posts3d.geometry.dispose();
+      (this.posts3d.material as THREE.Material).dispose();
+      this.posts3d = undefined;
+    }
+    if (this.build) disposeAll(this.build.mesh);
+    this.mapLayer = undefined;
+  }
+
+  private newNight(): void {
+    const w = this.w!;
+    const piles = pilesOf(w);
+    this.night = { key: nightKey(w), w, pack: new SnowPack(), map: new GroomMap(w), piles, hollows: hollowsOf(w, piles), told: new Set() };
+  }
+
+  /** La neige à travailler, sa carte et les ancrages, dans la scène. */
+  private makeView(): void {
+    const [w, n] = [this.w!, this.night!];
+    const { host } = this;
+    if (this.anchorsFor !== w) {
+      this.anchors = anchorsOf(w);
+      this.anchorsFor = w;
+    }
+    if (!this.model) {
+      this.model = new GroomerModel();
+      reflect(this.model.root, host.env());
+    }
+    this.tex = workTexture(n.map);
+    host.work.workMap.value = this.tex;
+    const reach = host.touch() || host.step() > 1 ? 130 : 190;
+    this.mesh = new PackMesh(n.pack, n.piles, w, host.layer(), (x, y) => meshHeight(w, x, y, host.step()), reach);
+    host.work.reach.value = reach - 5;
+    this.posts3d = anchorPosts(this.anchors, (x, y) => meshHeight(w, x, y, host.step()));
+    this.far = [Infinity, Infinity];
+    this.mapLayer = document.createElement('canvas');
+    this.mapLayer.width = w.cols;
+    this.mapLayer.height = w.rows;
+    const ctx = this.mapLayer.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = DONE;
+      for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) if (n.map.data[(r * 2 * n.map.cols + c * 2) * 2]) ctx.fillRect(c, r, 1, 1);
+    }
+    if (this.build) this.build.mesh = this.shapeOf(this.build.p.module);
+    this.show(this.active);
+  }
+
+  private show(on: boolean): void {
+    const { scene, work } = this.host;
+    for (const o of [this.model?.root, this.mesh?.group, this.posts3d, this.rope.mesh, this.build?.mesh]) if (o) on ? scene.add(o) : scene.remove(o);
+    if (this.ghost) on ? scene.add(this.ghost.mesh) : scene.remove(this.ghost.mesh);
+    work.work.value = on ? 1 : 0;
+    if (!on) work.radar.value = this.glowing = 0;
+  }
+
+  /** Au volant, là-haut. */
+  enter(at: { x: number; y: number; heading?: number; label: string }): void {
+    if (!this.w) return;
+    this.start = at;
+    if (!this.active) {
+      this.active = true;
+      if (!this.night) this.newNight();
+      if (!this.mesh) this.makeView();
+      else this.show(true);
+    }
+    this.root.hidden = false;
+    const [x, y, heading] = this.freeSpot(at);
+    this.place(x, y, heading);
+    this.s!.rope = undefined;
+  }
+
+  leave(): void {
+    if (!this.active) return;
+    this.putBack();
+    this.choose(undefined);
+    this.active = false;
+    this.root.hidden = true;
+    this.keys.clear();
+    this.held = {};
+    this.show(false);
+  }
+
+  /** Repart du point de départ. */
+  restart(): void {
+    if (this.start) this.enter(this.start);
+  }
+
+  /** Une nouvelle nuit : les canons ont soufflé, les skieurs ont creusé. */
+  freshNight(): void {
+    if (this.build) this.host.scene.remove(this.build.mesh);
+    this.forget();
+    if (!this.active) return;
+    this.clearView();
+    this.newNight();
+    this.makeView();
+    this.restart();
+  }
+
+  private place(x: number, y: number, heading: number): void {
+    const had = this.s;
+    this.layAround(x, y);
+    this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller });
+    this.camHeading = heading;
+    this.look = { yaw: 0, lift: 0, held: false, rest: 0 };
+    this.model?.update(this.s, 0);
+    this.mesh?.sync(x, y, 999);
+    this.placeCamera(true, 0);
+  }
+
+  /** Une place où poser la machine, près d'un point : à plat, loin des obstacles et des tas. */
+  private freeSpot(at: { x: number; y: number; heading?: number }): [number, number, number] {
+    const w = this.w!;
+    const fall = (x: number, y: number) => Math.atan2(heightAt(w, x - 8, y) - heightAt(w, x + 8, y), heightAt(w, x, y - 8) - heightAt(w, x, y + 8));
+    let best: [number, number, number] | undefined;
+    let least = Infinity;
+    for (let r = 0; r <= 60; r += 4)
+      for (let k = 0; k < Math.max(1, Math.round(r * 1.2)); k++) {
+        const a = (k / Math.max(1, Math.round(r * 1.2))) * 2 * Math.PI;
+        const [x, y] = [at.x + Math.sin(a) * r, at.y + Math.cos(a) * r];
+        const i = cellIndex(w, x, y);
+        if (i < 0 || w.surf[i] === FOREST) continue;
+        const heading = at.heading ?? fall(x, y);
+        const steep = Math.hypot(heightAt(w, x + 8, y) - heightAt(w, x - 8, y), heightAt(w, x, y + 8) - heightAt(w, x, y - 8)) / 16 / w.relief;
+        const pile = this.night!.piles.some((p) => Math.hypot(p.x - x, p.y - y) < p.long + 6);
+        const cost = r + Math.max(0, steep - 0.2) * 200 + (w.surf[i] === PISTE ? 0 : 25) + (pile ? 30 : 0);
+        if (cost >= least || this.touching({ x, y, heading }, 0.8)) continue;
+        [best, least] = [[x, y, heading], cost];
+      }
+    return best ?? [at.x, at.y, at.heading ?? fall(at.x, at.y)];
+  }
+
+  // ---------- Le sol et les obstacles ----------
+
+  /** Tout ce qui porte la machine : le relief dessiné, les bosses, et la neige à travailler. */
+  private ground!: GroomGround;
+  private groundFor(w: World): GroomGround {
+    const m = w.cell * 4;
+    return {
+      height: (x, y) => this.host.parks().over(x, y, meshHeight(w, x, y, this.host.step()), -Infinity) + (this.night?.pack.depth(x, y) ?? 0),
+      surface: (x, y) => {
+        const i = cellIndex(w, x, y);
+        const s = i < 0 ? 0 : w.surf[i];
+        return s === PISTE ? 'piste' : s === FOREST ? 'forest' : 'snow';
+      },
+      inside: (x, y) => x > w.west + m && x < w.west + w.cols * w.cell - m && y < w.north - m && y > w.north - w.rows * w.cell + m,
+      relief: w.relief,
+    };
+  }
+
+  /** Ce que la machine touche ici : de combien la repousser, et quoi. */
+  private touching(s: { x: number; y: number; heading: number }, room = 0): { dx: number; dy: number; what: string } | undefined {
+    const w = this.w!;
+    let [dx, dy, what] = [0, 0, ''];
+    const push = (x: number, y: number, why: string) => {
+      dx += x;
+      dy += y;
+      what ||= why;
+    };
+    for (const a of ROUNDS) {
+      const [x, y] = spot(s, a);
+      const R = ROUND + room;
+      let post = this.host.posts().hit(x, y, R);
+      if (post && this.gates.some(([a, b]) => a === post![0] && b === post![1])) post = undefined;
+      const o = post ?? this.host.trunks().hit(x, y, R - 0.3);
+      if (o) {
+        const d = Math.hypot(x - o[0], y - o[1]) || 1e-3;
+        const out = o[2] + (post ? R : R - 0.3) - d;
+        push(((x - o[0]) / d) * out, ((y - o[1]) / d) * out, post ? 'post' : 'tree');
+      }
+      const house = buildingAt(w, x, y) ?? w.buildings.find((b) => Math.hypot(b.ring[0][0] - x, b.ring[0][1] - y) < 80 && ringDistance(b.ring, x, y) < R);
+      if (house) {
+        const [ox, oy] = outsideRing(house.ring, x, y, 0);
+        const inside = inRing(house.ring, x, y);
+        const d = Math.hypot(x - ox, y - oy) || 1e-3;
+        const k = inside ? -(R + d) / d : (R - d) / d;
+        if (inside || d < R) push((x - ox) * k, (y - oy) * k, 'house');
+      }
+      for (const f of this.host.fences()) {
+        const [px, py] = nearestOn(f.a, f.b, x, y);
+        const d = Math.hypot(x - px, y - py);
+        if (d < R && d > 1e-3) push(((x - px) / d) * (R - d), ((y - py) / d) * (R - d), 'fence');
+      }
+      for (const p of w.parks)
+        for (const m of p.modules) {
+          if (m.type !== 'box' || Math.hypot(m.x - x, m.y - y) > 22) continue;
+          const [u, v] = local(m, x, y);
+          const [cu, cv] = [Math.max(m.ramp, Math.min(m.ramp + m.len, u)), Math.max(-m.half, Math.min(m.half, v))];
+          const d = Math.hypot(u - cu, v - cv);
+          if (d >= R) continue;
+          const [ex, ey] = placed(m, cu + ((u - cu) / (d || 1)) * R, cv + ((d ? v - cv : 1) / (d || 1)) * R);
+          push(ex - x, ey - y, 'box');
+        }
+    }
+    return what ? { dx, dy, what } : undefined;
+  }
+
+  /** Un obstacle arrête la machine, ou la fait glisser le long. */
+  private bump(s: Groomer): void {
+    const t = this.touching(s);
+    if (!t) return;
+    const l = Math.hypot(t.dx, t.dy) || 1;
+    const k = Math.min(l, 0.5) / l;
+    s.x += t.dx * k;
+    s.y += t.dy * k;
+    const into = -(Math.sin(s.heading) * t.dx + Math.cos(s.heading) * t.dy) / l;
+    if (into * s.speed <= 0) return;
+    const hit = Math.abs(s.speed) * Math.abs(into);
+    s.speed *= 1 - Math.min(1, Math.abs(into) * 1.2);
+    s.blocked = true;
+    if (hit > 0.7) this.warn(BUMPS[t.what] ?? 'Obstacle !');
+  }
+
+  /** Un message, sans le répéter à chaque instant. */
+  private warn(msg: string): void {
+    if (this.clock - this.warned < 5) return;
+    this.warned = this.clock;
+    this.host.toast(msg);
+  }
+
+  /** Pose pour de vrai les tas et les creux proches. */
+  private layAround(x: number, y: number): void {
+    const n = this.night!;
+    for (const p of n.piles) if (!p.laid && Math.hypot(p.x - x, p.y - y) < LAY) layPile(n.pack, p);
+    for (const h of n.hollows) if (!h.laid && Math.hypot(h.x - x, h.y - y) < LAY) layHollow(n.pack, n.map, h);
+  }
+
+  // ---------- Les commandes ----------
+
+  /** Une touche du clavier ; renvoie `true` si elle sert à la dameuse. */
+  key(e: KeyboardEvent, down: boolean): boolean {
+    const known = Object.values(KEYS).some((k) => k.includes(e.code));
+    if (known) {
+      if (down) this.keys.add(e.code);
+      else this.keys.delete(e.code);
+      return true;
+    }
+    if (!down) return e.code === 'Space';
+    const one: Record<string, () => void> = {
+      Space: () => this.toggleBlade(),
+      KeyF: () => this.toggleTiller(),
+      KeyT: () => this.toggleRope(),
+      KeyV: () => this.toggleRadar(),
+      KeyP: () => this.toggleTools(),
+      Enter: () => this.confirm(),
+      Digit1: () => this.panelAct(0),
+      Digit2: () => this.panelAct(1),
+      Digit3: () => this.panelAct(2),
+      Digit4: () => this.panelAct(3),
+      Digit5: () => this.panelAct(4),
+    };
+    const run = one[e.code];
+    if (!run) return false;
+    if (!e.repeat) run();
+    return true;
+  }
+
+  release(): void {
+    this.keys.clear();
+    this.held = {};
+  }
+
+  /** La molette de la souris règle la lame. */
+  turnWheel(dy: number): void {
+    this.wheel = Math.max(-0.4, Math.min(0.4, this.wheel - Math.sign(dy) * 0.12));
+  }
+
+  drag(dx: number, dy: number): void {
+    this.look.held = true;
+    this.look.yaw += dx * 0.007;
+    this.look.lift = Math.max(-0.35, Math.min(1, this.look.lift + dy * 0.004));
+  }
+
+  drop(): void {
+    this.look.held = false;
+    this.look.rest = 0;
+  }
+
+  private on(k: Hold): boolean {
+    return !!this.held[k] || KEYS[k].some((c) => this.keys.has(c));
+  }
+
+  private padWas: Record<number, boolean> = {};
+  private input(dt: number): Drive {
+    const one = (a: Hold, b: Hold) => (this.on(a) ? 1 : 0) - (this.on(b) ? 1 : 0);
+    const out: Drive = { go: one('go', 'back'), turn: one('right', 'left'), lift: one('up', 'down') };
+    if (this.wheel) {
+      // Un cran de molette : la lame bouge pendant un court instant.
+      out.lift ||= Math.sign(this.wheel);
+      this.wheel -= Math.sign(this.wheel) * Math.min(Math.abs(this.wheel), dt);
+    }
+    const g = [...(navigator.getGamepads?.() ?? [])].find((x) => x?.connected);
+    if (g) {
+      const v = (i: number) => g.buttons[i]?.value ?? 0;
+      const x = g.axes[0] ?? 0;
+      if (Math.abs(x) > 0.15) out.turn = x;
+      if (v(7) > 0.05 || v(6) > 0.05) out.go = v(7) - v(6);
+      if (v(12) || v(13)) out.lift = v(12) ? 1 : -1;
+      if (v(14) || v(15)) out.turn = v(15) ? 1 : -1;
+      const once: [number, () => void][] = [
+        [0, () => (this.plan || this.taken ? this.confirm() : this.toggleBlade())],
+        [2, () => this.toggleTiller()],
+        [3, () => this.toggleRope()],
+        [4, () => this.toggleRadar()],
+        [5, () => this.toggleTools()],
+      ];
+      for (const [i, run] of once) {
+        const p = v(i) > 0.5;
+        if (p && !this.padWas[i]) run();
+        this.padWas[i] = p;
+      }
+      // Le stick droit fait le tour de la machine.
+      const [lx, ly] = [g.axes[2] ?? 0, g.axes[3] ?? 0];
+      if (Math.hypot(lx, ly) > 0.2) this.drag(lx * dt * 320, ly * dt * 260);
+      else if (this.look.held && !this.pointer) this.drop();
+    }
+    return out;
+  }
+  /** Un doigt ou la souris tient la vue. */
+  pointer = false;
+
+  private toggleBlade(): void {
+    if (this.s) this.s.working = !this.s.working;
+  }
+
+  private toggleTiller(): void {
+    if (!this.s) return;
+    this.s.tiller = !this.s.tiller;
+  }
+
+  toggleRadar(): void {
+    this.radar = !this.radar;
+    this.far = [Infinity, Infinity];
+  }
+
+  private toggleRope(): void {
+    const s = this.s;
+    if (!s) return;
+    if (s.rope) {
+      if (Math.abs(s.speed) > 1) return this.host.toast('Arrêtez la machine pour décrocher le treuil.');
+      if (!holds(s, this.ground)) return this.host.toast('Trop raide pour décrocher ici : la machine partirait. Remontez là où la pente se calme.');
+      s.rope = undefined;
+      this.host.toast('Treuil décroché.');
+      return;
+    }
+    const near = nearestAnchor(this.anchors, s.x, s.y);
+    if (!near || near.d > MACHINE.rope.reach) return this.host.toast(near && near.d < 1500 ? `L’ancrage le plus proche est à ${Math.round(near.d)} m : approchez-vous à moins de ${MACHINE.rope.reach} m.` : 'Pas d’ancrage par ici.');
+    if (!hook(s, near.a)) return this.host.toast('Arrêtez la machine pour accrocher le treuil.');
+    this.host.toast(`Treuil accroché${near.a.name ? ` en haut de ${near.a.name}` : ''} : ${MACHINE.rope.length} m de câble.`);
+  }
+
+  private buildPads(): void {
+    const pad = (key: Hold, label: string, glyph: IconName, cls: string) => {
+      const b = el('button', { type: 'button', class: `game-pad ${cls}`, 'aria-label': label }, icon(glyph, cls === 'lift' ? 24 : 30), el('span', {}, label));
+      const set = (on: boolean) => (e: Event) => {
+        e.preventDefault();
+        this.held[key] = on;
+        b.classList.toggle('on', on);
+      };
+      b.addEventListener('pointerdown', (e) => {
+        b.setPointerCapture?.(e.pointerId);
+        set(true)(e);
+      });
+      for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, set(false));
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+      return b;
+    };
+    this.pads.append(
+      el('div', { class: 'game-pad-group' }, pad('left', 'Gauche', 'chevron-left', 'left'), pad('right', 'Droite', 'chevron-right', 'right')),
+      el(
+        'div',
+        { class: 'game-pad-group' },
+        el('div', { class: 'game-pad-mid' }, pad('up', 'Lame +', 'chevron-up', 'lift'), pad('down', 'Lame −', 'chevron-down', 'lift')),
+        el('div', { class: 'game-pad-mid' }, pad('go', 'Avancer', 'chevrons-up', 'push'), pad('back', 'Reculer', 'chevron-down', 'brake')),
+      ),
+    );
+  }
+
+  // ---------- Le snowpark ----------
+
+  private toggleTools(): void {
+    if (this.tools) {
+      this.putBack();
+      this.choose(undefined);
+      this.tools = false;
+      return;
+    }
+    if (!this.park) return this.host.toast('Les outils du snowpark s’activent dans la zone d’un snowpark (en orange sur le petit plan).');
+    this.tools = true;
+  }
+
+  /** Ce que le panneau propose en ce moment ; les touches 1 à 5 suivent le même ordre. */
+  private acts(): { label: string; glyph: IconName; run(): void; off?: string; primary?: boolean }[] {
+    const s = this.s!;
+    const park = this.park;
+    if (!park) return [];
+    if (this.plan || this.taken) {
+      const ok = !!this.ghost && !this.ghost.why;
+      return [
+        { label: this.taken ? 'Poser le box ici' : 'Poser la préforme ici', glyph: 'check', run: () => this.settleGhost(), off: ok ? undefined : this.ghost?.why || '…', primary: true },
+        { label: 'Annuler', glyph: 'x', run: () => (this.putBack(), this.choose(undefined)) },
+      ];
+    }
+    const [bx, by] = spot(s, MACHINE.blade.at);
+    const kick = nearestModule(park, bx, by, 'kick', 7);
+    const box = nearestModule(park, bx, by, 'box', 7);
+    // Sur un téléphone, le panneau tient sur une ligne.
+    const short = this.root.clientWidth < 480;
+    const out: ReturnType<GroomMode['acts']> = [
+      { label: short ? `Casser${kick ? ` ${kick.size}` : ''}` : kick ? `Casser la bosse ${kick.size}` : 'Casser une bosse', glyph: 'hammer', run: () => this.smash(), off: kick ? undefined : 'approchez la lame d’une bosse' },
+    ];
+    if (this.build) out.push({ label: 'Enlever la préforme', glyph: 'trash', run: () => this.dropBuild(), off: this.build.t > 0 ? 'la bosse se forme' : undefined });
+    else for (const size of ['S', 'M', 'L'] as const) out.push({ label: `Bosse ${size}`, glyph: 'plus', run: () => this.choose({ type: 'kick', size }) });
+    out.push({ label: short ? 'Prendre' : 'Prendre le box', glyph: 'package', run: () => this.pick(), off: box ? undefined : 'approchez la lame d’un box' });
+    return out;
+  }
+
+  private panelAct(i: number): void {
+    if (!this.tools) return;
+    const a = this.acts()[i];
+    if (!a) return;
+    if (a.off) this.host.toast(a.off.charAt(0).toUpperCase() + a.off.slice(1) + '.');
+    else a.run();
+  }
+
+  private confirm(): void {
+    if (this.plan || this.taken) this.panelAct(0);
+  }
+
+  /** Une bosse redevient de la neige à pousser. */
+  private smash(): void {
+    const [s, park] = [this.s!, this.park!];
+    const k = nearestModule(park, ...spot(s, MACHINE.blade.at), 'kick', 7);
+    if (!k) return;
+    setModules(park, park.modules.filter((m) => m !== k));
+    const v = this.night!.pack.crumble(k);
+    this.host.parksChanged(true);
+    for (let i = 0; i < 9; i++) {
+      const [x, y] = placed(k, (i / 8) * (k.ramp + k.table), (Math.random() - 0.5) * k.half * 2);
+      this.host.spray.emit(10, x, y, this.ground.height(x, y), 0, 0, 1.6);
+    }
+    this.host.toast(`Bosse ${k.size} cassée : ${num(v)} m³ de neige à étaler ou à réutiliser.`);
+  }
+
+  private choose(plan: Plan | undefined): void {
+    this.plan = plan;
+    this.dropGhost();
+    this.ghostAge = 1;
+  }
+
+  private pick(): void {
+    const [s, park] = [this.s!, this.park!];
+    const b = nearestModule(park, ...spot(s, MACHINE.blade.at), 'box', 7);
+    if (!b) return;
+    this.taken = { box: b, park };
+    setModules(park, park.modules.filter((m) => m !== b));
+    this.choose({ type: 'box', style: b.style ?? 0 });
+    this.host.parksChanged(false);
+    this.host.toast('Box pris. Conduisez-le à sa nouvelle place, puis posez-le.');
+  }
+
+  /** Le box pris retourne à sa place. */
+  private putBack(): void {
+    if (!this.taken) return;
+    setModules(this.taken.park, [...this.taken.park.modules, this.taken.box]);
+    this.taken = undefined;
+    this.host.parksChanged(false);
+  }
+
+  /** Pose ce qu'on tient : un box tout de suite, une bosse sous forme de préforme à remplir. */
+  private settleGhost(): void {
+    const [g, park] = [this.ghost, this.park];
+    if (!g || g.why || !park) return;
+    const m = g.m;
+    this.taken = undefined;
+    this.choose(undefined);
+    if (m.type === 'box') {
+      setModules(park, [...park.modules, m]);
+      this.host.parksChanged(true);
+      this.host.toast('Box posé.');
+      return;
+    }
+    const p = preform(park, m);
+    this.build = { p, mesh: this.shapeOf(m), t: 0, have: 0 };
+    this.host.scene.add(this.build.mesh);
+    this.host.toast(`Préforme ${m.size} posée : poussez-y ${p.need} m³ de neige, puis reculez. La bosse se formera seule.`);
+  }
+
+  private dropBuild(): void {
+    if (!this.build) return;
+    this.host.scene.remove(this.build.mesh);
+    disposeAll(this.build.mesh);
+    this.build = undefined;
+  }
+
+  private dropGhost(): void {
+    if (!this.ghost) return;
+    this.host.scene.remove(this.ghost.mesh);
+    disposeAll(this.ghost.mesh);
+    this.ghost = undefined;
+  }
+
+  /** La forme d'un module en transparence, posée sur la neige. */
+  private shapeOf(m: ParkModule, color = '#2a8cff'): THREE.Group {
+    const ground = (x: number, y: number) => meshHeight(this.w!, x, y, this.host.step());
+    const g = new THREE.Group();
+    const shape = snowShape(m, ground);
+    const skin = (o: THREE.MeshBasicMaterialParameters) => new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, ...o });
+    g.add(new THREE.Mesh(shape, skin({ opacity: 0.26 })), new THREE.Mesh(shape, skin({ opacity: 0.2, wireframe: true })));
+    if (m.type === 'box') {
+      const c = new THREE.Mesh(new THREE.BoxGeometry(m.half * 2, m.height + m.arch, m.len), skin({ opacity: 0.55 }));
+      const [x, y] = placed(m, m.ramp + m.len / 2, 0);
+      c.position.set(x, (m.z0 + m.z1) / 2 - m.height / 2 + m.arch / 2, -y);
+      c.rotation.order = 'YXZ';
+      c.rotation.set(Math.atan2(m.z1 - m.z0, m.len), -m.dir, 0);
+      g.add(c);
+    }
+    g.renderOrder = 3;
+    return g;
+  }
+
+  private updatePark(dt: number): void {
+    const [s, w, n] = [this.s!, this.w!, this.night!];
+    const [bx, by] = spot(s, MACHINE.blade.at);
+    const park = zoneAt(w, s.x, s.y) ?? zoneAt(w, bx, by);
+    if (park !== this.park) {
+      if (!park && this.tools && !this.taken) {
+        this.choose(undefined);
+        this.tools = false;
+      }
+      this.park = park;
+    }
+    // Ce qu'on tient suit la lame.
+    this.ghostAge += dt;
+    if ((this.plan || this.taken) && park) {
+      if (this.ghostAge > 0.09 && (!this.ghost || Math.abs(s.speed) + Math.abs(s.spin) > 0.01)) {
+        this.ghostAge = 0;
+        const base = (x: number, y: number) => heightAt(w, x, y);
+        const m = inFront(this.plan!, s, park, base);
+        const why = whyNot(w, park, m, this.build ? [...park.modules, this.build.p.module] : park.modules);
+        this.dropGhost();
+        this.ghost = { m, why, mesh: this.shapeOf(m, why ? '#e53935' : '#1fae5a') };
+        this.host.scene.add(this.ghost.mesh);
+      }
+    } else if (this.ghost) this.dropGhost();
+
+    const b = this.build;
+    if (!b) return;
+    const k = b.p.module as Kick;
+    if (!b.t) {
+      if (b.have >= b.p.need && !onZone(b.p.zone, s)) {
+        // Assez de neige, et la place est libre : la bosse se forme toute seule.
+        b.t = 1e-3;
+        b.snow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ map: snowPaint(k), polygonOffset: true, polygonOffsetFactor: -2 }));
+        b.snow.castShadow = b.snow.receiveShadow = true;
+        b.mesh.add(b.snow);
+        this.host.toast('Il y a assez de neige : la bosse se forme…');
+      }
+      return;
+    }
+    const was = b.t;
+    b.t = Math.min(1, b.t + dt / 2.6);
+    // La neige de la préforme passe peu à peu dans la bosse.
+    n.pack.take(b.p.zone, b.p.need * (b.t - was));
+    b.snow!.geometry.dispose();
+    b.snow!.geometry = snowShape(k, (x, y) => meshHeight(w, x, y, this.host.step()), b.t * b.t * (3 - 2 * b.t));
+    if (Math.random() < 0.6) {
+      const [x, y] = placed(k, Math.random() * (k.ramp + k.table), (Math.random() - 0.5) * 2 * k.half);
+      this.host.spray.emit(5, x, y, this.ground.height(x, y) + moduleSnow(k, ...local(k, x, y)) * b.t, 0, 0, 0.8);
+    }
+    if (b.t < 1) return;
+    const home = w.parks.find((p) => p.name === b.p.park);
+    // Ce qui reste en trop dans la préforme est lissé avec la bosse.
+    n.pack.take(b.p.zone, Infinity);
+    this.dropBuild();
+    if (!home) return;
+    setModules(home, [...home.modules, k]);
+    this.host.parksChanged(true);
+    this.host.toast(`Bosse ${k.size} terminée ! Elle est aussi là en mode ski.`, true);
+  }
+
+  // ---------- À chaque image ----------
+
+  update(dt: number, paused: boolean): void {
+    const [s, w, n] = [this.s, this.w, this.night];
+    if (!s || !w || !n || !this.model || !this.mesh) return;
+    if (!paused) {
+      this.clock += dt;
+      const load = s.load;
+      drive(s, this.input(dt), dt, this.ground);
+      this.bump(s);
+      const done = work(s, n.pack, n.map);
+      this.powder(s, done, load, dt);
+      this.slipped = s.slipping && Math.abs(s.speed) < 1.5 ? this.slipped + dt : 0;
+      if (this.slipped > 0.8 && !s.rope) {
+        const near = nearestAnchor(this.anchors, s.x, s.y);
+        if (s.load > 6 && Math.hypot(s.slope, s.tilt) < 0.4) this.warn('Ça patine : la lame est trop chargée pour monter. Relevez-la un peu, ou poussez vers le bas.');
+        else this.warn(`Ça patine : trop raide pour les chenilles seules.${near && near.d < 400 ? ` Ancrage du treuil à ${Math.round(near.d)} m (le poteau orange).` : ' Il faut le treuil.'}`);
+      }
+      this.updatePark(dt);
+      this.slow += dt;
+      if (this.slow > 0.3) {
+        this.slow = 0;
+        this.check(s, n);
+      }
+    }
+    this.model.update(s, paused ? 0 : dt);
+    this.layerUpdate(s, n, dt);
+    if (!paused) this.placeCamera(false, dt);
+    this.updateRope(s, w);
+    this.drawHud(s, n);
+    this.drawLabels(s, n, paused);
+  }
+
+  /** Le dessin de la neige travaillée, sa carte et le radar. */
+  private layerUpdate(s: Groomer, n: Night, dt: number): void {
+    const { camera, work: u } = this.host;
+    this.mesh!.sync(camera.position.x, -camera.position.z);
+    if (n.map.dirty.size && this.mapLayer) {
+      const ctx = this.mapLayer.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = DONE;
+        for (const [row, [a, b]] of n.map.dirty)
+          for (let c = a >> 1; c <= b >> 1; c++) {
+            const at = (r: number, k: number) => n.map.data[(r * n.map.cols + k) * 2];
+            const r = row & ~1;
+            if (at(r, c * 2) + at(r, c * 2 + 1) + at(r + 1, c * 2) + at(r + 1, c * 2 + 1) > 255) ctx.fillRect(c, row >> 1, 1, 1);
+            else ctx.clearRect(c, row >> 1, 1, 1);
+          }
+      }
+    }
+    refreshWork(this.tex!, n.map);
+    if (Math.hypot(camera.position.x - this.far[0], -camera.position.z - this.far[1]) > 15) {
+      this.far = [camera.position.x, -camera.position.z];
+      this.mesh!.far(...(this.far as [number, number]), this.radar);
+    }
+    this.glowing += ((this.radar ? 1 : 0) - this.glowing) * Math.min(1, dt * 6);
+    u.radar.value = this.glowing < 0.01 ? 0 : this.glowing;
+    u.radarAt.value.set(s.x, -s.y);
+    u.sweep.value = (this.clock * 42) % Math.max(60, u.reach.value);
+  }
+
+  /** La neige soulevée par la lame, la fraise et les chenilles. */
+  private powder(s: Groomer, done: { pushed: number; tilled: number }, before: number, dt: number): void {
+    const { spray } = this.host;
+    const [sn, c] = [Math.sin(s.heading), Math.cos(s.heading)];
+    const at = (a: number, b: number, n: number, back: number, rise: number) => {
+      const [x, y] = spot(s, a, b);
+      spray.emit(n, x, y, this.ground.height(x, y), sn * back, c * back, rise);
+    };
+    const v = Math.abs(s.speed);
+    if (s.tilling && v > 0.4 && Math.random() < dt * 26) at(-4.4, (Math.random() - 0.5) * 5.2, 1, -s.speed * 0.4, 0.35);
+    if (pushing(s) && s.load > 0.4 && v > 0.3 && Math.random() < dt * (10 + s.load * 2)) at(5 + s.load * 0.08, (Math.random() - 0.5) * 4.2, 1, s.speed * 0.8, 0.3);
+    if (done.pushed > 0.6 || before - s.load > 1) for (let i = 0; i < 3; i++) at(5.2, (Math.random() - 0.5) * 4.4, 3, s.speed * 0.6, 0.7);
+    if (s.slipping && this.on('go') && Math.random() < dt * 24) at(-2.2, (Math.random() < 0.5 ? -1 : 1) * MACHINE.gauge, 3, -3.5, 0.9);
+  }
+
+  /** De temps en temps : tas étalés, creux comblés, pistes finies. */
+  private check(s: Groomer, n: Night): void {
+    this.layAround(s.x, s.y);
+    // Les murs de neige laissés par la lame s'éboulent peu à peu.
+    if (Math.abs(s.speed) > 0.1) n.pack.settle({ x: s.x, y: s.y, dir: s.heading, a0: -7, a1: 8, half: 6.5 }, 2);
+    for (const p of n.piles) {
+      if (p.flat || !p.laid || Math.hypot(p.x - s.x, p.y - s.y) > 40) continue;
+      const r = n.pack.survey(p.x, p.y, p.wide);
+      p.left = Math.min(p.volume, r.over);
+      if (r.high >= SPREAD) continue;
+      p.flat = true;
+      const left = n.piles.filter((o) => !o.flat && o.cannon >= 0).length;
+      this.host.toast(p.cannon < 0 ? 'Réserve de neige étalée.' : `Tas étalé ! ${left ? `Il en reste ${left}.` : 'C’était le dernier : bravo !'}`);
+    }
+    for (const h of n.hollows) {
+      if (h.filled || !h.laid || Math.hypot(h.x - s.x, h.y - s.y) > 30) continue;
+      if (n.pack.survey(h.x, h.y, h.wide).low <= FILLED) continue;
+      h.filled = true;
+      this.host.toast(`Creux comblé ! Il en reste ${n.hollows.filter((o) => !o.filled).length}.`);
+    }
+    const i = cellIndex(this.w!, s.x, s.y);
+    const id = i >= 0 ? this.w!.piste[i] : 0;
+    if (id && !n.told.has(id) && n.map.part(id) > 0.9) {
+      n.told.add(id);
+      this.host.toast(`Piste ${this.w!.pistes[id - 1].name || ''} damée : prête pour l’ouverture !`, true);
+    }
+    if (this.build && !this.build.t) this.build.have = n.pack.volumeIn(this.build.p.zone);
+    // Ce qu'il y a devant la lame.
+    if (this.radar) {
+      const f = n.pack.survey(...spot(s, MACHINE.blade.at + 2.6), 2.2);
+      this.ahead.textContent = f.high < 0.06 && f.low > -0.06 ? 'plat' : [f.high >= 0.06 ? tall(f.high) : '', f.low <= -0.06 ? tall(f.low) : ''].filter(Boolean).join(' / ');
+      this.left.textContent = `Reste ${n.piles.filter((p) => !p.flat && p.cannon >= 0).length} tas et ${n.hollows.filter((h) => !h.filled).length} creux`;
+    }
+  }
+
+  // ---------- La vue ----------
+
+  /** Le point suivi par les ombres. */
+  get focus(): THREE.Vector3 {
+    return this.model!.root.position;
+  }
+
+  cameraLabel(id: CameraId): string {
+    return CAMS[id].label;
+  }
+
+  placeCamera(snap: boolean, dt = 0): void {
+    const s = this.s;
+    if (!s || !this.model) return;
+    const { camera } = this.host;
+    const id = this.host.cameraId();
+    // Outils du snowpark ouverts : la vue monte, pour voir la préforme devant la lame.
+    const high = this.tools && (id === 'near' || id === 'normal');
+    const cam = high ? PARK_CAM : CAMS[id];
+    this.model.inside = id === 'head';
+    const l = this.look;
+    // Quand on repart, la vue revient doucement derrière la machine.
+    if (!l.held && (l.yaw || l.lift)) {
+      l.rest += dt;
+      if (l.rest > 1.5 && Math.abs(s.speed) > 0.4) {
+        const k = Math.exp(-dt * 1.6);
+        l.yaw = Math.atan2(Math.sin(l.yaw), Math.cos(l.yaw)) * k;
+        l.lift *= k;
+      }
+    }
+    const fov = id === 'head' ? 68 : 52;
+    if (camera.fov !== fov || camera.view?.enabled) {
+      camera.fov = fov;
+      camera.clearViewOffset();
+      camera.updateProjectionMatrix();
+    }
+    if (id === 'head') {
+      this.model.root.updateMatrixWorld(true);
+      this.model.eye(camera.position);
+      const to = new THREE.Vector3(Math.sin(l.yaw) * 12, -3.4 + l.lift * 8, -Math.cos(l.yaw) * 12).applyQuaternion(this.model.root.quaternion);
+      camera.lookAt(to.add(camera.position));
+      this.camPos.copy(camera.position);
+      return;
+    }
+    const turn = Math.atan2(Math.sin(s.heading - this.camHeading), Math.cos(s.heading - this.camHeading));
+    this.camHeading += snap ? turn : turn * (1 - Math.exp(-dt * 2.2));
+    const h = this.camHeading + l.yaw + (id === 'side' ? -1.25 : 0);
+    const tilt = Math.max(0.05, Math.atan2(cam.up, cam.back) + l.lift);
+    // Écran en hauteur : on recule, et la machine reste au-dessus des boutons.
+    const upright = camera.aspect < 0.8;
+    const away = Math.hypot(cam.back, cam.up) * (upright ? 1.3 : 1);
+    // En montant ou en descendant, la caméra suit la pente : on voit toujours devant la lame.
+    const slope = id === 'side' ? 0 : -Math.sin(s.pitch) * Math.cos(l.yaw) * 0.55;
+    const want = new THREE.Vector3(s.x - Math.sin(h) * away * Math.cos(tilt), s.z + 1.2 + away * (Math.sin(tilt) + slope), -(s.y - Math.cos(h) * away * Math.cos(tilt)));
+    if (snap) this.camPos.copy(want);
+    else this.camPos.lerp(want, 1 - Math.exp(-dt * (l.held ? 14 : 6)));
+    // Jamais sous la neige, ni dans un bâtiment.
+    const house = buildingAt(this.w!, this.camPos.x, -this.camPos.z);
+    const floor = this.ground.height(this.camPos.x, -this.camPos.z) + (house ? house.height + 3 : 1.3);
+    if (this.camPos.y < floor) this.camPos.y = floor;
+    camera.position.copy(this.camPos);
+    const f = id === 'side' ? 0.6 : (high ? 8 : 3) * Math.cos(l.yaw);
+    camera.lookAt(s.x + Math.sin(this.camHeading) * f, s.z + (id === 'side' ? 1 : 0.1) - (upright ? 3.2 : 0) + Math.sin(s.pitch) * f, -(s.y + Math.cos(this.camHeading) * f));
+  }
+
+  private updateRope(s: Groomer, w: World): void {
+    this.rope.mesh.visible = !!s.rope;
+    if (!s.rope) return;
+    this.model!.root.updateMatrixWorld(true);
+    const tip = this.model!.tip(new THREE.Vector3());
+    this.rope.draw(tip, new THREE.Vector3(s.rope.x, s.rope.z, -s.rope.y), Math.min(1, s.rope.pull / 15000), this.host.camera.position, (x, y) => meshHeight(w, x, y, this.host.step()));
+  }
+
+  /** Les étiquettes posées sur la neige : volumes au radar, ancrages, préforme. */
+  private drawLabels(s: Groomer, n: Night, paused: boolean): void {
+    const list: { x: number; y: number; z: number; text: string; small?: string; cls: string; d: number }[] = [];
+    const add = (x: number, y: number, up: number, cls: string, text: string, small = '', reach = 130) => {
+      const d = Math.hypot(x - s.x, y - s.y);
+      if (d < reach) list.push({ x, y, z: this.ground.height(x, y) + up, text, small, cls, d });
+    };
+    if (!paused) {
+      if (this.radar) {
+        for (const p of n.piles) if (!p.flat) add(p.x, p.y, 0.7, 'over', `${signed(Math.round(p.left ?? p.volume))} m³`, p.cannon < 0 ? 'réserve' : 'à étaler');
+        for (const h of n.hollows) if (!h.filled) add(h.x, h.y, 0.6, 'under', `${num(-h.volume, 1)} m³`, `creux de ${num(h.deep * 100)} cm`, 90);
+      }
+      if (!s.rope) {
+        const near = nearestAnchor(this.anchors, s.x, s.y);
+        if (near && near.d < 90 && near.d > 13) add(near.a.x, near.a.y, 3.1, 'anchor', 'Ancrage du treuil', `${Math.round(near.d)} m`);
+      }
+      const b = this.build;
+      if (b) {
+        const [x, y] = placed(b.p.module, (b.p.module as Kick).ramp, 0);
+        add(x, y, 2.6, 'preform', b.t ? 'La bosse se forme…' : `${num(Math.min(b.have, 9999))} / ${b.p.need} m³`, b.t ? '' : b.have >= b.p.need ? 'reculez : elle va se former' : `préforme ${(b.p.module as Kick).size}`, 200);
+      }
+      if (this.tools && this.park && !this.plan && !this.taken) {
+        const [bx, by] = spot(s, MACHINE.blade.at);
+        const k = nearestModule(this.park, bx, by, 'kick', 7);
+        if (k) add(...placed(k, k.ramp, 0), 1.2, 'module', `Bosse ${k.size}`, `${num(moduleVolumeOf(k))} m³`);
+        const o = nearestModule(this.park, bx, by, 'box', 7);
+        if (o) add(...placed(o, o.ramp + o.len / 2, 0), 1.2, 'module', 'Box');
+      }
+    }
+    list.sort((a, b) => a.d - b.d);
+    const { camera } = this.host;
+    camera.updateMatrixWorld();
+    const [W, H] = [this.labels.clientWidth, this.labels.clientHeight];
+    const v = new THREE.Vector3();
+    let used = 0;
+    const taken: [number, number][] = [];
+    for (const l of list) {
+      if (used >= 12) break;
+      v.set(l.x, l.z, -l.y).project(camera);
+      if (v.z > 1 || Math.abs(v.x) > 0.98 || Math.abs(v.y) > 0.95) continue;
+      const [px, py] = [Math.max(74, Math.min(W - 74, ((v.x + 1) / 2) * W)), ((1 - v.y) / 2) * H];
+      if (py < 100) continue;
+      // Pas deux étiquettes l'une sur l'autre : la plus proche gagne.
+      if (taken.some(([a, b]) => Math.abs(a - px) < 86 && Math.abs(b - py) < 38)) continue;
+      taken.push([px, py]);
+      const e = (this.pool[used] ??= this.labels.appendChild(el('div', {}, el('b', {}), el('small', {}))));
+      used++;
+      if (e.className !== `groom-label ${l.cls}`) e.className = `groom-label ${l.cls}`;
+      const [t, m] = [e.children[0], e.children[1]];
+      if (t.textContent !== l.text) t.textContent = l.text;
+      if (m.textContent !== (l.small ?? '')) m.textContent = l.small ?? '';
+      e.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, -100%)`;
+      e.style.opacity = String(Math.min(1, 1.5 - l.d / 130));
+    }
+    for (let i = used; i < this.pool.length; i++) this.pool[i].className = 'groom-label off';
+  }
+
+  // ---------- L'écran ----------
+
+  /** Vitesse, altitude, pente et piste, pour le haut de l'écran. */
+  readout(): { speed: string; alt: string; dot: string; where: string } {
+    const [s, w, n] = [this.s!, this.w!, this.night!];
+    const park = this.park;
+    const p = pisteAt(w, s.x, s.y);
+    const i = cellIndex(w, s.x, s.y);
+    const part = i >= 0 && w.piste[i] ? n.map.part(w.piste[i]) : 0;
+    const steep = Math.round(Math.hypot(s.slope, s.tilt) * 100);
+    return {
+      speed: num(Math.abs(s.speed) * 3.6),
+      alt: `${Math.round(trueAltitude(w, s.z))} m · pente ${steep} %`,
+      dot: park ? pisteColor('fun:snowpark') : p ? pisteColor(p.kind) : '',
+      where: park ? park.name : p ? `${p.name || pisteLabel(p.kind)} · ${num(part * 100)} % damée` : i >= 0 && w.surf[i] === FOREST ? 'Forêt' : 'Hors-piste',
+    };
+  }
+
+  private drawHud(s: Groomer, n: Night): void {
+    const { blade, tiller, rope, radar, park } = this.buttons;
+    const set = (t: { b: HTMLElement; sub: HTMLElement }, on: boolean, sub: string) => {
+      t.b.classList.toggle('on', on);
+      t.b.setAttribute('aria-pressed', String(on));
+      if (t.sub.textContent !== sub) t.sub.textContent = sub;
+    };
+    set(blade, s.working, s.working ? (s.load > 0.5 ? `${num(s.load)} m³` : `à ${num(s.keep * 100)} cm`) : 'levée');
+    this.gauge.style.width = `${Math.min(100, (s.load / MACHINE.blade.holds) * 100).toFixed(0)}%`;
+    set(tiller, s.tiller, s.tilling ? 'au travail' : s.tiller ? 'prête' : 'levée');
+    const near = s.rope ? undefined : nearestAnchor(this.anchors, s.x, s.y);
+    const close = !!near && near.d <= MACHINE.rope.reach;
+    set(rope, !!s.rope, s.rope ? `${num(s.rope.out)} m · ${num(s.rope.pull / 9810, 1)} t` : close ? 'accrocher' : near ? `à ${near.d < 1000 ? `${Math.round(near.d)} m` : `${num(near.d / 1000, 1)} km`}` : '—');
+    rope.b.classList.toggle('ready', close && Math.abs(s.speed) < 1);
+    set(radar, this.radar, this.radar ? 'allumé' : 'éteint');
+    set(park, this.tools, this.park ? (this.tools ? 'ouvert' : 'outils') : 'hors zone');
+    park.b.classList.toggle('dim', !this.park);
+    if (this.legend.hidden === this.radar) this.legend.hidden = !this.radar;
+
+    // Le conseil du moment.
+    const say = this.advice(s, n, close);
+    if (this.hint.textContent !== say) this.hint.textContent = say;
+    if (this.hint.hidden === !!say) this.hint.hidden = !say;
+
+    // Le panneau du snowpark.
+    const acts = this.tools && this.park ? this.acts() : [];
+    const key = acts.map((a) => `${a.label}|${a.off ?? ''}`).join('/');
+    if (key === this.panelKey) return;
+    this.panelKey = key;
+    this.panel.hidden = !acts.length;
+    this.panel.replaceChildren(
+      ...acts.map((a, i) => {
+        const b = el('button', { type: 'button', class: `groom-act${a.primary ? ' primary' : ''}${a.off ? ' dim' : ''}`, title: a.off ?? a.label }, icon(a.glyph, 18), el('span', {}, a.label), el('kbd', {}, String(i + 1)));
+        b.addEventListener('click', () => {
+          b.blur();
+          this.panelAct(i);
+        });
+        return b;
+      }),
+    );
+  }
+
+  private advice(s: Groomer, n: Night, anchor: boolean): string {
+    const t = this.host.touch();
+    if ((this.plan || this.taken) && !this.park) return 'Revenez dans la zone du snowpark pour poser.';
+    if (this.ghost?.why) return `Impossible ici : ${this.ghost.why}.`;
+    if (this.build && this.park && !this.build.t) return this.build.have >= this.build.p.need ? 'Reculez : la bosse va se former.' : `Préforme : encore ${num(Math.max(1, this.build.p.need - this.build.have))} m³ à pousser.`;
+    if (s.rope) return s.rope.out > MACHINE.rope.length * 0.9 ? 'Bientôt au bout du câble.' : '';
+    if (anchor) return Math.abs(s.speed) < 1 ? `Ancrage à portée : ${t ? 'touchez Treuil' : 'T'} pour accrocher le câble.` : 'Ancrage à portée : arrêtez-vous pour accrocher.';
+    if (this.park && !this.tools) return `${t ? 'Touchez Snowpark' : 'P'} : outils du snowpark (casser, former, déplacer).`;
+    if (!s.working) {
+      const [x, y] = spot(s, 9);
+      if (n.pack.depth(x, y) > 0.5) return `Un tas : baissez la lame (${t ? 'touchez Lame' : 'Espace'}).`;
+    }
+    return '';
+  }
+
+  /** Les tas, les creux, les ancrages et ce qui est damé, sur le petit plan. */
+  drawMap(ctx: CanvasRenderingContext2D, to: (x: number, y: number) => [number, number], ratio: number, box: [number, number, number, number]): void {
+    const n = this.night;
+    if (!n) return;
+    if (this.mapLayer) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this.mapLayer, ...box);
+      ctx.imageSmoothingEnabled = true;
+    }
+    const dot = (x: number, y: number, r: number, color: string, ring = '') => {
+      const [px, py] = to(x, y);
+      if (px < -5 || py < -5 || px > ctx.canvas.width + 5 || py > ctx.canvas.height + 5) return;
+      ctx.beginPath();
+      ctx.arc(px, py, r * ratio, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      if (!ring) return;
+      ctx.strokeStyle = ring;
+      ctx.lineWidth = ratio;
+      ctx.stroke();
+    };
+    for (const h of n.hollows) if (!h.filled) dot(h.x, h.y, 1.7, '#1f6fd1');
+    for (const p of n.piles) if (!p.flat) dot(p.x, p.y, 2.7, '#f57c00', '#fff');
+    for (const a of this.anchors) dot(a.x, a.y, 1.8, '#fff', '#1d2a44');
+    if (this.s?.rope) {
+      ctx.beginPath();
+      ctx.moveTo(...to(this.s.x, this.s.y));
+      ctx.lineTo(...to(this.s.rope.x, this.s.rope.y));
+      ctx.strokeStyle = '#1d2a44';
+      ctx.lineWidth = 1.4 * ratio;
+      ctx.stroke();
+    }
+  }
+
+  /** Où en est la nuit (pour le menu). */
+  summary(): { area: number; piles: number; allPiles: number; hollows: number; allHollows: number; done: string[] } | undefined {
+    const [n, w] = [this.night, this.w];
+    if (!n || !w) return undefined;
+    const guns = n.piles.filter((p) => p.cannon >= 0);
+    const names = [...new Set(w.pistes.flatMap((p, i) => (p.name && n.map.part(i + 1) > 0.9 ? [p.name] : [])))];
+    return { area: n.map.area(), piles: guns.filter((p) => p.flat).length, allPiles: guns.length, hollows: n.hollows.filter((h) => h.filled).length, allHollows: n.hollows.length, done: names };
+  }
+
+  /** Pour les essais. */
+  debug() {
+    return { s: this.s, night: this.night, anchors: this.anchors, park: this.park?.name, tools: this.tools, plan: this.plan, taken: this.taken, ghost: this.ghost && { why: this.ghost.why, m: this.ghost.m }, build: this.build && { t: this.build.t, have: this.build.have, need: this.build.p.need, zone: this.build.p.zone }, radar: this.radar };
+  }
+}
+
+/** Couleur de ce qui est damé, sur le petit plan. */
+const DONE = 'rgba(0, 150, 110, 0.75)';
+
+const BUMPS: Record<string, string> = {
+  post: 'Attention : un canon, un pylône ou un panneau !',
+  tree: 'Un sapin : contournez-le.',
+  house: 'Attention au bâtiment !',
+  fence: 'Un filet : contournez-le.',
+  box: 'Un box : contournez-le, ou prenez-le avec les outils du snowpark.',
+};
+
+const volumes = new WeakMap<ParkModule, number>();
+const moduleVolumeOf = (m: ParkModule): number => {
+  let v = volumes.get(m);
+  if (v === undefined) volumes.set(m, (v = moduleVolume(m)));
+  return v;
+};
+
+/** Ce qui fait qu'une nuit reste valable : mêmes pistes, mêmes canons, même quadrillage. */
+export function nightKey(w: World): string {
+  let sum = 0;
+  for (let i = 0; i < w.piste.length; i++) if (w.piste[i]) sum = (sum * 31 + i * w.piste[i]) % 1000000007;
+  return `${w.cols}x${w.rows}|${sum}|${w.pistes.map((p) => p.name + p.kind).join(',')}|${w.cannons.map((c) => `${c.x.toFixed(0)},${c.y.toFixed(0)}`).join(';')}`;
+}
+
+function nearestOn(a: [number, number], b: [number, number], x: number, y: number): [number, number] {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  return [a[0] + dx * t, a[1] + dy * t];
+}
+
+function ringDistance(ring: [number, number][], x: number, y: number): number {
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [px, py] = nearestOn(ring[j], ring[i], x, y);
+    best = Math.min(best, Math.hypot(x - px, y - py));
+  }
+  return best;
+}
+
+function disposeAll(o: THREE.Object3D): void {
+  o.traverse((m) => {
+    if (!(m instanceof THREE.Mesh)) return;
+    m.geometry.dispose();
+    (m.material as THREE.MeshLambertMaterial).map?.dispose();
+    (m.material as THREE.Material).dispose();
+  });
+}
+
+/** Les ancrages : un poteau orange et blanc, son anneau d'acier et un disque qu'on voit de loin. */
+function anchorPosts(list: Anchor[], ground: (x: number, y: number) => number): THREE.InstancedMesh {
+  const parts = [
+    painted(new THREE.CylinderGeometry(0.09, 0.11, 1.1, 12).translate(0, 0.45, 0), '#8a9199'),
+    painted(new THREE.TorusGeometry(0.14, 0.035, 8, 18).translate(0, 0.98, 0), '#30343a'),
+    ...[0, 1, 2, 3, 4].map((i) => painted(new THREE.CylinderGeometry(0.04, 0.04, 0.34, 8).translate(0.3, 0.2 + i * 0.5, 0), i % 2 ? '#ffffff' : '#ff6a00')),
+    ...[0, 1, 2, 3].map((i) => painted(new THREE.CylinderGeometry(0.04, 0.04, 0.17, 8).translate(0.3, 0.45 + i * 0.5, 0), i % 2 ? '#ff6a00' : '#ffffff')),
+    painted(new THREE.CylinderGeometry(0.3, 0.3, 0.05, 20).rotateX(Math.PI / 2).translate(0.3, 2.6, 0), '#ff6a00'),
+    painted(new THREE.CylinderGeometry(0.17, 0.17, 0.06, 20).rotateX(Math.PI / 2).translate(0.3, 2.6, 0), '#ffffff'),
+  ].map((g) => {
+    const o = g.index ? g.toNonIndexed() : g;
+    o.deleteAttribute('uv');
+    return o;
+  });
+  const geo = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'color'] as const) {
+    const all = parts.map((g) => g.getAttribute(name).array as Float32Array);
+    const joined = new Float32Array(all.reduce((n, a) => n + a.length, 0));
+    let at = 0;
+    for (const a of all) {
+      joined.set(a, at);
+      at += a.length;
+    }
+    geo.setAttribute(name, new THREE.BufferAttribute(joined, 3));
+  }
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }), Math.max(1, list.length));
+  mesh.count = list.length;
+  mesh.castShadow = true;
+  mesh.frustumCulled = false;
+  const m = new THREE.Matrix4();
+  list.forEach((a, i) => mesh.setMatrixAt(i, m.makeTranslation(a.x, ground(a.x, a.y), -a.y)));
+  return mesh;
+}
+
+/** L'échelle de couleurs du radar. */
+function legendOf(): HTMLElement[] {
+  const n = RADAR.length - 1;
+  const stops = RADAR.map(([h], i) => `rgb(${radarColor(h).join(',')}) ${((i / n) * 100).toFixed(1)}%`).join(', ');
+  const mark = (h: number) => el('span', { style: `left:${(RADAR.findIndex((r) => r[0] === h) / n) * 100}%` }, tall(h).replace('+0 cm', '0').replace(/^0 cm$/, '0'));
+  return [
+    el('p', { class: 'groom-ends' }, el('span', {}, 'Creux'), el('span', {}, 'Plat'), el('span', {}, 'Volume')),
+    el('div', { class: 'groom-scale', style: `background:linear-gradient(90deg, ${stops})` }),
+    el('div', { class: 'groom-marks' }, mark(-0.6), mark(0), mark(0.5), mark(2.4)),
+  ];
+}
+
+/** Le câble du treuil : un ruban fin tourné vers la caméra, qui se creuse et repose sur la neige. */
+class Rope {
+  readonly mesh: THREE.Mesh;
+  private n = 64;
+  private pos: Float32Array;
+
+  constructor() {
+    this.pos = new Float32Array((this.n + 1) * 6);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    const idx: number[] = [];
+    for (let i = 0; i < this.n; i++) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    g.setIndex(idx);
+    this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#23272c', side: THREE.DoubleSide }));
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+  }
+
+  draw(a: THREE.Vector3, b: THREE.Vector3, tight: number, eye: THREE.Vector3, ground: (x: number, y: number) => number): void {
+    const d = a.distanceTo(b);
+    const sag = (d * d * (1 - tight * 0.85)) / 900;
+    const p = new THREE.Vector3();
+    const dir = b.clone().sub(a).normalize();
+    const side = new THREE.Vector3();
+    for (let i = 0; i <= this.n; i++) {
+      // Plus de points près de la machine, là où on le voit.
+      const t = (i / this.n) ** 1.6;
+      p.lerpVectors(a, b, t);
+      p.y = Math.max(p.y - sag * 4 * t * (1 - t), Math.min(p.y, ground(p.x, -p.z) + 0.06));
+      const see = eye.clone().sub(p);
+      const wide = Math.max(0.016, see.length() * 0.00085);
+      side.crossVectors(dir, see).normalize().multiplyScalar(wide);
+      this.pos.set([p.x + side.x, p.y + side.y, p.z + side.z, p.x - side.x, p.y - side.y, p.z - side.z], i * 6);
+    }
+    this.mesh.geometry.getAttribute('position').needsUpdate = true;
+  }
+}
