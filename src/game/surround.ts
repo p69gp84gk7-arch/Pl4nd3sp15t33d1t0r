@@ -142,6 +142,8 @@ function aroundMaterial(w: World): THREE.MeshLambertMaterial {
           float grain = a.r * 0.5 + b.r * 0.3 + c.r * 0.2;
           float steep = 1.0 - n.y;
           vec3 snow = vec3(0.93, 0.955, 1.0) * (0.92 + grain * 0.14);
+          // Contre le domaine, la même neige que lui : pas de ligne à la jointure.
+          snow *= mix(vec3(0.88, 0.92, 0.965), vec3(1.0), smoothstep(0.0, 0.7, vWood.y));
           // La forêt : jusque vers 1 800 m, en taches, avec des arbres enneigés.
           float wood = smoothstep(1950.0, 1650.0, alt + (grain - 0.5) * 700.0) * (1.0 - smoothstep(0.34, 0.5, steep));
           // Clairières, avalanches et prés de fauche ; la lisière est frangée d'arbres isolés.
