@@ -93,6 +93,12 @@ export function placed(m: { x: number; y: number; dir: number }, u: number, v: n
 /** Longueur totale d'un module (m). */
 export const moduleLength = (m: ParkModule): number => (m.type === 'kick' ? m.ramp + m.table + m.land : m.ramp + m.len);
 
+/** Est-on sur un module, ou à moins de `margin` m ? */
+export function onModule(m: ParkModule, x: number, y: number, margin: number): boolean {
+  const [u, v] = local(m, x, y);
+  return u > -margin && u < moduleLength(m) + margin && Math.abs(v) < m.half + margin;
+}
+
 /** Largeur du talus de neige sur le côté, pour une hauteur donnée (m). */
 export const bank = (h: number): number => 0.35 + h * 0.95;
 

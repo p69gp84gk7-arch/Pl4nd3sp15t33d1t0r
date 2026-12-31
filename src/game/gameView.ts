@@ -57,7 +57,9 @@ import { CAMERAS, loadSettings, QUALITIES, saveSettings, SIZES, SLOPES, TURNS, t
 import { SkiTracks, SnowSpray } from './effects';
 import { FigurePad } from './figurePad';
 import { Film, FILM } from './film';
-import { buildParks, moduleLength, ParkGround, placed, traceParks } from './park';
+import { buildParks, onModule, ParkGround, traceParks } from './park';
+import { groundImage, wholePlan, type PlanImage } from './plan';
+import { spotAt, freePlace, StartMap, type Spot } from './startMap';
 import { buildParkModels, gatePosts } from './parkModels';
 import { depot } from './groomer';
 import { GroomMode } from './groomMode';
@@ -103,6 +105,8 @@ export interface GameOptions {
 }
 
 const LOOK_KEY = 'plan-des-pistes:jeu-tenue';
+/** Le point de départ posé sur la carte. */
+const startKey = (station: string) => userKey(`plan-des-pistes:jeu-depart:${station}`);
 const progressKey = (station: string) => userKey(`plan-des-pistes:jeu-progres:${station}`);
 
 /** Couleurs proposées pour la tenue et le matériel. */
@@ -347,11 +351,10 @@ export class GameView {
     );
     this.trickEl.hidden = true;
     this.buildPads();
+    // À ski, le petit plan ouvre la carte où l'on place le départ ; en dameuse, il s'agrandit sur place.
     this.mini.addEventListener('click', () => {
-      this.miniBig = !this.miniBig;
-      this.mini.classList.toggle('big', this.miniBig);
-      const who = this.grooming ? this.groom.s : this.skier;
-      if (this.world && who) this.drawMinimap(this.world, who, 0, true);
+      if (this.grooming) this.growMap(!this.miniBig);
+      else if (!this.paused) this.openMap(() => this.resume());
     });
     this.hud.hidden = true;
     this.mini.hidden = this.hud.hidden;
@@ -485,7 +488,7 @@ export class GameView {
         setRelief(w, SLOPES[this.settings.slopes].relief);
         w.parks = applyEdits(w, buildParks(parks, base), (this.parkEdits = parseEdits(this.opts.snowparks.read())), base);
         this.park = new ParkGround(w.parks, base);
-        this.mapImage = this.baseCanvas = undefined;
+        this.planImage = this.basePlan = undefined;
         this.world = w;
         this.deps = departures(w, src);
         this.zones = hasPisteZones(src) ? src.pistes.filter((p) => p.areas.length).length : 0;
@@ -707,7 +710,8 @@ export class GameView {
         { class: 'game-actions' },
         act('play', 'Continuer', () => this.resume(), 'primary'),
         act('rotate-ccw', this.grooming ? 'Repartir du départ' : 'Recommencer', () => this.restart()),
-        act('menu', 'Changer de départ', () => this.openMenu()),
+        this.grooming ? '' : act('map-pin', 'Départ sur la carte', () => this.openMap(() => this.openPause())),
+        act('menu', this.grooming ? 'Changer de départ' : 'Autres départs', () => this.openMenu()),
         this.grooming ? act('tractor', 'Damage', () => ((this.menuTab = 'damage'), this.openMenu())) : '',
       ),
       this.settingsPanel(() => this.openPause()),
@@ -785,7 +789,7 @@ export class GameView {
     const w = this.world;
     if (!w) return;
     this.park = new ParkGround(w.parks, (x, y) => heightAt(w, x, y));
-    this.baseCanvas = undefined;
+    this.basePlan = undefined;
     if (this.parkModels) {
       this.decor.remove(this.parkModels);
       disposeTree(this.parkModels);
@@ -840,6 +844,7 @@ export class GameView {
   private stopGroom(): void {
     if (!this.grooming) return;
     this.grooming = false;
+    this.growMap(false);
     this.foldGates();
     this.groom.leave();
     this.root.classList.remove('grooming');
@@ -924,8 +929,8 @@ export class GameView {
     const lifts = list('lift');
     const pistes = list('piste');
     const help = coarse()
-      ? `À gauche : tourner. À droite : accélérer, freiner, et sauter (tenir pour s’élancer, lâcher pour sauter). Dès que le skieur est en l’air, les boutons changent : Vrille pour tourner sur soi, Salto avant ou arrière (avec une vrille : un cork), et les neuf boutons des figures s’affichent ; tenez-en un, glissez le doigt pour en changer. Tenez « Rembobiner » pour revenir en arrière (jusqu’à ${FILM} secondes). Le bouton pause ouvre les réglages et le choix de la caméra. Au départ d’une remontée, touchez « Monter ».`
-      : `Flèches ← → (ou Q / D) pour tourner, ↑ (ou Z) pour accélérer (pousser, puis se mettre en boule), ↓ (ou S) pour freiner, Espace pour sauter (tenir pour s’élancer, lâcher pour sauter). B ou Retour arrière, tenu, pour rembobiner (jusqu’à ${FILM} secondes). E pour prendre une remontée, C pour changer de caméra, Échap pour la pause et les réglages. Une manette marche aussi.`;
+      ? `À gauche : tourner. À droite : accélérer, freiner, et sauter (tenir pour s’élancer, lâcher pour sauter). Dès que le skieur est en l’air, les boutons changent : Vrille pour tourner sur soi, Salto avant ou arrière (avec une vrille : un cork), et les neuf boutons des figures s’affichent ; tenez-en un, glissez le doigt pour en changer. Touchez le petit plan pour ouvrir la carte et placer le départ. Tenez « Rembobiner » pour revenir en arrière (jusqu’à ${FILM} secondes). Le bouton pause ouvre les réglages et le choix de la caméra. Au départ d’une remontée, touchez « Monter ».`
+      : `Flèches ← → (ou Q / D) pour tourner, ↑ (ou Z) pour accélérer (pousser, puis se mettre en boule), ↓ (ou S) pour freiner, Espace pour sauter (tenir pour s’élancer, lâcher pour sauter). B ou Retour arrière, tenu, pour rembobiner (jusqu’à ${FILM} secondes). E pour prendre une remontée, M pour ouvrir la carte et placer le départ, C pour changer de caméra, Échap pour la pause et les réglages. Une manette marche aussi.`;
     return el(
       'div',
       {},
@@ -934,8 +939,8 @@ export class GameView {
         { class: 'hint' },
         'Descends sur le vrai relief, entre les vraies bordures des pistes. Ski libre partout : le hors-piste est permis (la poudreuse et la forêt freinent un peu).',
       ),
-      this.world ? el('h3', {}, 'Ski libre : touchez la carte pour partir de n’importe où') : '',
-      this.world ? this.freeMap(this.world) : '',
+      this.world ? el('h3', {}, 'Partir de n’importe où') : '',
+      this.world ? this.mapStarts(this.world) : '',
       this.world && !this.zones
         ? el(
             'p',
@@ -990,133 +995,121 @@ export class GameView {
     );
   }
 
-  /** La carte du domaine (relief ombré, pistes, forêts, remontées) : un toucher fait partir de là. */
-  private mapImage?: { w: World; img: ImageData; scale: number };
-  private freeMap(w: World): HTMLElement {
-    if (this.mapImage?.w !== w) this.freeMapImage(w);
+  // ---------- La carte des départs ----------
+
+  /** Le plan vu de dessus (relief, pistes, forêts) et le même avec remontées et bâtiments, peints une fois. */
+  private planImage?: PlanImage;
+  private basePlan?: HTMLCanvasElement;
+  private ground(w: World): PlanImage {
+    if (this.planImage?.w !== w) this.planImage = groundImage(w);
+    return this.planImage;
+  }
+  private mapBase(w: World): HTMLCanvasElement {
+    return (this.basePlan ??= wholePlan(this.ground(w), this.lines));
+  }
+
+  /** Le point de départ posé sur la carte, gardé dans l'appareil (longitude, latitude). */
+  private ownStart(w: World): [number, number] | undefined {
+    try {
+      const at: unknown = JSON.parse(localStorage.getItem(startKey(this.opts.stationId())) ?? 'null');
+      if (!Array.isArray(at) || at.length !== 2 || !at.every((v) => Number.isFinite(v))) return undefined;
+      const [x, y] = w.frame.toLocal(at[0] as number, at[1] as number);
+      return groundOf(w).inside(x, y) ? this.freeAt(w, x, y) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** La place libre la plus proche : ni dans un arbre, ni contre un pylône, ni sur un module du snowpark. */
+  private freeAt(w: World, x: number, y: number): [number, number] {
+    return freePlace(w, x, y, (px, py) => !!this.posts.hit(px, py, 2) || !!this.trunks.hit(px, py, 1.2) || w.parks.some((p) => p.modules.some((m) => onModule(m, px, py, 2))));
+  }
+
+  /** La carte en plein écran ; `back` : où l'on revient en la fermant. */
+  private map?: StartMap;
+  private get onMap(): boolean {
+    return !!this.map?.root.isConnected && !this.menu.hidden;
+  }
+  private openMap(back: () => void, near?: [number, number]): void {
+    const w = this.world;
+    if (!w) return;
+    this.paused = true;
+    this.keys.clear();
+    this.hud.hidden = this.mini.hidden = this.pads.hidden = true;
+    const ground = groundOf(w);
+    this.map = new StartMap({
+      world: w,
+      ground: this.ground(w),
+      lifts: this.lines,
+      who: this.playing ? (this.grooming ? this.groom.s : this.skier) : undefined,
+      point: this.ownStart(w),
+      near,
+      free: (x, y) => this.freeAt(w, x, y),
+      heading: (x, y) => downhill(ground, x, y, 8),
+      placed: ([x, y]) => localStorage.setItem(startKey(this.opts.stationId()), JSON.stringify(w.frame.toLngLat(x, y).map((v) => +v.toFixed(7)))),
+      go: (s) => this.goSpot(s),
+      close: back,
+      touch: coarse(),
+    });
+    this.menu.hidden = false;
+    this.menu.replaceChildren(this.map.root);
+    this.map.start();
+  }
+
+  private goSpot(s: Spot): void {
+    this.go({ label: s.name, type: 'piste', kind: '', x: s.x, y: s.y, alt: s.alt });
+  }
+
+  /** En haut de l'onglet Départs : le dernier point posé, et le plan à toucher. */
+  private mapStarts(w: World): HTMLElement {
+    const own = this.ownStart(w);
+    const place = el('button', { type: 'button', class: 'primary' }, icon('map-pin'), 'Placer mon départ sur la carte');
+    const toMenu = () => this.openMenu();
+    place.addEventListener('click', () => this.openMap(toMenu));
+    const again: HTMLElement[] = [];
+    if (own) {
+      const s = spotAt(w, ...own);
+      const b = el('button', { type: 'button' }, icon('play'), `Repartir de mon point : ${s.name}, ${Math.round(s.alt)} m`);
+      b.addEventListener('click', () => this.goSpot(s));
+      again.push(b);
+    }
     const base = this.mapBase(w);
-    const { scale } = this.mapImage!;
-    const canvas = el('canvas', { class: 'game-map', width: String(base.width), height: String(base.height) }) as HTMLCanvasElement;
+    const canvas = el('canvas', { class: 'game-map', width: String(base.width), height: String(base.height), title: 'Placer le départ ici' }) as HTMLCanvasElement;
     const ctx = canvas.getContext('2d');
-    const toPx = (x: number, y: number): [number, number] => [((x - w.west) / w.cell) * scale, ((w.north - y) / w.cell) * scale];
     if (ctx) {
       ctx.drawImage(base, 0, 0);
-      if (this.skier && this.playing) {
-        const [px, py] = toPx(this.skier.x, this.skier.y);
-        ctx.fillStyle = '#d62828';
+      const dot = (x: number, y: number, color: string) => {
+        ctx.fillStyle = color;
         ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(px, py, 5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(((x - w.west) / (w.cols * w.cell)) * base.width, ((w.north - y) / (w.rows * w.cell)) * base.height, 8, 0, Math.PI * 2);
         ctx.stroke();
-      }
+        ctx.fill();
+      };
+      const who = this.playing ? (this.grooming ? this.groom.s : this.skier) : undefined;
+      if (who) dot(who.x, who.y, '#d62828');
+      if (own) dot(...own, '#1f6fd1');
     }
     canvas.addEventListener('click', (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
-      const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
-      const x = w.west + (px / scale) * w.cell;
-      const y = w.north - (py / scale) * w.cell;
-      if (!groundOf(w).inside(x, y)) return;
-      this.go({ label: 'Ski libre', type: 'piste', kind: '', x, y, alt: trueAltitude(w, heightAt(w, x, y)) });
+      const r = canvas.getBoundingClientRect();
+      // Sans le bord de l'image, qui n'en fait pas partie.
+      const fx = (e.clientX - r.left - canvas.clientLeft) / canvas.clientWidth;
+      const fy = (e.clientY - r.top - canvas.clientTop) / canvas.clientHeight;
+      this.openMap(toMenu, [w.west + fx * w.cols * w.cell, w.north - fy * w.rows * w.cell]);
     });
-    return canvas;
-  }
-
-  /** L'image du relief ombré, des pistes et des forêts. */
-  private freeMapImage(w: World): void {
-    const longSide = 1100;
-    const scale = Math.min(1, longSide / Math.max(w.cols, w.rows));
-    const W = Math.max(1, Math.round(w.cols * scale));
-    const H = Math.max(1, Math.round(w.rows * scale));
-    const img = new ImageData(W, H);
-    const tints = w.pistes.map((p) => {
-      const n = parseInt(pisteColor(p.kind).slice(1), 16);
-      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-    });
-    for (let py = 0; py < H; py++)
-      for (let px = 0; px < W; px++) {
-        const c = Math.min(w.cols - 2, Math.floor(px / scale));
-        const r = Math.min(w.rows - 2, Math.floor(py / scale));
-        const i = r * w.cols + c;
-        // Ombrage : lumière du nord-ouest.
-        const dx = (w.h[i + 1] - w.h[i]) / w.cell;
-        const dy = (w.h[i + w.cols] - w.h[i]) / w.cell;
-        const light = Math.max(0.55, Math.min(1.08, 0.9 - dx * 0.9 + dy * 0.9));
-        let col = [238, 243, 250];
-        if (w.piste[i]) {
-          const t = tints[w.piste[i] - 1];
-          col = [t[0] * 0.55 + 255 * 0.45, t[1] * 0.55 + 255 * 0.45, t[2] * 0.55 + 255 * 0.45];
-        } else if (w.surf[i] === FOREST) col = [150, 178, 160];
-        const k = (py * W + px) * 4;
-        img.data[k] = Math.min(255, col[0] * light);
-        img.data[k + 1] = Math.min(255, col[1] * light);
-        img.data[k + 2] = Math.min(255, col[2] * light);
-        img.data[k + 3] = 255;
-      }
-    this.mapImage = { w, img, scale };
-  }
-
-  /** Le fond de carte (relief, pistes, forêts, remontées, canons), dessiné une fois. */
-  private baseCanvas?: { w: World; canvas: HTMLCanvasElement };
-  private mapBase(w: World): HTMLCanvasElement {
-    if (this.baseCanvas?.w === w) return this.baseCanvas.canvas;
-    if (this.mapImage?.w !== w) this.freeMapImage(w);
-    const { img, scale } = this.mapImage!;
-    const canvas = document.createElement('canvas');
-    canvas.width = img.width;
-    canvas.height = img.height;
-    const ctx = canvas.getContext('2d');
-    const toPx = (x: number, y: number): [number, number] => [((x - w.west) / w.cell) * scale, ((w.north - y) / w.cell) * scale];
-    if (ctx) {
-      ctx.putImageData(img, 0, 0);
-      ctx.strokeStyle = '#2a2e33';
-      ctx.lineWidth = 1.5;
-      for (const l of this.lines) {
-        ctx.beginPath();
-        l.pts.forEach(([x, y], k) => (k ? ctx.lineTo(...toPx(x, y)) : ctx.moveTo(...toPx(x, y))));
-        ctx.stroke();
-      }
-      // Les canons à neige : de petits points bleus.
-      ctx.fillStyle = '#0288d1';
-      for (const c of w.cannons) {
-        const [px, py] = toPx(c.x, c.y);
-        ctx.fillRect(px - 0.8, py - 0.8, 1.8, 1.8);
-      }
-      // Les snowparks : l'axe en orange, les kicks en travers et les box en long.
-      for (const p of w.parks) {
-        ctx.strokeStyle = 'rgba(255, 111, 0, 0.45)';
-        ctx.lineWidth = ((p.half * 2) / w.cell) * scale;
-        ctx.beginPath();
-        p.path.forEach(([x, y], k) => (k ? ctx.lineTo(...toPx(x, y)) : ctx.moveTo(...toPx(x, y))));
-        ctx.stroke();
-        ctx.strokeStyle = '#b34700';
-        ctx.lineWidth = 1.4;
-        for (const m of p.modules) {
-          const [a, b] = m.type === 'kick' ? [placed(m, m.ramp, -5), placed(m, m.ramp, 5)] : [placed(m, 0, 0), placed(m, moduleLength(m), 0)];
-          ctx.beginPath();
-          ctx.moveTo(...toPx(...a));
-          ctx.lineTo(...toPx(...b));
-          ctx.stroke();
-        }
-      }
-      // Les bâtiments.
-      ctx.fillStyle = '#8d7b6a';
-      for (const b of w.buildings) {
-        ctx.beginPath();
-        b.ring.forEach(([x, y], k) => (k ? ctx.lineTo(...toPx(x, y)) : ctx.moveTo(...toPx(x, y))));
-        ctx.fill();
-      }
-    }
-    this.baseCanvas = { w, canvas };
-    return canvas;
+    return el('div', {}, el('div', { class: 'game-actions' }, place, ...again), canvas);
   }
 
   /** Le petit plan des pistes en jeu : autour du skieur (ou tout le domaine si on l'agrandit). */
-  private mini = el('canvas', { class: 'game-minimap', 'aria-label': 'Plan des pistes (toucher pour agrandir)' }) as HTMLCanvasElement;
+  private mini = el('canvas', { class: 'game-minimap', 'aria-label': 'Plan des pistes (toucher pour l’agrandir)', title: 'Ouvrir la carte et placer le départ (M)' }) as HTMLCanvasElement;
   private miniBig = false;
   private miniClock = 0;
+  private growMap(big: boolean): void {
+    this.miniBig = big;
+    this.mini.classList.toggle('big', big);
+    if (this.world && this.grooming && this.groom.s) this.drawMinimap(this.world, this.groom.s, 0, true);
+  }
   private drawMinimap(w: World, s: { x: number; y: number; heading: number }, dt: number, force = false): void {
     this.miniClock += dt;
     if (!force && this.miniClock < 0.15) return;
@@ -1132,7 +1125,7 @@ export class GameView {
     const ctx = c.getContext('2d');
     if (!ctx) return;
     const base = this.mapBase(w);
-    const { scale } = this.mapImage!;
+    const { scale } = this.ground(w);
     const W = c.width;
     const H = c.height;
     ctx.fillStyle = '#e9eef5';
@@ -1455,6 +1448,15 @@ export class GameView {
     if (!this.active) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    if (this.onMap) {
+      if (down && !e.ctrlKey && !e.metaKey && this.map!.key(e)) e.preventDefault();
+      return;
+    }
+    // La lettre M, où qu'elle soit sur le clavier.
+    if (down && !e.repeat && e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.metaKey && this.playing && !this.paused && !this.grooming) {
+      this.openMap(() => this.resume());
+      return;
+    }
     if (down && e.code === 'Escape') {
       if (!this.playing) return;
       if (this.paused) this.resume();
@@ -1559,7 +1561,8 @@ export class GameView {
     const dt = this.paused || this.ride ? real : this.film.ease(real);
     if (!this.paused) this.lastDt = this.film.rewinding ? real : dt;
     const w = this.world;
-    if (!w || !this.renderer) return;
+    // La carte des départs couvre tout l'écran : rien à dessiner derrière.
+    if (!w || !this.renderer || this.onMap) return;
     this.liftClock += dt * (this.ride && !this.paused ? rideFast(this.lines[this.ride.lift]) : 1);
     if (this.playing && this.grooming) {
       if (!this.paused) this.groomPad();

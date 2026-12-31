@@ -147,12 +147,21 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 
 - **Petit plan des pistes** : en haut à gauche, un plan autour du skieur (pistes, forêts,
   remontées, bâtiments, canons), le nord en haut, avec une flèche rouge pour le skieur. On le
-  touche pour voir tout le domaine, et on le touche encore pour le réduire.
+  touche pour ouvrir la **carte des départs** (ci-dessous) ; en dameuse, il s'agrandit sur place.
 - **Départs** : au début, la caméra tourne au-dessus du domaine et une liste propose de partir
   du **haut d'une remontée** ou du **haut d'une piste**, de la plus haute à la plus basse.
-- **Ski libre sur tout le domaine** : une carte du domaine (relief, pistes, forêts, remontées)
-  est en haut de l'onglet Départs ; on la touche pour partir de n'importe où. Le hors-piste est
-  permis : la **poudreuse** et la **forêt** freinent un peu plus que la piste damée.
+- **Placer le départ sur la carte** : une carte du domaine en plein écran, avec les noms des
+  pistes et des remontées. On l'ouvre en touchant le petit plan (ou touche **M**), par le menu
+  pause (**Départ sur la carte**) ou par l'onglet Départs.
+  - On touche l'endroit voulu : une **épingle bleue** s'y pose, avec une flèche dans le sens de la
+    descente, et le bas de l'écran donne la piste, l'altitude et la pente. On fait glisser
+    l'épingle pour l'ajuster, puis **Partir d'ici**.
+  - Un doigt (ou la souris) déplace la carte ; deux doigts, la molette ou **+ / −** l'agrandissent.
+  - Dans un bâtiment, un arbre, un pylône ou sur un kick, l'épingle se pose juste à côté.
+  - Le point est gardé dans l'appareil : **Recommencer** y ramène, et l'onglet Départs propose d'en
+    repartir. Fermer la carte sans partir reprend la descente où elle en était.
+- **Ski libre sur tout le domaine** : le hors-piste est permis ; la **poudreuse** et la **forêt**
+  freinent un peu plus que la piste damée.
 - **La glisse, comme l'enseignent les moniteurs** :
   - on **pivote** les skis (plus facilement lentement qu'à grande vitesse) ; la trace suit
     ensuite les skis autant que les **carres** tiennent. Virage court et rond : les carres
@@ -296,14 +305,14 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - au clavier : flèches **← →** (ou **Q / D**) pour tourner, **↑** (ou **Z**) pour
     **accélérer** (pousser sur les bâtons, puis se mettre en boule une fois lancé), **↓** (ou
     **S**) pour freiner, **Espace** pour sauter, puis **1** à **9** pour les figures en l'air, **E** pour prendre une remontée, **R** pour
-    repartir du même départ (ou recommencer le défi, chrono compris), **B** (ou **Retour arrière**, tenu) pour rembobiner, **C** pour changer de caméra, **Échap** pour la pause ;
+    repartir du même départ (ou recommencer le défi, chrono compris), **B** (ou **Retour arrière**, tenu) pour rembobiner, **M** pour la carte des départs, **C** pour changer de caméra, **Échap** pour la pause ;
   - sur tablette et téléphone : de gros boutons en bas de l'écran, **Gauche** et **Droite**
     sous le pouce gauche, **Accélérer**, **Freiner** et **Sauter** sous le pouce droit, **Rembobiner** à gauche, et
     les neuf figures à droite quand le skieur est en l'air ; on peut en tenir plusieurs à la fois, et taper deux fois vite n'agrandit pas la page ;
   - à la **manette** : stick gauche (ou croix) pour tourner, **A** pour sauter, gâchette
     droite pour accélérer, gâchette gauche pour freiner, **stick droit** (ou
     **X**, **LB / RB**) pour les figures en l'air, **B** pour changer de caméra, **Y** pour prendre une remontée, **Select** pour rembobiner, **Start** pour la pause.
-- **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, changer de départ, et
+- **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, placer le départ sur la carte, choisir un autre départ, et
   les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
     caméra en haut de l'écran) ;
@@ -1182,6 +1191,8 @@ src/
     airPoses.ts      les poses des figures de freestyle, à skis et en snowboard
     liftModels.ts    sièges, cabines, pylônes et gares d'après les vrais modèles
     buildings.ts     les bâtiments (chalets, résidences, Grand Hôtel)
+    plan.ts          le plan vu de dessus (petit plan et carte des départs)
+    startMap.ts      la carte en plein écran où l'on place le départ
     park.ts          les snowparks : kicks et box (parkModels.ts : leur dessin)
     parkEdit.ts      refaire un snowpark : préformes, place libre, enregistrement
     snowpack.ts      la neige à travailler : tas, creux, volumes, part damée
