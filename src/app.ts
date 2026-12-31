@@ -1287,6 +1287,12 @@ function gameSource(): GameSource | undefined {
             : undefined;
       return type ? [{ coord: f.geometry.coordinates, label: name || type.label, color: type.color }] : [];
     }),
+    // Les sommets et les cols : des repères sur la carte des départs.
+    peaks: fc.features.flatMap((f) => {
+      const { layer, name, ele } = f.properties;
+      if (layer !== 'peaks' || !name || f.geometry.type !== 'Point') return [];
+      return [{ coord: f.geometry.coordinates, name, ...(Number(ele) > 0 ? { ele: Number(ele) } : {}) }];
+    }),
     // Les bâtiments de l'Éditeur, avec leur hauteur.
     buildings: fc.features
       .filter((f) => f.properties.layer === 'buildings')
