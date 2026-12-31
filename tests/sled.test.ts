@@ -58,6 +58,35 @@ describe('nivoculteur : la motoneige', () => {
     expect(radius(22)).toBeGreaterThan(30);
   });
 
+  it('ne quitte jamais le sol en descente, en dévers, ni quand la pente se casse doucement', () => {
+    const fly = (g: SledGround, turn: (t: number) => number, speed = 12) => {
+      const s = startSled(0, 0, 0, g);
+      s.speed = speed;
+      let air = 0;
+      let gap = 0;
+      for (let t = 0; t < 12; t += 1 / 60) {
+        rideSled(s, { go: s.speed < 19 ? 1 : 0, turn: turn(t) }, 1 / 60, g);
+        if (s.air) air++;
+        gap = Math.max(gap, Math.abs(s.z - g.height(s.x, s.y)));
+      }
+      return { air, gap };
+    };
+    const straight = () => 0;
+    const weave = (t: number) => Math.sin(t * 1.4) * 0.8;
+    // Descentes régulières, en ligne droite et en zigzag.
+    for (const rise of [-0.1, -0.25, -0.4]) for (const turn of [straight, weave]) expect(fly(plane(rise), turn).air).toBe(0);
+    // En travers de la pente : la machine reste posée sur la neige.
+    const across: SledGround = { ...plane(), height: (x) => x * 0.25 };
+    for (const turn of [straight, weave]) {
+      const { air, gap } = fly(across, turn);
+      expect(air).toBe(0);
+      expect(gap).toBeLessThan(0.25);
+    }
+    // Du plat à une pente de 30 %, sur une quarantaine de mètres.
+    const roll = plane(0, 'piste', (y) => (y < 60 ? 0 : y < 100 ? -((y - 60) ** 2) * (0.3 / 80) : -6 - (y - 100) * 0.3));
+    expect(fly(roll, straight, 17).air).toBe(0);
+  });
+
   it('décolle sur une bosse, et retombe', () => {
     const g = plane(0, 'piste', (y) => (y > 60 && y < 72 ? (y - 60) * 0.35 : 0));
     const s = startSled(0, 0, 0, g);

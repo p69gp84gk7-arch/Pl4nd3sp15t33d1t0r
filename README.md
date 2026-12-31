@@ -334,7 +334,8 @@ Le menu du jeu a sept onglets (le dernier, **Réglages**, est celui du menu paus
 
 - **Départs** : la liste des départs ci-dessus.
 - **Damage** : prendre la dameuse (voir plus bas), et ce qui est déjà fait cette nuit.
-- **Nivoculteur** : la neige de culture en motoneige (voir plus bas), avec la difficulté et le bilan.
+- **Nivoculteur** : la neige de culture, en motoneige, à skis ou en snowboard (voir plus bas), avec la
+  difficulté et le bilan.
 - **Défis** : une descente chronométrée par piste nommée (assez longue), du haut jusqu'au
   bas de la piste. Une banderole rouge marque l'arrivée, le chrono part au premier mouvement.
   Médailles d'**or**, d'**argent** et de **bronze** selon le temps (calculé d'après la longueur
@@ -363,7 +364,9 @@ n'est pas compté.
 - **Les tas des canons** : chaque canon au bord d'une piste a laissé un tas de neige (un ventilateur
   plus qu'une perche). La **lame** le pousse et l'étale ; pleine (14 m³), elle déborde en cordons sur
   les côtés. La neige n'est ni créée ni perdue. Le tas est « étalé » quand il en reste moins de 45 cm.
-- **La lame se règle comme la vraie** (bouton **Réglages** : un dessin et un curseur par mouvement) :
+- **La lame se règle comme la vraie**, tout au clavier : en bas de l'écran, chaque mouvement montre ses
+  deux touches, la lettre écrite dessus, et sa valeur ; la touche tenue s'allume. Le bouton **Réglages**
+  ajoute un dessin et un curseur par mouvement (au doigt, c'est lui qui règle la lame) :
   - **l'orientation**, jusqu'à 25° à gauche ou à droite : la neige file en cordon du côté choisi ;
   - **le gavage**, son angle d'attaque : penchée vers l'avant, elle mord et creuse jusqu'à 14 cm sous
     la hauteur réglée, mais demande plus de force ; vers l'arrière, elle glisse sur la neige, la prend
@@ -392,9 +395,9 @@ n'est pas compté.
   « Nouvelle nuit ».
 - **Commandes** :
   - clavier et souris : flèches ou **ZQSD** pour conduire (elle pivote sur place), **Espace** pour la
-    lame, **Page haut / bas**, **U / J** ou la molette pour sa hauteur, **B / N** pour
-    l'orienter, **I / K** pour le gavage, **O / L** pour ouvrir et fermer les oreilles, **G** pour le
-    panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
+    lame, **U / J** (ou Page haut / bas, ou la molette) pour sa hauteur, **B / N** pour l'orienter,
+    **I / K** pour le gavage, **Y / H** pour ouvrir et fermer l'oreille gauche, **O / L** la droite,
+    **X** pour la remettre droite, **G** pour le panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
     **Entrée** pour poser. La souris tenue sur l'image tourne la vue ; **C** change de caméra
     (cabine comprise), **R** ramène au départ ;
   - tablette et téléphone : **Gauche / Droite** à gauche, **Avancer / Reculer** et **Lame + / −** à
@@ -406,10 +409,15 @@ n'est pas compté.
 
 ### Nivoculteur : la neige de culture
 
-L'onglet **Nivoculteur** du menu met au guidon d'une motoneige, de 7 h à 15 h (une douzaine de
-minutes de jeu). Le but : **faire de la neige**, et **réparer les pannes** qui s'enchaînent sur tout
+L'onglet **Nivoculteur** du menu ouvre la journée du nivoculteur, de 7 h à 15 h (une douzaine de
+minutes de jeu), en motoneige, à skis ou en snowboard. Le but : **faire de la neige**, et **réparer les pannes** qui s'enchaînent sur tout
 le domaine, le plus vite possible.
 
+- **Se déplacer**, au choix dans le menu, dans la pause, ou en jouant (à l'arrêt, bouton aux deux
+  flèches ou touche **X**) :
+  - la **motoneige** monte partout et tire les canons ;
+  - les **skis** ou le **snowboard** ont la même glisse que le ski libre, avec les figures, le retour en
+    arrière et les remontées pour monter ; une remorque, elle, demande la motoneige.
 - **Les pannes** : une flèche rouge et le petit plan mènent à l'alarme choisie. Deux niveaux :
   - **Débutant** : l'alarme dit ce qui ne va pas ; près du canon, on garde le bouton appuyé ;
   - **Pro** : l'alarme ne dit pas tout. On **regarde** les signes (buses, filtre, coffret, turbine…),
@@ -448,7 +456,9 @@ le domaine, le plus vite possible.
   - clavier et souris : flèches ou **ZQSD** pour conduire, **E** pour agir (allumer, réparer, entrer),
     **O** pour orienter (**B / N** la direction, **I / K** l'inclinaison), **T** pour accrocher et
     poser, **P** pour l'ordinateur, **V** pour l'alarme suivante ; en Pro, **1** à **9** pour regarder ou
-    réparer et **F** pour passer de l'un à l'autre. **C** change de caméra, **R** ramène au départ ;
+    réparer et **F** pour passer de l'un à l'autre. **X** change de motoneige à skis ou snowboard,
+    **C** change de caméra, **R** ramène au départ. À skis, les autres touches sont celles du ski
+    libre, et **Entrée** prend la remontée quand un canon est tout près ;
   - tablette et téléphone : **Gauche / Droite** à gauche, **Gaz / Frein** à droite, le reste en
     touchant les boutons ; un doigt sur l'image tourne la vue ;
   - manette : stick gauche et gâchettes pour conduire, **A** pour agir, **X** orienter (puis la croix),

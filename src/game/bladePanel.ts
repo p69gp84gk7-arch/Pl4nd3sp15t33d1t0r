@@ -1,10 +1,12 @@
 /**
- * Le panneau de réglage de la lame : un dessin vu de dessus (l'orientation et les oreilles) et de
- * côté (le gavage), et un curseur par réglage, à la souris ou au doigt.
+ * Le panneau de réglage de la lame. Une ligne par mouvement, avec ses deux touches : la lettre du
+ * clavier est écrite dessus, et on peut aussi les tenir à la souris. Replié, c'est une simple barre ;
+ * ouvert, il montre en plus un curseur par réglage et un dessin de la lame, vue de dessus
+ * (l'orientation et les oreilles) et de côté (le gavage).
  */
 import { el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
-import { ANGLE, PANEL, type BladeSet } from './groomer';
+import { ANGLE, BLADE, PANEL, type BladeSet } from './groomer';
 
 const num = (v: number) => String(Math.round(Math.abs(v)));
 const degrees = (a: number) => Math.round((a * 180) / Math.PI);
@@ -22,6 +24,26 @@ export function bladeText(b: BladeSet): string {
   return both < 0.1 ? 'ouverte' : both > 0.9 ? 'fermée' : 'droite';
 }
 
+/** Les mouvements de la lame que l'on tient, et la touche de chacun (la même en AZERTY et en QWERTY). */
+export const BLADE_KEYS = {
+  up: 'U',
+  down: 'J',
+  angleLeft: 'B',
+  angleRight: 'N',
+  bite: 'I',
+  glide: 'K',
+  leftOpen: 'Y',
+  leftShut: 'H',
+  rightOpen: 'O',
+  rightShut: 'L',
+} as const;
+export type BladeKey = keyof typeof BLADE_KEYS;
+/** La touche qui remet la lame droite. */
+export const STRAIGHT_KEY = 'X';
+
+/** Ce que règle chaque ligne : la hauteur de travail, ou un mouvement de la lame. */
+export type BladeDial = 'keep' | keyof BladeSet;
+
 const NS = 'http://www.w3.org/2000/svg';
 function shape(tag: string, attrs: Record<string, string | number>): SVGElement {
   const e = document.createElementNS(NS, tag);
@@ -35,16 +57,32 @@ const [CX, CY] = [62, 42];
 
 export class BladePanel {
   readonly root: HTMLElement;
-  private rows: { key: keyof BladeSet; most: number; input: HTMLInputElement; out: HTMLElement; text(v: number): string }[] = [];
+  private rows: { key: BladeDial; most: number; input: HTMLInputElement; out: HTMLElement }[] = [];
+  private caps = new Map<BladeKey, HTMLElement>();
   private top = shape('path', { class: 'groom-plate', fill: 'none' });
   private tips = shape('path', { class: 'groom-tips', fill: 'none' });
   private flow = shape('path', { class: 'groom-flow', fill: 'none' });
   private side = shape('path', { class: 'groom-plate', fill: 'none' });
   private drawn = '';
 
-  /** `change` : un curseur a bougé ; `reset` : tout remettre au neutre. */
-  constructor(change: (key: keyof BladeSet, value: number) => void, reset: () => void) {
-    const row = (key: keyof BladeSet, label: string, ends: [string, string], from: number, most: number, text: (v: number) => string) => {
+  /** `change` : un curseur a bougé ; `hold` : une touche dessinée est tenue ; `reset` : tout remettre au neutre. */
+  constructor(change: (key: BladeDial, value: number) => void, hold: (key: BladeKey, on: boolean) => void, reset: () => void) {
+    const cap = (key: BladeKey, what: string, label: string) => {
+      const b = el('button', { type: 'button', class: 'groom-key', title: `${label} : ${what} (${BLADE_KEYS[key]})`, 'aria-label': `${label} : ${what}` }, el('kbd', {}, BLADE_KEYS[key]), el('small', {}, what));
+      const set = (on: boolean) => (e: Event) => {
+        e.preventDefault();
+        hold(key, on);
+      };
+      b.addEventListener('pointerdown', (e) => {
+        b.setPointerCapture?.(e.pointerId);
+        set(true)(e);
+      });
+      for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, set(false));
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+      this.caps.set(key, b);
+      return b;
+    };
+    const row = (key: BladeDial, label: string, less: [BladeKey, string], more: [BladeKey, string], from: number, most: number) => {
       const input = el('input', { type: 'range', min: String(from), max: '100', step: '1', 'aria-label': label }) as HTMLInputElement;
       const out = el('output', {}, '');
       input.addEventListener('input', () => {
@@ -54,8 +92,8 @@ export class BladePanel {
       });
       // Le curseur rend le clavier au conducteur.
       input.addEventListener('change', () => input.blur());
-      this.rows.push({ key, most, input, out, text });
-      return el('label', {}, el('span', {}, label, out), input, el('small', { 'aria-hidden': 'true' }, el('i', {}, ends[0]), el('i', {}, ends[1])));
+      this.rows.push({ key, most, input, out });
+      return el('div', { class: `groom-row ${key}` }, el('span', {}, el('b', {}, label), out), cap(...less, label), input, cap(...more, label));
     };
     const svg = shape('svg', { viewBox: '0 0 168 84', class: 'groom-drawing', 'aria-hidden': 'true' });
     const machine = shape('g', { class: 'groom-body' });
@@ -63,46 +101,53 @@ export class BladePanel {
     machine.append(shape('rect', { x: CX - 0.7 * M, y: CY + 18, width: 1.4 * M, height: 34, rx: 4 }));
     // De côté : la neige, et la lame qui se penche.
     svg.append(machine, this.flow, this.top, this.tips, shape('path', { d: 'M124 66H164', class: 'groom-snow' }), this.side);
-    const back = el('button', { type: 'button', class: 'groom-act' }, icon('rotate-ccw', 18), el('span', {}, 'Remettre droite'));
+    const back = el('button', { type: 'button', class: 'groom-act', title: `Remettre la lame droite (${STRAIGHT_KEY})` }, icon('rotate-ccw', 18), el('span', {}, 'Remettre droite'), el('kbd', {}, STRAIGHT_KEY));
     back.addEventListener('click', () => {
       back.blur();
       reset();
     });
     this.root = el(
       'div',
-      { class: 'groom-set', hidden: '' },
+      { class: 'groom-set slim' },
       el('div', { class: 'groom-view' }, svg as unknown as HTMLElement, back),
       el(
         'div',
         { class: 'groom-rows' },
-        row('angle', 'Orientation', ['gauche', 'droite'], -100, ANGLE, angleText),
-        row('bite', 'Gavage', ['glisse', 'mord'], -100, 1, biteText),
-        row('left', 'Oreille gauche', ['ouverte', 'fermée'], 0, 1, earText),
-        row('right', 'Oreille droite', ['ouverte', 'fermée'], 0, 1, earText),
+        row('keep', 'Hauteur', ['down', 'baisser'], ['up', 'monter'], 0, BLADE.high),
+        row('angle', 'Orientation', ['angleLeft', 'gauche'], ['angleRight', 'droite'], -100, ANGLE),
+        row('bite', 'Gavage', ['glide', 'glisse'], ['bite', 'mord'], -100, 1),
+        row('left', 'Oreille gauche', ['leftOpen', 'ouvrir'], ['leftShut', 'fermer'], 0, 1),
+        row('right', 'Oreille droite', ['rightOpen', 'ouvrir'], ['rightShut', 'fermer'], 0, 1),
       ),
     );
   }
 
+  /** Ouvert : les curseurs et le dessin ; sinon, la barre des touches. */
   get open(): boolean {
-    return !this.root.hidden;
+    return !this.root.classList.contains('slim');
   }
   set open(on: boolean) {
-    this.root.hidden = !on;
+    this.root.classList.toggle('slim', !on);
     this.drawn = '';
   }
 
+  /** Allume les touches tenues, au clavier comme à la souris. */
+  light(on: (key: BladeKey) => boolean): void {
+    for (const [key, b] of this.caps) b.classList.toggle('on', on(key));
+  }
+
   /** Remet le dessin et les curseurs d'accord avec la lame (`load` : part de la contenance, 0 à 1). */
-  update(set: BladeSet, now: BladeSet, load: number): void {
-    if (this.root.hidden) return;
-    const key = [...Object.values(set), ...Object.values(now), load].map((v) => v.toFixed(2)).join();
+  update(set: BladeSet, now: BladeSet, load: number, keep: number, working: boolean): void {
+    const key = [...Object.values(set), ...Object.values(now), load, keep, +working].map((v) => v.toFixed(2)).join();
     if (key === this.drawn) return;
     this.drawn = key;
+    const text: Record<BladeDial, string> = { keep: working ? `${num(keep * 100)} cm` : 'levée', angle: angleText(set.angle), bite: biteText(set.bite), left: earText(set.left), right: earText(set.right) };
     for (const r of this.rows) {
-      const v = Math.round((set[r.key] / r.most) * 100);
+      const v = Math.round(((r.key === 'keep' ? keep : set[r.key]) / r.most) * 100);
       if (Math.abs(+r.input.value - v) > 0.5 && document.activeElement !== r.input) r.input.value = String(v);
-      const t = r.text(set[r.key]);
-      if (r.out.textContent !== t) r.out.textContent = t;
+      if (r.out.textContent !== text[r.key]) r.out.textContent = text[r.key];
     }
+    if (!this.open) return;
     // Vue de dessus, l'avant de la machine en haut.
     const [s, c] = [Math.sin(now.angle), Math.cos(now.angle)];
     const at = (x: number, f: number) => `${(CX + (x * c + f * s) * M).toFixed(1)} ${(CY + (x * s - f * c) * M).toFixed(1)}`;
