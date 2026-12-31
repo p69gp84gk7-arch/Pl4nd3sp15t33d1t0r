@@ -68,6 +68,11 @@ describe('carte des départs : l’endroit choisi', () => {
     const [W, S, E, N] = pistesBox(w);
     expect(Math.max(Math.abs(W + 300), Math.abs(S + 200), Math.abs(E - 200), Math.abs(N - 160))).toBeLessThanOrEqual(8);
     expect(pistesBox(domain([]))).toEqual(worldBbox(w));
+    // Le plus haut sommet est dans la vue ; les autres, non (ici, plus on est au nord, plus c'est haut).
+    w.peaks = [{ x: -500, y: 300, name: 'Haut' }, { x: 500, y: -350, name: 'Bas' }];
+    expect(pistesBox(w).slice(0, 1)).toEqual([-500]);
+    expect(pistesBox(w)[3]).toBe(300);
+    expect(pistesBox(w)[1]).toBeCloseTo(S, 6);
   });
 
   it('la flèche de l’épingle montre le bas de la pente', () => {
@@ -85,6 +90,21 @@ describe('carte des départs : l’endroit choisi', () => {
     expect(off.what).toBe('neige non damée');
     w.surf.fill(FOREST);
     expect(spotAt(w, 300, 100).what).toBe('forêt');
+  });
+
+  it('au sommet, dit son nom ; juste à côté, le hors-piste', () => {
+    const w = domain([]);
+    w.peaks = [{ x: 300, y: 100, name: 'pic du Test', ele: 2403 }];
+    expect(spotAt(w, 305, 104)).toMatchObject({ name: 'Pic du Test', what: 'hors-piste' });
+    expect(spotAt(w, 360, 100).name).toBe('Hors-piste');
+    expect(planLabels(w, [])).toMatchObject([{ type: 'peak', text: 'Pic du Test 2403\u00a0m' }]);
+  });
+
+  it('garde les sommets du plan qui sont dans le domaine', () => {
+    const w = emptyWorld(frame, [-600, -400, 600, 400], 4);
+    paintWorld(w, { area: [0, 0, 1, 1], pistes: [], lifts: [], forests: [], peaks: [{ coord: ll(100, 50), name: 'Pic', ele: 2000 }, { coord: ll(9000, 0), name: 'Loin' }] });
+    expect(w.peaks.map((p) => p.name)).toEqual(['Pic']);
+    expect(w.peaks[0].x).toBeCloseTo(100, 3);
   });
 
   it('part de l’endroit exact s’il est libre', () => {

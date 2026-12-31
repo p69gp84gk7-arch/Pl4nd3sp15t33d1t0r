@@ -4,7 +4,7 @@
  */
 import { moduleLength, placed } from './park';
 import { pisteColor } from './scene';
-import { cellCenter, FOREST, YARD_KIND, type World } from './world';
+import { cellCenter, FOREST, heightAt, trueAltitude, YARD_KIND, type World } from './world';
 
 /** L'image du sol (relief, pistes, forêts) ; `scale` : pixels par case de la grille. */
 export interface PlanImage {
@@ -123,7 +123,7 @@ export interface PlanLabel {
   text: string;
   x: number;
   y: number;
-  type: 'lift' | 'piste' | 'park';
+  type: 'lift' | 'piste' | 'park' | 'peak';
   color: string;
   /** Grandeur de ce qui est nommé (m) : les plus grands noms passent d'abord. */
   size: number;
@@ -132,13 +132,17 @@ export interface PlanLabel {
 /** « violette » → « Violette ». */
 export const title = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Les noms à écrire : remontées au milieu de leur ligne, pistes au milieu de leur zone, snowparks. */
+/** Les noms à écrire : sommets, remontées au milieu de leur ligne, pistes au milieu de leur zone, snowparks. */
 export function planLabels(w: World, lifts: { name: string; pts: readonly (readonly number[])[]; length: number }[]): PlanLabel[] {
   const out: PlanLabel[] = [];
   for (const l of lifts) {
     if (!l.name) continue;
     const [x, y] = l.pts[l.pts.length >> 1];
     out.push({ text: title(l.name), x, y, type: 'lift', color: '#2a2e33', size: l.length });
+  }
+  for (const p of w.peaks) {
+    const alt = Math.round(p.ele ?? trueAltitude(w, heightAt(w, p.x, p.y)));
+    out.push({ text: `${title(p.name)} ${alt}\u00a0m`, x: p.x, y: p.y, type: 'peak', color: '#4a3b2a', size: alt });
   }
   for (const p of w.parks) {
     const [x, y] = p.path[p.path.length >> 1];
@@ -175,6 +179,6 @@ export function planLabels(w: World, lifts: { name: string; pts: readonly (reado
     const [x, y] = cellCenter(w, i % w.cols, Math.floor(i / w.cols));
     out.push({ text: title(w.pistes[k].name), x, y, type: 'piste', color: pisteColor(w.pistes[k].kind), size: Math.sqrt(sum[k][2]) * w.cell });
   }
-  const rank = { lift: 1, park: 0, piste: 2 };
+  const rank = { peak: 0, park: 1, lift: 2, piste: 3 };
   return out.sort((a, b) => rank[a.type] - rank[b.type] || b.size - a.size);
 }

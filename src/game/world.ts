@@ -46,6 +46,8 @@ export interface GameSource {
   fences?: { line: Position[]; kind: string }[];
   /** Points du plan à signaler sur place : restaurants, secours, toilettes, locaux techniques… */
   signs?: { coord: Position; label: string; color: string }[];
+  /** Sommets et cols qui ont un nom, avec leur altitude officielle (m) si connue. */
+  peaks?: { coord: Position; name: string; ele?: number }[];
 }
 
 /**
@@ -145,6 +147,8 @@ export interface World {
   fences: { kind: string; pts: [number, number][] }[];
   /** Panneaux des points du plan. */
   signs: { x: number; y: number; label: string; color: string }[];
+  /** Sommets et cols du domaine (m, repère local). */
+  peaks: { x: number; y: number; name: string; ele?: number }[];
   /** Pentes accentuées : facteur appliqué aux altitudes, au-dessus de l'altitude `base`. */
   relief: number;
   base: number;
@@ -175,6 +179,7 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     buildings: [],
     fences: [],
     signs: [],
+    peaks: [],
     relief: 1,
     base: 0,
     borders: [],
@@ -428,6 +433,10 @@ export function paintWorld(w: World, src: GameSource): void {
     if (house) [c.x, c.y] = outsideRing(house.ring, c.x, c.y, 1.5);
   }
   groomYards(w);
+  w.peaks = (src.peaks ?? []).flatMap(({ coord, name, ele }) => {
+    const [x, y] = w.frame.toLocal(coord[0], coord[1]);
+    return cellIndex(w, x, y) < 0 ? [] : [{ x, y, name, ...(ele ? { ele } : {}) }];
+  });
   w.signs = (src.signs ?? []).flatMap((s) => {
     const p = frame.toLocal(s.coord[0], s.coord[1]);
     if (!inside(p) || !nearPiste(w, p[0], p[1])) return [];

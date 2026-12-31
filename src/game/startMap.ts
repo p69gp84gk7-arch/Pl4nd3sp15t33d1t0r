@@ -35,7 +35,7 @@ const PANELS = 156;
 /** Pixels par mètre pour voir tout le domaine, entre les panneaux. */
 export const wholeScale = ([W, S, E, N]: Bbox, width: number, height: number): number => Math.min(width / (E - W), Math.max(80, height - PANELS) / (N - S));
 
-/** Le rectangle qui contient toutes les pistes (tout le domaine s'il n'y en a pas). */
+/** Le rectangle qui contient toutes les pistes et le plus haut sommet (tout le domaine s'il n'y a pas de piste). */
 export function pistesBox(w: World): Bbox {
   let [c0, r0, c1, r1] = [Infinity, Infinity, -1, -1];
   for (let i = 0; i < w.piste.length; i++) {
@@ -48,7 +48,9 @@ export function pistesBox(w: World): Bbox {
     if (r > r1) r1 = r;
   }
   if (c1 < 0) return worldBbox(w);
-  return [w.west + c0 * w.cell, w.north - (r1 + 1) * w.cell, w.west + (c1 + 1) * w.cell, w.north - r0 * w.cell];
+  const box: Bbox = [w.west + c0 * w.cell, w.north - (r1 + 1) * w.cell, w.west + (c1 + 1) * w.cell, w.north - r0 * w.cell];
+  const [top] = [...w.peaks].sort((a, b) => heightAt(w, b.x, b.y) - heightAt(w, a.x, a.y));
+  return top ? [Math.min(box[0], top.x), Math.min(box[1], top.y), Math.max(box[2], top.x), Math.max(box[3], top.y)] : box;
 }
 
 /** Garde le domaine à l'écran et le grossissement dans ses bornes. */
@@ -85,6 +87,9 @@ export interface Spot {
   slope: number;
 }
 
+/** À moins de cette distance (m), on est au sommet. */
+const TOP = 25;
+
 export function spotAt(w: World, x: number, y: number): Spot {
   const p = pisteAt(w, x, y);
   const d = 6;
@@ -92,11 +97,12 @@ export function spotAt(w: World, x: number, y: number): Spot {
   const i = cellIndex(w, x, y);
   const forest = i >= 0 && w.surf[i] === FOREST;
   const label = p ? pisteLabel(p.kind) : '';
+  const top = p ? undefined : w.peaks.find((k) => Math.hypot(k.x - x, k.y - y) < TOP);
   return {
     x,
     y,
-    name: p ? title(p.name || label) : 'Hors-piste',
-    what: p ? (p.name ? label : 'neige damée') : forest ? 'forêt' : 'neige non damée',
+    name: p ? title(p.name || label) : top ? title(top.name) : 'Hors-piste',
+    what: p ? (p.name ? label : 'neige damée') : top ? 'hors-piste' : forest ? 'forêt' : 'neige non damée',
     color: p ? pisteColor(p.kind) : forest ? '#96b2a0' : '#c3d0df',
     alt: trueAltitude(w, heightAt(w, x, y)),
     slope,
@@ -165,6 +171,8 @@ export class StartMap {
   private size: Point = [0, 0];
   private sized = new ResizeObserver(() => this.resize());
   private fingers = new Map<number, Point>();
+  /** Les sommets écrits à l'écran : toucher leur nom ou leur triangle y pose le départ. */
+  private tops: { at: Point; box: [number, number, number, number] }[] = [];
   /** Le geste en cours : la carte ou l'épingle, d'où il part, et s'il a vraiment bougé. */
   private drag?: { what: 'map' | 'pin'; from: Point; moved: boolean; grip: Point };
 
@@ -320,7 +328,10 @@ export class StartMap {
       if (!p || !d || this.fingers.size) return;
       this.drag = undefined;
       if (d.what === 'pin' && d.moved && this.point) this.place(...this.point);
-      else if (done && !d.moved && d.what === 'map') this.place(...toGround(this.view, ...this.size, ...p));
+      else if (done && !d.moved && d.what === 'map') {
+        const top = this.tops.find(({ box: b }) => p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3]);
+        this.place(...(top?.at ?? toGround(this.view, ...this.size, ...p)));
+      }
     };
     c.addEventListener('pointerup', (e) => end(e, true));
     c.addEventListener('pointercancel', (e) => end(e, false));
@@ -424,6 +435,7 @@ export class StartMap {
   /** Les noms, du plus important au moins important ; un nom qui en toucherait un autre attend le zoom. */
   private names(ctx: CanvasRenderingContext2D, to: (x: number, y: number) => Point, W: number, H: number): void {
     const taken: [number, number, number, number][] = [];
+    this.tops = [];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
@@ -431,15 +443,30 @@ export class StartMap {
       const [mx, y] = to(l.x, l.y);
       if (mx < 0 || mx > W || y < 0 || y > H) continue;
       const lift = l.type === 'lift';
+      const peak = l.type === 'peak';
       ctx.font = `${lift ? 600 : 700} ${lift ? 11 : 12}px system-ui, sans-serif`;
       const half = ctx.measureText(l.text).width / 2 + (lift ? 6 : 3);
       // Trop petit pour être nommé à cette échelle.
       if (l.type === 'piste' && l.size * this.view.k < half * 0.55) continue;
       // Près du bord, le nom rentre dans l'écran.
       const x = Math.max(half + 4, Math.min(W - half - 4, mx));
-      const box: [number, number, number, number] = [x - half - 2, y - 10, x + half + 2, y + 10];
+      const box: [number, number, number, number] = [x - half - 2, y - 10, x + half + 2, y + (peak ? 24 : 10)];
       if (taken.some((t) => t[0] < box[2] && t[2] > box[0] && t[1] < box[3] && t[3] > box[1])) continue;
       taken.push(box);
+      if (peak) {
+        // Un triangle sur le sommet, son nom dessous.
+        this.tops.push({ at: [l.x, l.y], box });
+        ctx.beginPath();
+        ctx.moveTo(mx, y - 7);
+        ctx.lineTo(mx + 6.5, y + 4.5);
+        ctx.lineTo(mx - 6.5, y + 4.5);
+        ctx.closePath();
+        ctx.fillStyle = l.color;
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fill();
+      }
       if (lift) {
         ctx.fillStyle = 'rgba(42, 46, 51, 0.88)';
         ctx.beginPath();
@@ -449,10 +476,10 @@ export class StartMap {
       } else {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
         ctx.lineWidth = 3.5;
-        ctx.strokeText(l.text, x, y);
+        ctx.strokeText(l.text, x, y + (peak ? 15 : 0));
         ctx.fillStyle = l.color;
       }
-      ctx.fillText(l.text, x, y + (lift ? 0.5 : 0));
+      ctx.fillText(l.text, x, y + (peak ? 15 : lift ? 0.5 : 0));
     }
   }
 

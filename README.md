@@ -157,6 +157,8 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
     descente, et le bas de l'écran donne la piste, l'altitude et la pente. On fait glisser
     l'épingle pour l'ajuster, puis **Partir d'ici**.
   - Un doigt (ou la souris) déplace la carte ; deux doigts, la molette ou **+ / −** l'agrandissent.
+  - Le **hors-piste** est permis partout, jusqu'aux crêtes : les **sommets** du plan (le Pic de
+    Céciré, par exemple) ont leur triangle et leur altitude ; toucher leur nom pose l'épingle en haut.
   - Dans un bâtiment, un arbre, un pylône ou sur un kick, l'épingle se pose juste à côté.
   - Le point est gardé dans l'appareil : **Recommencer** y ramène, et l'onglet Départs propose d'en
     repartir. Fermer la carte sans partir reprend la descente où elle en était.
