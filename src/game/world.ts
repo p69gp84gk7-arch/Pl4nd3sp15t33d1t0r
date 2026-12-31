@@ -120,6 +120,23 @@ export const SNOW = 0;
 export const PISTE = 1;
 export const FOREST = 2;
 
+/** Un canon à neige : `snow_lance` est une perche, le reste des ventilateurs. */
+export interface Cannon {
+  x: number;
+  y: number;
+  kind: string;
+  height: number;
+  num?: number;
+  /** Ce qui le reconnaît d'une fois à l'autre : son nom, ou sa place. */
+  key?: string;
+  /** Changé par le nivoculteur (voir guns.ts) : sa place d'avant, son orientation, ses tas. */
+  home?: [number, number];
+  moved?: boolean;
+  dir?: number;
+  tilt?: number;
+  heaps?: { x: number; y: number; dir: number; volume: number }[];
+}
+
 export interface World {
   frame: Frame;
   cols: number;
@@ -140,7 +157,7 @@ export interface World {
   pistes: { name: string; kind: string }[];
   lifts: { name: string; kind: string; pts: [number, number][]; seats?: number }[];
   /** Canons à neige (m, repère local). */
-  cannons: { x: number; y: number; kind: string; height: number; num?: number }[];
+  cannons: Cannon[];
   /** Bâtiments (contour en m, hauteur en m). */
   buildings: { ring: [number, number][]; height: number; kind?: string; name?: string }[];
   /** Filets de protection et barrières à neige (lignes en m, repère local). */
@@ -396,7 +413,11 @@ export function paintWorld(w: World, src: GameSource): void {
     .filter((l) => l.line.length >= 2)
     .map((l) => ({ name: l.name, kind: l.kind, pts: local(l.line), ...(l.seats ? { seats: l.seats } : {}) }));
   const [W, S, E, N] = worldBbox(w);
+  const keys = new Map<string, number>();
   w.cannons = (src.cannons ?? []).flatMap((c) => {
+    const id = c.name?.trim() || c.coord.map((v) => v.toFixed(5)).join(',');
+    const twin = (keys.get(id) ?? 0) + 1;
+    keys.set(id, twin);
     const [x, y] = frame.toLocal(c.coord[0], c.coord[1]);
     if (x < W || x > E || y < S || y > N) return [];
     // Sur le domaine, le numéro du canon dit si c'est une perche ou un ventilateur.
@@ -404,7 +425,7 @@ export function paintWorld(w: World, src: GameSource): void {
     const kind = num !== undefined ? (FAN_GUNS.has(num) ? 'snow_cannon' : 'snow_lance') : c.kind === 'snow_lance' ? 'snow_lance' : 'snow_cannon';
     // La hauteur notée ne vaut que pour le type noté.
     const height = c.kind === kind && c.height && c.height > 0 ? c.height : CANNON_HEIGHT[kind];
-    return [{ x, y, kind, height, ...(num !== undefined ? { num } : {}) }];
+    return [{ x, y, kind, height, key: twin > 1 ? `${id}#${twin}` : id, ...(num !== undefined ? { num } : {}) }];
   });
   const inside = ([x, y]: [number, number]) => x >= W && x <= E && y >= S && y <= N;
   w.fences = (src.fences ?? []).flatMap((f) => {

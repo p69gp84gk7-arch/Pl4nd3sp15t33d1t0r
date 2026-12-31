@@ -5,9 +5,7 @@
  * Repère three.js : X vers l'est, Y vers le haut (altitude), Z vers le sud (−nord).
  */
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FUN_ZONES, PISTE_DIFFICULTIES } from '../osm/categories';
-import { painted } from './liftModels';
 import { borderPieces, cellCenter, cellIndex, FOREST, heightAt, pisteEdges, toCell, YARD_KIND, type World } from './world';
 
 /** Cases par côté d'un morceau de relief (pour ne dessiner que ce qui est à l'écran). */
@@ -306,120 +304,6 @@ export function buildTerrain(w: World, mat: THREE.Material, step: number, reach:
       });
       group.add(lod);
     }
-  return group;
-}
-
-/** Inclinaison des perches (radians). */
-const LANCE_TILT = 0.32;
-
-/** Pièce de révolution le long de l'axe Y (profil [rayon, hauteur]). */
-function lathe(profile: [number, number][], segs = 16): THREE.BufferGeometry {
-  return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segs);
-}
-
-/**
- * Perche à neige (dessinée pour 9 m) : socle béton, matelas de protection rouge avec bande
- * blanche, coffret électrique, tube galvanisé incliné avec ses colliers, tête à buses.
- * Tournée vers −Z (le nord à heading 0).
- */
-function lanceGeometry(): THREE.BufferGeometry {
-  const H = 9;
-  const tilt = (g: THREE.BufferGeometry) => g.rotateX(-LANCE_TILT);
-  const parts: THREE.BufferGeometry[] = [
-    painted(new THREE.CylinderGeometry(0.45, 0.5, 0.35, 12).translate(0, 0.1, 0), '#a7a29a'),
-    // Matelas de protection, cylindre rouge avec une bande blanche.
-    painted(new THREE.CylinderGeometry(0.42, 0.42, 1.5, 16).translate(0, 1.0, 0), '#c62828'),
-    painted(new THREE.CylinderGeometry(0.425, 0.425, 0.16, 16).translate(0, 1.45, 0), '#f4f4f4'),
-    painted(new THREE.CylinderGeometry(0.425, 0.425, 0.08, 16).translate(0, 0.55, 0), '#8e1b1b'),
-    // Coffret (bornes eau / air / électricité) au pied.
-    painted(new THREE.BoxGeometry(0.5, 0.7, 0.32).translate(0.62, 0.35, 0.2), '#d8dbe0'),
-    painted(new THREE.BoxGeometry(0.52, 0.06, 0.34).translate(0.62, 0.72, 0.2), '#9aa1a9'),
-    painted(new THREE.CylinderGeometry(0.035, 0.035, 0.6, 6).rotateZ(Math.PI / 2).translate(0.3, 0.25, 0.2), '#2f3439'),
-    // Le tube, galvanisé, et ses colliers.
-    painted(tilt(new THREE.CylinderGeometry(0.055, 0.075, H, 8).translate(0, H / 2, 0)), '#b5bcc4'),
-    ...[0.35, 0.6, 0.82].map((t) => painted(tilt(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 8).translate(0, H * t, 0)), '#7d858e')),
-    // Tête : un bloc de buses et son petit chapeau.
-    painted(tilt(new THREE.CylinderGeometry(0.11, 0.09, 0.55, 10).translate(0, H + 0.2, 0)), '#3c4248'),
-    painted(tilt(new THREE.CylinderGeometry(0.14, 0.11, 0.08, 10).translate(0, H + 0.5, 0)), '#2b3035'),
-    // Tuyaux souples qui montent le long du tube.
-    painted(tilt(new THREE.CylinderGeometry(0.018, 0.018, H * 0.8, 5).translate(0.08, H * 0.42, 0.03)), '#1f2328'),
-  ];
-  return mergeGeometries(parts)!;
-}
-
-/**
- * Enneigeur ventilateur sur mât, dans le style d'un TR8 (dessiné pour un axe à 4 m) : mât
- * galvanisé et son pied, tourelle pivotante, fourche, fût cylindrique blanc avec la couronne
- * de buses à l'avant, grille du ventilateur à l'arrière, armoire électrique sur le mât.
- */
-function fanGeometry(): THREE.BufferGeometry {
-  const AX = 4;
-  const PITCH = 0.32;
-  // Le fût : axe horizontal vers −Z, relevé de PITCH, centré sur la tourelle.
-  const barrel = (g: THREE.BufferGeometry) => g.rotateX(-Math.PI / 2).rotateX(PITCH).translate(0, AX + 0.15, 0);
-  const R = 0.5;
-  const parts: THREE.BufferGeometry[] = [
-    // Pied et mât.
-    painted(new THREE.CylinderGeometry(0.55, 0.65, 0.3, 12).translate(0, 0.1, 0), '#a7a29a'),
-    painted(new THREE.CylinderGeometry(0.32, 0.32, 0.06, 12).translate(0, 0.28, 0), '#8f969e'),
-    painted(new THREE.CylinderGeometry(0.11, 0.13, AX - 0.35, 10).translate(0, (AX - 0.35) / 2 + 0.25, 0), '#b5bcc4'),
-    // Armoire électrique accrochée au mât.
-    painted(new THREE.BoxGeometry(0.45, 0.65, 0.25).translate(0, 1.4, 0.24), '#d9dce1'),
-    painted(new THREE.BoxGeometry(0.47, 0.05, 0.27).translate(0, 1.75, 0.24), '#8f969e'),
-    // Tourelle et fourche.
-    painted(new THREE.CylinderGeometry(0.2, 0.24, 0.3, 12).translate(0, AX - 0.25, 0), '#3c4248'),
-    ...[-1, 1].map((s) => painted(new THREE.BoxGeometry(0.07, 0.55, 0.22).translate(s * (R + 0.06), AX - 0.02, 0), '#3c4248')),
-    // Fût : corps blanc, légèrement bombé.
-    painted(barrel(lathe([[R * 0.98, -0.75], [R, -0.6], [R, 0.45], [R * 0.97, 0.62]], 20)), '#eceff2'),
-    // Bandeau gris foncé au milieu et liseré rouge.
-    painted(barrel(new THREE.CylinderGeometry(R + 0.012, R + 0.012, 0.16, 20, 1, true)), '#4a5057'),
-    painted(barrel(new THREE.CylinderGeometry(R + 0.014, R + 0.014, 0.05, 20, 1, true).translate(0, 0.12, 0)), '#c62828'),
-    // Couronne de buses à l'avant (sortie), et le cône intérieur sombre.
-    painted(barrel(new THREE.TorusGeometry(R * 0.92, 0.055, 6, 20).rotateX(Math.PI / 2).translate(0, -0.76, 0)), '#2b3035'),
-    painted(barrel(new THREE.CylinderGeometry(R * 0.86, R * 0.86, 0.02, 20).translate(0, -0.72, 0)), '#1b1e22'),
-    painted(barrel(new THREE.ConeGeometry(0.16, 0.3, 10).rotateX(Math.PI).translate(0, -0.6, 0)), '#5b6168'),
-    // Grille du ventilateur à l'arrière (entrée d'air).
-    painted(barrel(new THREE.CylinderGeometry(R * 0.95, R * 0.95, 0.03, 20).translate(0, 0.63, 0)), '#30353b'),
-    ...[0, 1, 2, 3].map((k) =>
-      painted(barrel(new THREE.BoxGeometry(R * 1.85, 0.035, 0.03).rotateY((k * Math.PI) / 4).translate(0, 0.66, 0)), '#8f969e'),
-    ),
-  ];
-  return mergeGeometries(parts)!;
-}
-
-/**
- * Les canons à neige, en décor : perches inclinées et enneigeurs ventilateurs sur mât.
- * Chacun est mis à sa hauteur (perche : longueur du tube ; ventilateur : hauteur de l'axe).
- */
-export function buildCannons(w: World): THREE.Group {
-  const group = new THREE.Group();
-  if (!w.cannons.length) return group;
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.15 });
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  for (const [kind, geo, base] of [
-    ['snow_lance', lanceGeometry(), 9],
-    ['snow_cannon', fanGeometry(), 4],
-  ] as const) {
-    const list = w.cannons.filter((c) => (kind === 'snow_lance') === (c.kind === 'snow_lance'));
-    if (!list.length) continue;
-    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach((c, k) => {
-      // Orientés vers l'aval (là où l'on souffle la neige), un peu variés.
-      const e = w.cell;
-      const fall = Math.atan2(heightAt(w, c.x - e, c.y) - heightAt(w, c.x + e, c.y), heightAt(w, c.x, c.y - e) - heightAt(w, c.x, c.y + e));
-      const heading = fall + (((k * 61) % 9) - 4) * 0.12;
-      // Perche : seule la longueur du tube change ; ventilateur : toujours sur son mât de 4 m.
-      const s = kind === 'snow_lance' ? Math.max(0.5, Math.min(1.6, c.height / base)) : 1;
-      q.setFromAxisAngle(up, -heading);
-      m.compose(new THREE.Vector3(c.x, heightAt(w, c.x, c.y) - 0.1, -c.y), q, new THREE.Vector3(1, s, 1));
-      mesh.setMatrixAt(k, m);
-    });
-    mesh.computeBoundingSphere();
-    mesh.castShadow = true;
-    group.add(mesh);
-  }
   return group;
 }
 
