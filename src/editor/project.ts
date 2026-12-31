@@ -23,6 +23,8 @@ export interface Project {
   style?: StyleSettings;
   /** Snowparks refaits à la dameuse, dans le jeu (relu par game/parkEdit.ts). */
   snowparks?: Record<string, unknown>;
+  /** Canons déplacés et orientés par le nivoculteur du jeu, et leurs tas (relu par game/guns.ts). */
+  guns?: Record<string, unknown>;
 }
 
 export function makeProject(
@@ -31,9 +33,11 @@ export function makeProject(
   settings?: ViewSettings,
   style?: StyleSettings,
   snowparks?: Record<string, unknown>,
+  guns?: Record<string, unknown>,
 ): Project {
-  const parks = snowparks && Object.keys(snowparks).length ? { snowparks } : {};
-  return { format: PROJECT_FORMAT, version: PROJECT_VERSION, stationId, savedAt: Date.now(), ...data, settings, style, ...parks };
+  const full = (o?: Record<string, unknown>) => !!o && Object.keys(o).length > 0;
+  const game = { ...(full(snowparks) ? { snowparks } : {}), ...(full(guns) ? { guns } : {}) };
+  return { format: PROJECT_FORMAT, version: PROJECT_VERSION, stationId, savedAt: Date.now(), ...data, settings, style, ...game };
 }
 
 /** Vérifie qu'un fichier ouvert est bien un projet, et le renvoie. */

@@ -330,10 +330,11 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
 
-Le menu du jeu a six onglets (le dernier, **Réglages**, est celui du menu pause) :
+Le menu du jeu a sept onglets (le dernier, **Réglages**, est celui du menu pause) :
 
 - **Départs** : la liste des départs ci-dessus.
 - **Damage** : prendre la dameuse (voir plus bas), et ce qui est déjà fait cette nuit.
+- **Nivoculteur** : la neige de culture en motoneige (voir plus bas), avec la difficulté et le bilan.
 - **Défis** : une descente chronométrée par piste nommée (assez longue), du haut jusqu'au
   bas de la piste. Une banderole rouge marque l'arrivée, le chrono part au premier mouvement.
   Médailles d'**or**, d'**argent** et de **bronze** selon le temps (calculé d'après la longueur
@@ -362,6 +363,13 @@ n'est pas compté.
 - **Les tas des canons** : chaque canon au bord d'une piste a laissé un tas de neige (un ventilateur
   plus qu'une perche). La **lame** le pousse et l'étale ; pleine (14 m³), elle déborde en cordons sur
   les côtés. La neige n'est ni créée ni perdue. Le tas est « étalé » quand il en reste moins de 45 cm.
+- **La lame se règle comme la vraie** (bouton **Réglages** : un dessin et un curseur par mouvement) :
+  - **l'orientation**, jusqu'à 25° à gauche ou à droite : la neige file en cordon du côté choisi ;
+  - **le gavage**, son angle d'attaque : penchée vers l'avant, elle mord et creuse jusqu'à 14 cm sous
+    la hauteur réglée, mais demande plus de force ; vers l'arrière, elle glisse sur la neige, la prend
+    peu à peu et en garde un peu plus devant elle ;
+  - **les oreilles**, chacune la sienne : ouvertes, la lame est plus large mais laisse filer la neige
+    sur les côtés ; fermées, elles la retiennent (jusqu'à 18 m³).
 - **Les creux** : les skieurs ont creusé les pistes par endroits. La neige des tas sert à les combler.
 - **La fraise** : baissée, en marche avant, elle laisse la neige damée en fines rainures. Le haut de
   l'écran dit quelle part de la piste est faite, et le petit plan la colorie.
@@ -384,15 +392,68 @@ n'est pas compté.
   « Nouvelle nuit ».
 - **Commandes** :
   - clavier et souris : flèches ou **ZQSD** pour conduire (elle pivote sur place), **Espace** pour la
-    lame, **Page haut / bas**, **U / J** ou la molette pour sa hauteur, **F** pour la fraise, **T**
-    pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
+    lame, **Page haut / bas**, **U / J** ou la molette pour sa hauteur, **B / N** pour
+    l'orienter, **I / K** pour le gavage, **O / L** pour ouvrir et fermer les oreilles, **G** pour le
+    panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
     **Entrée** pour poser. La souris tenue sur l'image tourne la vue ; **C** change de caméra
     (cabine comprise), **R** ramène au départ ;
   - tablette et téléphone : **Gauche / Droite** à gauche, **Avancer / Reculer** et **Lame + / −** à
     droite, les outils au milieu ; un doigt sur l'image tourne la vue ;
-  - manette : stick gauche et gâchettes pour conduire, croix pour la hauteur de la lame, **A** lame
-    ou poser, **X** fraise, **Y** treuil, **LB** radar, **RB** snowpark, **B** caméra, stick droit
+  - manette : stick gauche et gâchettes pour conduire, croix pour la hauteur (haut, bas) et
+    l'orientation (gauche, droite) de la lame, stick gauche enfoncé pour les oreilles, stick droit
+    enfoncé pour le gavage, **A** lame ou poser, **X** fraise, **Y** treuil, **LB** radar, **RB** snowpark, **B** caméra, stick droit
     pour la vue, **Start** pour la pause.
+
+### Nivoculteur : la neige de culture
+
+L'onglet **Nivoculteur** du menu met au guidon d'une motoneige, de 7 h à 15 h (une douzaine de
+minutes de jeu). Le but : **faire de la neige**, et **réparer les pannes** qui s'enchaînent sur tout
+le domaine, le plus vite possible.
+
+- **Les pannes** : une flèche rouge et le petit plan mènent à l'alarme choisie. Deux niveaux :
+  - **Débutant** : l'alarme dit ce qui ne va pas ; près du canon, on garde le bouton appuyé ;
+  - **Pro** : l'alarme ne dit pas tout. On **regarde** les signes (buses, filtre, coffret, turbine…),
+    puis on **choisit la réparation** ; une erreur fait perdre du temps. Certaines pannes se
+    **réarment depuis l'ordinateur**, sans se déplacer.
+- **Les canons** : ceux du plan, en perches (**Rubis**) ou en ventilateurs (**TR8**), dessinés d'après
+  les vrais, sans logo. Arrêté tout près, on peut :
+  - l'**allumer** ou l'**arrêter** : la neige sort vraiment, et le tas grossit à vue d'œil ;
+  - l'**orienter** (direction et inclinaison) : un rond au sol montre où tombe la neige, vert sur
+    une piste, orange à côté ;
+  - le **déplacer** : on l'accroche derrière la motoneige et on le pose au bord de n'importe quelle
+    piste (pas en forêt, ni contre un bâtiment, un autre canon ou un module de snowpark).
+- **L'installation** : l'eau part du lac, les pompes la mettent en pression, les compresseurs font
+  l'air des perches (les ventilateurs ont le leur). Trop de canons allumés, et la pression tombe : les
+  plus hauts s'arrêtent. La **température humide** décide de ce que chaque canon peut faire. Les
+  débits et puissances sont des ordres de grandeur pour le jeu, pas ceux de la station.
+- **Les salles des machines** : on y entre à pied. La salle 1 a **5 pompes, 5 compresseurs** et
+  l'ordinateur ; la salle 2, **2 pompes** pour les canons du haut. Une machine aussi peut tomber en
+  panne. Le jeu les place d'après les **repères du plan** nommés « SDM1 » et « SDM2 » (ou « Salle des
+  machines ») : la porte se met sur le bâtiment le plus proche. Sans repère, pas de salle, et les
+  machines ne tombent pas en panne.
+- **L'ordinateur** (dans la salle 1, ou emporté partout) :
+  - **Vue d'ensemble** : froid, canons en marche, eau, neige, électricité, schéma de l'installation et
+    courbes de la journée ;
+  - **Carte** : tous les canons, à toucher pour les allumer ou les arrêter ;
+  - **Enneigeurs** : la liste par piste, avec « tout allumer » et « tout arrêter » ;
+  - **Machines** : les pompes et compresseurs, à la main ou en **automatique**, et la pression ;
+  - **Alarmes** : les pannes en cours, « J'y vais », et le réarmement à distance en Pro.
+- **Le bilan** : de zéro à trois étoiles selon la part des pannes réparées, le temps moyen et les
+  erreurs, avec la neige produite et la part tombée sur les pistes. La meilleure journée est gardée.
+- **Dans les autres modes** : les canons restent **où on les a mis et tournés**, à ski comme à la
+  dameuse, et la dameuse trouve **leurs tas** à étaler. C'est enregistré **avec le plan**, donc aussi
+  dans le tableur (sans accès à l'Éditeur : dans l'appareil seulement). Un canon déplacé ensuite dans
+  l'Éditeur reprend la place de l'Éditeur. « Remettre les canons d'origine » annule tout.
+- **Commandes** :
+  - clavier et souris : flèches ou **ZQSD** pour conduire, **E** pour agir (allumer, réparer, entrer),
+    **O** pour orienter (**B / N** la direction, **I / K** l'inclinaison), **T** pour accrocher et
+    poser, **P** pour l'ordinateur, **V** pour l'alarme suivante ; en Pro, **1** à **9** pour regarder ou
+    réparer et **F** pour passer de l'un à l'autre. **C** change de caméra, **R** ramène au départ ;
+  - tablette et téléphone : **Gauche / Droite** à gauche, **Gaz / Frein** à droite, le reste en
+    touchant les boutons ; un doigt sur l'image tourne la vue ;
+  - manette : stick gauche et gâchettes pour conduire, **A** pour agir, **X** orienter (puis la croix),
+    **Y** remorque, **LB** ordinateur, **RB** alarme suivante, **B** caméra ; en Pro, la croix choisit
+    quoi regarder ou réparer.
 
 ## Éditeur : pistes retirées du plan et ski de randonnée
 
@@ -1202,8 +1263,19 @@ src/
     snowpack.ts      la neige à travailler : tas, creux, volumes, part damée
     groomer.ts       la dameuse : conduite, adhérence, lame, fraise, treuil et ancrages
     groomerModel.ts  la dameuse en 3D
+    bladePanel.ts    le panneau de réglage de la lame (dessin et curseurs)
     packMesh.ts      le dessin de la neige travaillée
     groomMode.ts     le mode damage : commandes, radar, outils du snowpark, caméra
+    guns.ts          les canons : place, orientation, tas, et leur enregistrement
+    gunModels.ts     les canons en 3D (perche, ventilateur, remorque)
+    plumes.ts        le jet de neige des canons
+    snowmaking.ts    l'installation : froid, eau, air, pompes, compresseurs, débits
+    faults.ts        les pannes : alarmes, signes, réparations, bilan
+    sled.ts          la motoneige : conduite, sauts, remorque (sledModel.ts : son dessin)
+    plantRoom.ts     les salles des machines, visitées à pied, et leur porte
+    plantPc.ts       l'ordinateur de l'installation
+    sitePanel.ts     le panneau de ce qu'on a devant soi
+    snowMode.ts      le mode nivoculteur : commandes, caméra, écran
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage
   editor/            l'éditeur
     store.ts         liste des objets, annuler / rétablir, mise à jour OSM

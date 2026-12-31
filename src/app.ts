@@ -92,21 +92,34 @@ const mayEdit = can('editor');
 let chip: SyncChip | undefined;
 let files: BackupFiles | undefined;
 
-/** Snowparks refaits à la dameuse (onglet Jeu) : ils voyagent avec le projet, donc aussi dans le tableur. */
-let snowparks: Record<string, unknown> = {};
+/** Ce que le jeu change : snowparks refaits à la dameuse, canons du nivoculteur. Ils voyagent avec le projet, donc aussi dans le tableur. */
+type FromGame = Record<string, unknown>;
+let snowparks: FromGame = {};
+let guns: FromGame = {};
 /** Sans accès à l'Éditeur, ils restent sur cet appareil : le plan du tableur ne les efface pas. */
-const ownParksKey = () => userKey(`plan-des-pistes:jeu-snowparks:${station.id}`);
-function readSnowparks(project?: { snowparks?: Record<string, unknown> }): void {
-  snowparks = project?.snowparks ?? {};
-  if (mayEdit) return;
-  try {
-    snowparks = (JSON.parse(localStorage.getItem(ownParksKey()) ?? 'null') as typeof snowparks | null) ?? snowparks;
-  } catch {
-    /* illisible : ceux du plan */
-  }
+const ownGameKey = (what: 'snowparks' | 'canons') => userKey(`plan-des-pistes:jeu-${what}:${station.id}`);
+function readGame(project?: { snowparks?: FromGame; guns?: FromGame }): void {
+  const own = (what: 'snowparks' | 'canons', plan: FromGame = {}): FromGame => {
+    if (mayEdit) return plan;
+    try {
+      return (JSON.parse(localStorage.getItem(ownGameKey(what)) ?? 'null') as FromGame | null) ?? plan;
+    } catch {
+      return plan; // illisible : ceux du plan
+    }
+  };
+  snowparks = own('snowparks', project?.snowparks);
+  guns = own('canons', project?.guns);
+}
+/** Le jeu a changé quelque chose : enregistré avec le projet, ou sur cet appareil. */
+function keepGame(what: 'snowparks' | 'canons', edits: FromGame): void {
+  if (mayEdit) {
+    // La page se ferme ou passe derrière : pas le temps d'attendre.
+    if (document.hidden) void saveNow();
+    else scheduleSave();
+  } else localStorage.setItem(ownGameKey(what), JSON.stringify(edits));
 }
 
-const currentProject = () => makeProject(station.id, store.serialize(), viewSection.current, styleSection.current, snowparks);
+const currentProject = () => makeProject(station.id, store.serialize(), viewSection.current, styleSection.current, snowparks, guns);
 
 async function saveNow(): Promise<void> {
   window.clearTimeout(saveTimer);
@@ -434,7 +447,7 @@ async function loadProject(project: ReturnType<typeof makeProject>): Promise<voi
     (document.getElementById('station-select') as HTMLSelectElement).value = s.id;
   }
   editor.select(undefined);
-  readSnowparks(project);
+  readGame(project);
   store.reset(project.features, project.deletedOsm);
   viewSection.apply(project.settings);
   perspective.view?.apply(viewSection.perspective);
@@ -479,7 +492,7 @@ async function openStation(s: Station): Promise<void> {
     // Version Windows : les lignes du registre gardées en fichier, si cet appareil ne les a plus.
     await files?.restore().catch(() => 0);
     const saved = await loadSavedProject(s.id);
-    readSnowparks(saved);
+    readGame(saved);
     viewSection.apply(saved?.settings);
     perspective.view?.apply(viewSection.perspective);
     styleSection.apply(saved?.style);
@@ -1315,8 +1328,14 @@ const game = new LazyTab(
         read: () => snowparks,
         write: (edits) => {
           snowparks = edits;
-          if (mayEdit) scheduleSave();
-          else localStorage.setItem(ownParksKey(), JSON.stringify(edits));
+          keepGame('snowparks', edits);
+        },
+      },
+      guns: {
+        read: () => guns,
+        write: (edits) => {
+          guns = edits;
+          keepGame('canons', edits);
         },
       },
     });

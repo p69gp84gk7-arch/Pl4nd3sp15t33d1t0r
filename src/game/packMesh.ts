@@ -36,13 +36,15 @@ export class PackMesh {
     private ground: (x: number, y: number) => number,
     /** Distance (m) jusqu'où elle est dessinée en détail. */
     readonly reach: number,
+    /** Nombre de tas qu'il pourra y avoir. */
+    room = piles.length,
   ) {
     const dome = new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2);
     // Un dôme plus doux qu'une demi-sphère, comme un vrai tas.
     const p = dome.getAttribute('position');
     for (let i = 0; i < p.count; i++) p.setY(i, Math.max(0, p.getY(i)) ** 1.6 - 0.06);
     dome.computeVertexNormals();
-    this.domes = new THREE.InstancedMesh(dome, new THREE.MeshLambertMaterial({ color: '#f1f5fc' }), Math.max(1, piles.length));
+    this.domes = new THREE.InstancedMesh(dome, new THREE.MeshLambertMaterial({ color: '#f1f5fc' }), Math.max(1, room));
     this.domes.frustumCulled = false;
     this.group.add(this.domes);
   }

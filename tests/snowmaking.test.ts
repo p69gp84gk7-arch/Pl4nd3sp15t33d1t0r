@@ -1,0 +1,263 @@
+import { describe, expect, it } from 'vitest';
+import { CAUSES, CHECKS, fixesFor, nameOf, Shift, TIMES } from '../src/game/faults';
+import { clockText, firstGuns, flowOf, makeNet, DAY, runNet, tempAt, weatherAt, wetBulb, type GunKind, type Net, type Weather } from '../src/game/snowmaking';
+
+/** Une petite station : 60 perches et 6 ventilateurs sous la salle 2, 12 perches au-dessus. */
+function station(): Net {
+  const guns = Array.from({ length: 78 }, (_, n) => {
+    const kind: GunKind = n % 13 === 5 ? 'tr8' : 'rubis';
+    return { n, kind, name: `${kind} ${n}`, piste: n < 66 ? `bas ${Math.floor(n / 11)}` : 'haut', alt: n < 66 ? 1470 + n * 5 : 1950 + (n - 66) * 14, on: false, good: true };
+  });
+  return Object.assign(makeNet(guns, [1436, 1880]), { auto: false });
+}
+const cold: Weather = { temp: -8, rh: 70, wind: 1, from: 0 };
+const run = (n: Net, w: Weather, seconds: number) => {
+  for (let t = 0; t < seconds; t += 0.1) runNet(n, w, 0.1);
+  return n;
+};
+
+describe('nivoculteur : le froid', () => {
+  it('la température humide est celle du thermomètre mouillé', () => {
+    expect(wetBulb(20, 50)).toBeCloseTo(13.7, 1);
+    // Air presque sec : bien plus froid ; air saturé : presque la même.
+    expect(wetBulb(-2, 40)).toBeLessThan(-4.5);
+    expect(Math.abs(wetBulb(-5, 98) + 5)).toBeLessThan(0.5);
+  });
+
+  it('chaque journée permet de faire de la neige, et il fait plus froid en haut', () => {
+    for (let seed = 0; seed < 40; seed++) {
+      let mean = 0;
+      for (let min = 0; min <= DAY.minutes; min += 30) {
+        const w = weatherAt(seed, min);
+        expect(w.rh).toBeLessThanOrEqual(96);
+        mean += wetBulb(tempAt(w, 1650), w.rh) / 17;
+      }
+      expect(mean).toBeLessThan(-4.5);
+      expect(mean).toBeGreaterThan(-12);
+    }
+    expect(tempAt(cold, 2100)).toBeLessThan(tempAt(cold, 1440));
+    expect([clockText(0), clockText(125), clockText(480)]).toEqual(['07:00', '09:05', '15:00']);
+  });
+
+  it('la perche ouvre ses couronnes une à une ; le ventilateur règle son débit', () => {
+    expect([-2, -4, -6, -9].map((t) => flowOf('rubis', t, 40).crowns)).toEqual([0, 1, 2, 3]);
+    expect(flowOf('rubis', -9, 40).flow).toBeCloseTo(19.9);
+    expect(flowOf('rubis', -9, 20).flow).toBeLessThan(15);
+    const f = [-2, -3, -6, -11].map((t) => flowOf('tr8', t, 40).flow);
+    expect(f[0]).toBe(0);
+    expect(f[1]).toBeGreaterThan(3);
+    expect(f[2]).toBeGreaterThan(f[1]);
+    expect(f[3]).toBeCloseTo(24);
+  });
+});
+
+describe('nivoculteur : l’installation', () => {
+  it('un canon allumé démarre puis fait de la neige ; elle compte si elle tombe sur la piste', () => {
+    const n = station();
+    n.guns[3].on = n.guns[5].on = true;
+    n.guns[5].good = false;
+    run(n, cold, 1);
+    expect(n.guns[3].state).toBe('start');
+    run(n, cold, 60);
+    expect([n.guns[3].state, n.guns[5].state, n.guns[4].state]).toEqual(['run', 'run', 'off']);
+    expect(n.guns[3].snow).toBeGreaterThan(5);
+    expect(n.guns[4].snow).toBe(0);
+    expect(n.snow).toBeCloseTo(n.guns[3].snow + n.guns[5].snow);
+    expect(n.useful).toBeCloseTo(n.guns[3].snow);
+    expect(n.water).toBeLessThan(n.snow);
+  });
+
+  it('trop doux, il attend', () => {
+    const n = station();
+    n.guns[3].on = true;
+    run(n, { ...cold, temp: 0 }, 10);
+    expect(n.guns[3].state).toBe('wait');
+    expect(n.guns[3].why).toBe('pas assez froid');
+  });
+
+  it('sans pompe, pas d’eau ; sans compresseur, les perches attendent mais pas les ventilateurs', () => {
+    const n = station();
+    n.guns[3].on = n.guns[5].on = true;
+    for (const c of n.comps) c.on = false;
+    run(n, cold, 20);
+    expect(n.guns[3].why).toBe('pression d’air trop basse');
+    expect(n.guns[5].state).toBe('run');
+    for (const p of n.pumps) p.on = false;
+    run(n, cold, 20);
+    expect(n.guns[5].why).toBe('pression d’eau trop basse');
+    expect(n.flow).toBeLessThan(0.5);
+  });
+
+  it('les canons du haut ont besoin de la deuxième salle', () => {
+    const n = station();
+    const high = n.guns.filter((g) => g.zone === 2);
+    expect(high.length).toBeGreaterThan(8);
+    high[high.length - 1].on = true;
+    run(n, cold, 20);
+    expect(high[high.length - 1].state).toBe('run');
+    for (const b of n.boosts) b.on = false;
+    run(n, cold, 20);
+    expect(high[high.length - 1].why).toBe('pression d’eau trop basse');
+  });
+
+  it('trop de canons pour les pompes : la pression tombe, et les plus hauts s’arrêtent', () => {
+    const n = station();
+    for (const p of n.pumps) p.on = p.num < 3;
+    for (const g of n.guns) if (g.zone === 1) g.on = true;
+    run(n, { ...cold, temp: -12 }, 40);
+    expect(n.want).toBeGreaterThan(n.cap);
+    expect(n.out).toBeLessThan(40);
+    expect(n.guns[65].state).toBe('wait');
+    for (const p of n.pumps) p.on = true;
+    run(n, { ...cold, temp: -12 }, 40);
+    expect(n.guns[0].state).toBe('run');
+  });
+
+  it('en automatique, les machines suivent la demande, et une autre remplace celle qui tombe en panne', () => {
+    const n = Object.assign(station(), { auto: true });
+    run(n, cold, 60);
+    expect(n.pumps.filter((p) => p.on).length).toBe(1);
+    for (const g of n.guns.slice(0, 30)) g.on = true;
+    run(n, cold, 60);
+    expect(n.cap).toBeGreaterThan(n.want);
+    expect(n.out).toBeCloseTo(60);
+    const p = n.pumps.find((m) => m.on)!;
+    const s = new Shift('pro');
+    p.fault = { ...s.breakOne(n, () => 300)!, gun: undefined, machine: p };
+    run(n, cold, 60);
+    expect(n.pumps.filter((m) => m.on && !m.fault).length * 200).toBeGreaterThan(n.want);
+  });
+
+  it('au début du poste, les ventilateurs et des pistes entières de perches tournent déjà, sans tout prendre', () => {
+    const n = station();
+    firstGuns(n, 3, cold);
+    const on = n.guns.filter((g) => g.on);
+    expect(on.length).toBeGreaterThan(15);
+    expect(n.guns.filter((g) => g.kind === 'tr8').every((g) => g.on)).toBe(true);
+    for (const g of on.filter((o) => o.kind === 'rubis')) expect(n.guns.filter((o) => o.kind === 'rubis' && o.piste === g.piste).every((o) => o.on)).toBe(true);
+    run(n, cold, 40);
+    expect(on.filter((g) => g.state === 'run').length).toBeGreaterThan(on.length * 0.9);
+  });
+});
+
+describe('nivoculteur : les pannes', () => {
+  const ready = () => {
+    const n = station();
+    firstGuns(n, 3, cold);
+    return run(n, cold, 30);
+  };
+
+  it('chaque panne laisse un signe, et une alarme peut cacher plusieurs pannes', () => {
+    for (const c of CAUSES) {
+      expect(Object.keys(c.signs).length).toBeGreaterThan(0);
+      for (const k of Object.keys(c.signs)) expect(CHECKS[c.on].map((q) => q.id)).toContain(k);
+      // Avec tous les signes, une seule réparation convient.
+      const same = CAUSES.filter((o) => o !== c && o.on === c.on && JSON.stringify(o.signs) === JSON.stringify(c.signs));
+      expect(same).toEqual([]);
+    }
+    expect(new Set(CAUSES.map((c) => c.id)).size).toBe(CAUSES.length);
+    expect(CAUSES.filter((c) => c.on === 'rubis' && c.alarm === 'Pression d’eau trop basse').length).toBe(3);
+  });
+
+  it('les pannes s’enchaînent, sans jamais trop s’empiler', () => {
+    const n = ready();
+    const s = new Shift('debutant', () => 0.4);
+    let seen = 0;
+    for (let t = 0; t < 400; t += 0.5) {
+      if (s.tick(0.5, n, () => 300)) seen++;
+      runNet(n, cold, 0.5);
+    }
+    expect(seen).toBe(3);
+    expect(s.open.length).toBe(3);
+    expect(s.open.every((f) => !f.cause.remote)).toBe(true);
+    expect(s.open.filter((f) => f.gun).every((f) => f.gun!.state === 'fault' && f.gun!.fault === f)).toBe(true);
+  });
+
+  it('elles se répartissent sur tout le domaine, et ne reviennent pas tout de suite au même canon', () => {
+    const n = ready();
+    let seed = 7;
+    const s = new Shift('debutant', () => (seed = (seed * 16807) % 2147483647) / 2147483647);
+    // Des canons de plus en plus loin, sur 1,4 km.
+    const far = (g: { n: number }) => 60 + g.n * 17;
+    const hit: number[] = [];
+    for (let i = 0; i < 24; i++) {
+      const f = s.breakOne(n, far)!;
+      if (f.gun) {
+        expect(hit.slice(-3)).not.toContain(f.gun.n);
+        hit.push(f.gun.n);
+      }
+      s.repair(f, f.cause.id);
+      run(n, cold, 8);
+    }
+    expect(far({ n: hit[0] })).toBeLessThan(800);
+    expect(new Set(hit).size).toBeGreaterThan(hit.length * 0.6);
+    expect(hit.some((g) => far({ n: g }) < 500)).toBe(true);
+    expect(hit.some((g) => far({ n: g }) > 900)).toBe(true);
+  });
+
+  it('en Pro : regarder, choisir la bonne réparation ; une erreur compte', () => {
+    const n = ready();
+    const s = new Shift('pro', () => 0.3);
+    const f = s.breakOne(n, () => 400)!;
+    const g = f.gun!;
+    const made = g.snow;
+    run(n, cold, 5);
+    expect(g.state).toBe('fault');
+    if (f.cause.effect !== 'half') expect(g.snow).toBeCloseTo(made, 5);
+    const odd = CHECKS[g.kind].find((c) => f.cause.signs[c.id])!;
+    expect(s.look(f, odd)).toBe(f.cause.signs[odd.id]);
+    expect(s.look(f, { id: 'rien', label: '', fine: 'Tout va bien.' })).toBe('Tout va bien.');
+    const wrong = fixesFor(f).find((c) => c.id !== f.cause.id)!;
+    expect(s.repair(f, wrong.id)).toBe(false);
+    expect(s.errors).toBe(1);
+    expect(g.fault).toBe(f);
+    s.clock = 60;
+    expect(s.repair(f, f.cause.id)).toBe(true);
+    expect(g.fault).toBeUndefined();
+    expect(s.times).toEqual([60 - f.since]);
+    run(n, cold, 10);
+    expect(g.state).toBe('run');
+  });
+
+  it('certaines pannes se réarment depuis l’ordinateur, les autres non', () => {
+    const n = ready();
+    const s = new Shift('pro', () => 0.5);
+    const f = s.breakOne(n, () => 400)!;
+    f.cause = CAUSES.find((c) => c.id === 'filtre')!;
+    expect(s.rearm(f)).toBe(false);
+    f.cause = CAUSES.find((c) => c.id === 'com')!;
+    // Il faut attendre avant de réessayer.
+    expect(s.rearm(f)).toBe(false);
+    s.clock += TIMES.rearm + 1;
+    expect(s.rearm(f)).toBe(true);
+    expect(s.open).toEqual([]);
+  });
+
+  it('une machine en panne s’arrête, et le bilan récompense la vitesse', () => {
+    const n = ready();
+    const s = new Shift('debutant', () => 0.5);
+    let f = s.breakOne(n, () => 400);
+    for (let i = 0; i < 6 && !f?.machine; i++) {
+      s.clock += 20;
+      if (f) s.repair(f, f.cause.id);
+      run(n, cold, 8);
+      f = s.breakOne(n, () => 400);
+    }
+    expect(f?.machine).toBeDefined();
+    expect(nameOf(f!)).toMatch(/Pompe|Compresseur/);
+    run(n, cold, 6);
+    expect(f!.machine!.speed).toBe(0);
+    s.clock += 20;
+    s.repair(f!, f!.cause.id);
+    const good = s.report(n);
+    expect(good.stars).toBe(3);
+    expect(good.open).toBe(0);
+    s.breakOne(n, () => 400);
+    s.breakOne(n, () => 400);
+    s.breakOne(n, () => 400);
+    // Tombées à la dernière minute, elles ne comptent pas ; laissées de côté, si.
+    expect(s.report(n)).toMatchObject({ stars: 3, open: 3 });
+    s.clock += 300;
+    expect(s.report(n).stars).toBeLessThan(3);
+  });
+});

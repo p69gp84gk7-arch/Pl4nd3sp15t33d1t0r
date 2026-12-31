@@ -42,6 +42,31 @@ const SNOW_DRAG = 0.3;
 /** Réglage de la lame (m au-dessus de la piste) : le plus bas, le plus haut, et relevée pour rouler. */
 export const BLADE = { low: 0, high: 0.8, up: 1.05, usual: 0.15 };
 
+/**
+ * Comment la lame est tournée. `angle` (radians) : positif, la neige part à droite. `bite`, le gavage
+ * (−1 à 1) : penchée vers l'avant elle mord, penchée vers l'arrière elle glisse sur la neige.
+ * `left`, `right`, les oreilles (0 à 1) : 0 dans l'alignement de la lame, 1 repliées vers l'avant.
+ */
+export interface BladeSet {
+  angle: number;
+  bite: number;
+  left: number;
+  right: number;
+}
+
+/** L'orientation la plus grande (25°), et les oreilles au départ : à peine refermées. */
+export const ANGLE = 0.436;
+export const EAR = 0.4;
+export const straight = (): BladeSet => ({ angle: 0, bite: 0, left: EAR, right: EAR });
+
+/** Le panneau du milieu (demi-largeur), une oreille (longueur), et son repli le plus fort (radians). */
+export const PANEL = { mid: 1.45, ear: 0.948, fold: 1.13 };
+/** De combien le gavage fait descendre le couteau sous le réglage, ou le laisse remonter (m). */
+const DIG = 0.14;
+const GLIDE = 0.07;
+/** Vitesse des vérins : orientation (rad/s), gavage et oreilles (course par seconde). */
+const RAM = { angle: 0.42, bite: 1.1, ear: 0.9 };
+
 export interface Groomer {
   x: number;
   y: number;
@@ -60,6 +85,9 @@ export interface Groomer {
   blade: number;
   /** Neige dans la lame (m³). */
   load: number;
+  /** Comment elle est tournée : ce que le conducteur demande, et où en sont les vérins. */
+  set: BladeSet;
+  now: BladeSet;
   /** Fraise demandée, et vraiment au travail (baissée et en marche avant). */
   tiller: boolean;
   tilling: boolean;
@@ -78,11 +106,17 @@ export interface Groomer {
   blocked: boolean;
 }
 
-/** Ce que le conducteur demande : avancer (−1 à 1), tourner (−1 à 1, à droite), monter ou descendre la lame. */
+/**
+ * Ce que le conducteur demande : avancer (−1 à 1), tourner (−1 à 1, à droite), monter ou descendre la
+ * lame ; et, tant qu'il tient la commande, l'orienter (à droite), la gaver, refermer ses oreilles.
+ */
 export interface Drive {
   go: number;
   turn: number;
   lift: number;
+  angle?: number;
+  bite?: number;
+  ears?: number;
 }
 
 export interface GroomGround {
@@ -115,6 +149,8 @@ export function startGroomer(x: number, y: number, heading: number, g: GroomGrou
     keep: BLADE.usual,
     blade: BLADE.up,
     load: 0,
+    set: straight(),
+    now: straight(),
     tiller: true,
     tilling: false,
     odo: 0,
@@ -169,6 +205,11 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
   }
   const to = s.working ? s.keep : BLADE.up;
   s.blade += clamp(to - s.blade, -1.3 * dt, 1.3 * dt);
+  const { set, now } = s;
+  if (inp.angle) set.angle = clamp(set.angle + inp.angle * RAM.angle * dt, -ANGLE, ANGLE);
+  if (inp.bite) set.bite = clamp(set.bite + inp.bite * RAM.bite * dt, -1, 1);
+  if (inp.ears) for (const k of ['left', 'right'] as const) set[k] = clamp(set[k] + inp.ears * RAM.ear * dt, 0, 1);
+  for (const [k, v] of [['angle', RAM.angle], ['bite', RAM.bite], ['left', RAM.ear], ['right', RAM.ear]] as const) now[k] += clamp(set[k] - now[k], -v * dt, v * dt);
 
   // Les forces, dans l'axe de la machine et vers sa droite, par kilo.
   const n = 1 / Math.hypot(1, s.slope, s.tilt);
@@ -194,7 +235,11 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
   const sideways = Math.min(Math.abs(right), grip);
   const hold = Math.sqrt(Math.max(0, grip * grip - sideways * sideways));
   const push = (s.load * SNOW_MASS * G) / MACHINE.mass;
-  const drag = ROLL + (s.tilling ? TILL : 0) + (s.speed > 0 ? push * SNOW_DRAG : 0) + 0.02 * s.speed * s.speed;
+  // Gavée, la lame s'accroche à la neige : il faut pousser plus fort.
+  const gorge = Math.max(0, now.bite);
+  const drag = ROLL + (s.tilling ? TILL : 0) + (s.speed > 0 ? push * SNOW_DRAG * (1 + 0.35 * gorge) + (pushing(s) ? 0.35 * gorge : 0) : 0) + 0.02 * s.speed * s.speed;
+  // De travers, la neige qui file d'un côté repousse la machine de l'autre.
+  if (s.speed > 0.1) right -= push * 0.3 * Math.sin(now.angle);
   if (s.speed > 0) along -= push * s.slope;
   const top = s.rope ? MACHINE.winch : inp.go < 0 ? MACHINE.back : MACHINE.fast;
   const want = inp.go * top;
@@ -256,14 +301,41 @@ export const pushing = (s: Groomer): boolean => s.working && s.blade < BLADE.hig
 /** Longueur (m) entre deux coups de lame et de fraise. */
 const BITE = 0.25;
 
+/** Demi-largeur de la lame d'un côté (m) : ouverte, l'oreille l'élargit. */
+export const reachOf = (ear: number): number => PANEL.mid + PANEL.ear * Math.cos(ear * PANEL.fold);
+/** Ce que la lame peut garder devant elle (m³) : plus avec les oreilles refermées, ou penchée en arrière. */
+export const holdsOf = (b: BladeSet): number => MACHINE.blade.holds * (0.8 + 0.25 * (b.left + b.right)) * (1 + 0.15 * Math.max(0, -b.bite));
+/** Hauteur du couteau au-dessus de la piste (m) : négative, il creuse. */
+export const edgeOf = (s: Groomer): number => s.blade - DIG * Math.max(0, s.now.bite) + GLIDE * Math.max(0, -s.now.bite);
+
+/** Un point de la lame : `k` m à droite de son milieu et `a` m devant elle, une fois orientée. */
+function onBlade(s: Groomer, a: number, k: number): [number, number] {
+  const [x, y] = spot(s, MACHINE.blade.at);
+  return spot({ x, y, heading: s.heading + s.now.angle }, a, k);
+}
+
 /** Là où la lame touche la neige. */
-export const bladePatch = (s: Groomer): Patch => ({ x: s.x, y: s.y, dir: s.heading, a0: MACHINE.blade.at - 0.3, a1: MACHINE.blade.at + 0.4, half: MACHINE.blade.half });
+export function bladePatch(s: Groomer): Patch {
+  const [l, r] = [reachOf(s.now.left), reachOf(s.now.right)];
+  const [x, y] = onBlade(s, 0, (r - l) / 2);
+  return { x, y, dir: s.heading + s.now.angle, a0: -0.3, a1: 0.4, half: (l + r) / 2 };
+}
+
+/**
+ * La part de la neige qui s'échappe d'un côté (`k` : −1 à gauche, 1 à droite) à chaque coup de lame.
+ * Droite et oreilles fermées, elle garde tout ; orientée, elle la jette en cordon du côté qui recule.
+ */
+function leak(b: BladeSet, k: number): number {
+  const ear = k < 0 ? b.left : b.right;
+  return 0.02 * Math.max(0, 1 - ear / EAR) + 0.24 * Math.max(0, k * Math.sin(b.angle)) * (1 - 0.95 * ear);
+}
 export const tillerPatch = (s: Groomer): Patch => ({ x: s.x, y: s.y, dir: s.heading, a0: MACHINE.tiller.from, a1: MACHINE.tiller.to, half: MACHINE.tiller.half });
 
 /** Le tas que la lame lâche devant elle. */
 export function dump(s: Groomer, pack: SnowPack): void {
   if (s.load <= 0.01) return void (s.load = 0);
-  const p: Patch = { x: s.x, y: s.y, dir: s.heading, a0: MACHINE.blade.at + 0.2, a1: MACHINE.blade.at + 2.9, half: MACHINE.blade.half + 0.3 };
+  const p: Patch = { ...bladePatch(s), a0: 0.2, a1: 2.9 };
+  p.half += 0.3;
   pack.drop(p, s.load);
   pack.stir(p);
   pack.settle({ ...p, a0: p.a0 - 1.5, a1: p.a1 + 2, half: p.half + 2 }, 8);
@@ -292,19 +364,24 @@ export function work(s: Groomer, pack: SnowPack, map: GroomMap): Work {
     if (dir > 0 && pushing(s)) {
       const had = s.load;
       const p = bladePatch(at);
-      s.load = pack.cut(p, s.blade, s.load);
+      const b = s.now;
+      // Penchée en arrière, elle ne prend qu'un peu de neige à chaque coup, et passe sur le reste.
+      s.load = pack.cut(p, edgeOf(at), s.load, b.bite < 0 ? 0.45 + 0.37 * b.bite : Infinity);
       out.pushed += Math.abs(s.load - had);
-      const extra = s.load - MACHINE.blade.holds;
-      if (extra > 0) {
-        // Trop pleine : la neige déborde des deux côtés, en cordons.
-        for (const k of [-1, 1]) {
-          const [cx, cy] = spot(at, MACHINE.blade.at + 0.4, k * (MACHINE.blade.half + 0.55));
-          pack.drop({ x: cx, y: cy, dir: s.heading, a0: -0.5, a1: 0.6, half: 0.55 }, extra / 2);
-        }
-        s.load = MACHINE.blade.holds;
+      // Ce qui s'échappe sur les côtés : en cordon du côté de l'orientation ; trop pleine, elle déborde.
+      const extra = Math.max(0, s.load - holdsOf(b));
+      const lean = Math.sin(b.angle) / Math.sin(ANGLE);
+      let gone = 0;
+      for (const k of [-1, 1]) {
+        const v = (s.load - extra) * leak(b, k) + (extra * (1 + 0.9 * k * lean)) / 2;
+        if (v <= 1e-6) continue;
+        const [cx, cy] = onBlade(at, 0.2, k * (reachOf(k < 0 ? b.left : b.right) + 0.6));
+        pack.drop({ x: cx, y: cy, dir: p.dir, a0: -0.55, a1: 0.65, half: 0.6 }, v);
+        gone += v;
       }
-      // Le mur coupé par la lame s'éboule.
-      pack.settle({ ...p, a0: p.a0 - 0.5, a1: p.a1 + 2, half: p.half + 1.8 }, 1);
+      s.load -= gone;
+      // Le mur coupé par la lame s'éboule, et les cordons aussi.
+      pack.settle({ ...p, a0: p.a0 - (gone > 0.05 ? 1.4 : 0.5), a1: p.a1 + 2, half: p.half + 1.8 }, 1);
     }
     for (const k of [-1, 1]) {
       const [cx, cy] = spot(at, 0, k * MACHINE.gauge);

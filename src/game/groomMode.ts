@@ -8,25 +8,26 @@
 import * as THREE from 'three';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
-import type { RoundIndex } from './collide';
+import { BladePanel, bladeText } from './bladePanel';
+import { touching, type Body, type Obstacles, type Push } from './bump';
 import type { SnowSpray } from './effects';
-import { anchorsOf, drive, holds, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
+import { anchorsOf, drive, EAR, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
 import { GroomerModel } from './groomerModel';
+import { Labels, type Label } from './labels';
 import { painted } from './liftModels';
 import { PackMesh, refreshWork, workTexture } from './packMesh';
 import { local, moduleSnow, placed, setModules, type Box, type Kick, type Park, type ParkGround, type ParkModule } from './park';
 import { inFront, moduleVolume, nearestModule, onZone, preform, whyNot, zoneAt, type Plan, type Preform } from './parkEdit';
 import { gatePosts, snowPaint, snowShape } from './parkModels';
-import type { FenceSegment } from './planDetails';
 import { meshHeight, pisteColor, pisteLabel } from './scene';
 import type { CameraId } from './settings';
 import { reflect } from './sky';
 import { RADAR, radarColor, type WorkUniforms } from './snow';
 import { FILLED, GroomMap, hollowsOf, layHollow, layPile, pilesOf, SnowPack, SPREAD, type Hollow, type Pile } from './snowpack';
-import { buildingAt, cellIndex, FOREST, heightAt, inRing, outsideRing, PISTE, pisteAt, trueAltitude, type World } from './world';
+import { buildingAt, cellIndex, FOREST, heightAt, PISTE, pisteAt, trueAltitude, type World } from './world';
 
 /** Ce que l'onglet Jeu prête au mode damage. */
-export interface GroomHost {
+export interface GroomHost extends Obstacles {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   spray: SnowSpray;
@@ -36,9 +37,6 @@ export interface GroomHost {
   step(): number;
   layer(): THREE.Material;
   parks(): ParkGround;
-  posts(): RoundIndex;
-  trunks(): RoundIndex;
-  fences(): FenceSegment[];
   cameraId(): CameraId;
   toast(msg: string, big?: boolean): void;
   /** Les snowparks ont changé : les redessiner et, si `save`, les enregistrer. */
@@ -61,8 +59,7 @@ const PARK_CAM = { label: '', back: 15, up: 17 };
 /** Les tas et les creux sont posés pour de vrai quand la machine en approche (m). */
 const LAY = 260;
 /** Rayon des ronds qui font le tour de la machine, et leur place le long d'elle (m). */
-const ROUND = 1.95;
-const ROUNDS = [3.1, 1, -1, -2.9];
+const BODY: Body = { round: 1.95, rounds: [3.1, 1, -1, -2.9], brush: 0.3 };
 
 const KEYS = {
   left: ['ArrowLeft', 'KeyA', 'KeyQ'],
@@ -71,6 +68,13 @@ const KEYS = {
   back: ['ArrowDown', 'KeyS'],
   up: ['PageUp', 'KeyU'],
   down: ['PageDown', 'KeyJ'],
+  // La lame : l'orienter, la gaver (penchée devant ou derrière), fermer ou ouvrir ses oreilles.
+  angleLeft: ['KeyB'],
+  angleRight: ['KeyN'],
+  bite: ['KeyI'],
+  glide: ['KeyK'],
+  shut: ['KeyL'],
+  open: ['KeyO'],
 };
 type Hold = keyof typeof KEYS;
 
@@ -146,7 +150,11 @@ export class GroomMode {
   private look = { yaw: 0, lift: 0, held: false, rest: 0 };
 
   private bar = el('div', { class: 'groom-bar', role: 'toolbar', 'aria-label': 'Outils de la dameuse' });
-  private buttons: Record<'blade' | 'tiller' | 'rope' | 'radar' | 'park', { b: HTMLButtonElement; sub: HTMLElement }>;
+  private buttons: Record<'blade' | 'set' | 'tiller' | 'rope' | 'radar' | 'park', { b: HTMLButtonElement; sub: HTMLElement }>;
+  private bladePanel = new BladePanel(
+    (key, v) => this.s && (this.s.set[key] = v),
+    () => this.s && (this.s.set = straight()),
+  );
   private gauge = el('i');
   private hint = el('div', { class: 'groom-hint', hidden: '' });
   private panel = el('div', { class: 'groom-panel', hidden: '' });
@@ -154,8 +162,7 @@ export class GroomMode {
   private legend = el('div', { class: 'groom-legend', hidden: '' });
   private ahead = el('b', {}, '');
   private left = el('span', { class: 'groom-left' }, '');
-  private labels = el('div', { class: 'groom-labels', 'aria-hidden': 'true' });
-  private pool: HTMLElement[] = [];
+  private labels = new Labels();
   readonly pads = el('div', { class: 'game-pads groom-pads' });
   /** Ce qui est damé, sur le petit plan. */
   private mapLayer?: HTMLCanvasElement;
@@ -174,6 +181,7 @@ export class GroomMode {
     };
     this.buttons = {
       blade: tool('Espace', 'shovel', 'Lame', () => this.toggleBlade()),
+      set: tool('G', 'sliders', 'Réglages', () => this.toggleSet()),
       tiller: tool('F', 'fan', 'Fraise', () => this.toggleTiller()),
       rope: tool('T', 'cable', 'Treuil', () => this.toggleRope()),
       radar: tool('V', 'radar', 'Radar', () => this.toggleRadar()),
@@ -182,7 +190,7 @@ export class GroomMode {
     this.buttons.blade.b.append(el('i', { class: 'groom-load' }, this.gauge));
     this.legend.append(...legendOf(), el('p', {}, el('span', {}, 'Devant la lame '), this.ahead), el('p', {}, this.left));
     this.buildPads();
-    this.root.append(this.labels, this.legend, this.hint, el('div', { class: 'groom-low' }, this.panel, this.bar), this.pads);
+    this.root.append(this.labels.root, this.legend, this.hint, el('div', { class: 'groom-low' }, this.panel, this.bladePanel.root, this.bar), this.pads);
   }
 
   // ---------- Début et fin ----------
@@ -277,6 +285,11 @@ export class GroomMode {
     this.start = at;
     if (!this.active) {
       this.active = true;
+      // Le nivoculteur a bougé ses canons, ou produit de la neige : c'est une nouvelle nuit de damage.
+      if (this.night && this.night.key !== nightKey(this.w)) {
+        this.clearView();
+        this.forget();
+      }
       if (!this.night) this.newNight();
       if (!this.mesh) this.makeView();
       else this.show(true);
@@ -317,7 +330,7 @@ export class GroomMode {
   private place(x: number, y: number, heading: number): void {
     const had = this.s;
     this.layAround(x, y);
-    this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller });
+    this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller, set: had.set, now: had.now });
     this.camHeading = heading;
     this.look = { yaw: 0, lift: 0, held: false, rest: 0 };
     this.model?.update(this.s, 0);
@@ -365,39 +378,10 @@ export class GroomMode {
     };
   }
 
-  /** Ce que la machine touche ici : de combien la repousser, et quoi. */
-  private touching(s: { x: number; y: number; heading: number }, room = 0): { dx: number; dy: number; what: string } | undefined {
+  /** Ce que la machine touche ici : de combien la repousser, et quoi (les box des snowparks en plus). */
+  private touching(s: { x: number; y: number; heading: number }, room = 0): Push | undefined {
     const w = this.w!;
-    let [dx, dy, what] = [0, 0, ''];
-    const push = (x: number, y: number, why: string) => {
-      dx += x;
-      dy += y;
-      what ||= why;
-    };
-    for (const a of ROUNDS) {
-      const [x, y] = spot(s, a);
-      const R = ROUND + room;
-      let post = this.host.posts().hit(x, y, R);
-      if (post && this.gates.some(([a, b]) => a === post![0] && b === post![1])) post = undefined;
-      const o = post ?? this.host.trunks().hit(x, y, R - 0.3);
-      if (o) {
-        const d = Math.hypot(x - o[0], y - o[1]) || 1e-3;
-        const out = o[2] + (post ? R : R - 0.3) - d;
-        push(((x - o[0]) / d) * out, ((y - o[1]) / d) * out, post ? 'post' : 'tree');
-      }
-      const house = buildingAt(w, x, y) ?? w.buildings.find((b) => Math.hypot(b.ring[0][0] - x, b.ring[0][1] - y) < 80 && ringDistance(b.ring, x, y) < R);
-      if (house) {
-        const [ox, oy] = outsideRing(house.ring, x, y, 0);
-        const inside = inRing(house.ring, x, y);
-        const d = Math.hypot(x - ox, y - oy) || 1e-3;
-        const k = inside ? -(R + d) / d : (R - d) / d;
-        if (inside || d < R) push((x - ox) * k, (y - oy) * k, 'house');
-      }
-      for (const f of this.host.fences()) {
-        const [px, py] = nearestOn(f.a, f.b, x, y);
-        const d = Math.hypot(x - px, y - py);
-        if (d < R && d > 1e-3) push(((x - px) / d) * (R - d), ((y - py) / d) * (R - d), 'fence');
-      }
+    return touching(w, this.host, BODY, s, room, (x, y) => this.gates.some(([a, b]) => a === x && b === y), (x, y, R, push) => {
       for (const p of w.parks)
         for (const m of p.modules) {
           if (m.type !== 'box' || Math.hypot(m.x - x, m.y - y) > 22) continue;
@@ -408,8 +392,7 @@ export class GroomMode {
           const [ex, ey] = placed(m, cu + ((u - cu) / (d || 1)) * R, cv + ((d ? v - cv : 1) / (d || 1)) * R);
           push(ex - x, ey - y, 'box');
         }
-    }
-    return what ? { dx, dy, what } : undefined;
+    });
   }
 
   /** Un obstacle arrête la machine, ou la fait glisser le long. */
@@ -455,6 +438,7 @@ export class GroomMode {
     if (!down) return e.code === 'Space';
     const one: Record<string, () => void> = {
       Space: () => this.toggleBlade(),
+      KeyG: () => this.toggleSet(),
       KeyF: () => this.toggleTiller(),
       KeyT: () => this.toggleRope(),
       KeyV: () => this.toggleRadar(),
@@ -500,7 +484,7 @@ export class GroomMode {
   private padWas: Record<number, boolean> = {};
   private input(dt: number): Drive {
     const one = (a: Hold, b: Hold) => (this.on(a) ? 1 : 0) - (this.on(b) ? 1 : 0);
-    const out: Drive = { go: one('go', 'back'), turn: one('right', 'left'), lift: one('up', 'down') };
+    const out: Drive = { go: one('go', 'back'), turn: one('right', 'left'), lift: one('up', 'down'), angle: one('angleRight', 'angleLeft'), bite: one('bite', 'glide'), ears: one('shut', 'open') };
     if (this.wheel) {
       // Un cran de molette : la lame bouge pendant un court instant.
       out.lift ||= Math.sign(this.wheel);
@@ -513,13 +497,15 @@ export class GroomMode {
       if (Math.abs(x) > 0.15) out.turn = x;
       if (v(7) > 0.05 || v(6) > 0.05) out.go = v(7) - v(6);
       if (v(12) || v(13)) out.lift = v(12) ? 1 : -1;
-      if (v(14) || v(15)) out.turn = v(15) ? 1 : -1;
+      if (v(14) || v(15)) out.angle = v(15) ? 1 : -1;
       const once: [number, () => void][] = [
         [0, () => (this.plan || this.taken ? this.confirm() : this.toggleBlade())],
         [2, () => this.toggleTiller()],
         [3, () => this.toggleRope()],
         [4, () => this.toggleRadar()],
         [5, () => this.toggleTools()],
+        [10, () => this.flipEars()],
+        [11, () => this.nextBite()],
       ];
       for (const [i, run] of once) {
         const p = v(i) > 0.5;
@@ -538,6 +524,27 @@ export class GroomMode {
 
   private toggleBlade(): void {
     if (this.s) this.s.working = !this.s.working;
+  }
+
+  /** Le panneau de réglage de la lame ; celui du snowpark lui laisse la place. */
+  private toggleSet(): void {
+    if (!this.bladePanel.open && this.tools) this.toggleTools();
+    this.bladePanel.open = !this.bladePanel.open;
+  }
+
+  /** À la manette, d'un appui : oreilles fermées ou ouvertes ; gavage neutre, devant, derrière. */
+  private flipEars(): void {
+    const b = this.s?.set;
+    if (!b) return;
+    b.left = b.right = (b.left + b.right) / 2 > EAR ? 0 : 1;
+    this.host.toast(b.left ? 'Oreilles fermées : la lame garde sa neige.' : 'Oreilles ouvertes : la lame est plus large.');
+  }
+
+  private nextBite(): void {
+    const b = this.s?.set;
+    if (!b) return;
+    b.bite = Math.abs(b.bite) < 0.5 ? 1 : b.bite > 0 ? -1 : 0;
+    this.host.toast(b.bite ? (b.bite > 0 ? 'Gavage devant : la lame mord.' : 'Gavage derrière : la lame glisse sur la neige.') : 'Gavage neutre.');
   }
 
   private toggleTiller(): void {
@@ -604,6 +611,7 @@ export class GroomMode {
     }
     if (!this.park) return this.host.toast('Les outils du snowpark s’activent dans la zone d’un snowpark (en orange sur le petit plan).');
     this.tools = true;
+    this.bladePanel.open = false;
   }
 
   /** Ce que le panneau propose en ce moment ; les touches 1 à 5 suivent le même ordre. */
@@ -982,7 +990,7 @@ export class GroomMode {
 
   /** Les étiquettes posées sur la neige : volumes au radar, ancrages, préforme. */
   private drawLabels(s: Groomer, n: Night, paused: boolean): void {
-    const list: { x: number; y: number; z: number; text: string; small?: string; cls: string; d: number }[] = [];
+    const list: Label[] = [];
     const add = (x: number, y: number, up: number, cls: string, text: string, small = '', reach = 130) => {
       const d = Math.hypot(x - s.x, y - s.y);
       if (d < reach) list.push({ x, y, z: this.ground.height(x, y) + up, text, small, cls, d });
@@ -1009,32 +1017,7 @@ export class GroomMode {
         if (o) add(...placed(o, o.ramp + o.len / 2, 0), 1.2, 'module', 'Box');
       }
     }
-    list.sort((a, b) => a.d - b.d);
-    const { camera } = this.host;
-    camera.updateMatrixWorld();
-    const [W, H] = [this.labels.clientWidth, this.labels.clientHeight];
-    const v = new THREE.Vector3();
-    let used = 0;
-    const taken: [number, number][] = [];
-    for (const l of list) {
-      if (used >= 12) break;
-      v.set(l.x, l.z, -l.y).project(camera);
-      if (v.z > 1 || Math.abs(v.x) > 0.98 || Math.abs(v.y) > 0.95) continue;
-      const [px, py] = [Math.max(74, Math.min(W - 74, ((v.x + 1) / 2) * W)), ((1 - v.y) / 2) * H];
-      if (py < 100) continue;
-      // Pas deux étiquettes l'une sur l'autre : la plus proche gagne.
-      if (taken.some(([a, b]) => Math.abs(a - px) < 86 && Math.abs(b - py) < 38)) continue;
-      taken.push([px, py]);
-      const e = (this.pool[used] ??= this.labels.appendChild(el('div', {}, el('b', {}), el('small', {}))));
-      used++;
-      if (e.className !== `groom-label ${l.cls}`) e.className = `groom-label ${l.cls}`;
-      const [t, m] = [e.children[0], e.children[1]];
-      if (t.textContent !== l.text) t.textContent = l.text;
-      if (m.textContent !== (l.small ?? '')) m.textContent = l.small ?? '';
-      e.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, -100%)`;
-      e.style.opacity = String(Math.min(1, 1.5 - l.d / 130));
-    }
-    for (let i = used; i < this.pool.length; i++) this.pool[i].className = 'groom-label off';
+    this.labels.draw(list, this.host.camera);
   }
 
   // ---------- L'écran ----------
@@ -1056,14 +1039,17 @@ export class GroomMode {
   }
 
   private drawHud(s: Groomer, n: Night): void {
-    const { blade, tiller, rope, radar, park } = this.buttons;
+    const { blade, set: turn, tiller, rope, radar, park } = this.buttons;
     const set = (t: { b: HTMLElement; sub: HTMLElement }, on: boolean, sub: string) => {
       t.b.classList.toggle('on', on);
       t.b.setAttribute('aria-pressed', String(on));
       if (t.sub.textContent !== sub) t.sub.textContent = sub;
     };
     set(blade, s.working, s.working ? (s.load > 0.5 ? `${num(s.load)} m³` : `à ${num(s.keep * 100)} cm`) : 'levée');
-    this.gauge.style.width = `${Math.min(100, (s.load / MACHINE.blade.holds) * 100).toFixed(0)}%`;
+    const full = s.load / holdsOf(s.now);
+    this.gauge.style.width = `${Math.min(100, full * 100).toFixed(0)}%`;
+    set(turn, this.bladePanel.open, bladeText(s.set));
+    this.bladePanel.update(s.set, s.now, full);
     set(tiller, s.tiller, s.tilling ? 'au travail' : s.tiller ? 'prête' : 'levée');
     const near = s.rope ? undefined : nearestAnchor(this.anchors, s.x, s.y);
     const close = !!near && near.d <= MACHINE.rope.reach;
@@ -1183,22 +1169,7 @@ const moduleVolumeOf = (m: ParkModule): number => {
 export function nightKey(w: World): string {
   let sum = 0;
   for (let i = 0; i < w.piste.length; i++) if (w.piste[i]) sum = (sum * 31 + i * w.piste[i]) % 1000000007;
-  return `${w.cols}x${w.rows}|${sum}|${w.pistes.map((p) => p.name + p.kind).join(',')}|${w.cannons.map((c) => `${c.x.toFixed(0)},${c.y.toFixed(0)}`).join(';')}`;
-}
-
-function nearestOn(a: [number, number], b: [number, number], x: number, y: number): [number, number] {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-  return [a[0] + dx * t, a[1] + dy * t];
-}
-
-function ringDistance(ring: [number, number][], x: number, y: number): number {
-  let best = Infinity;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [px, py] = nearestOn(ring[j], ring[i], x, y);
-    best = Math.min(best, Math.hypot(x - px, y - py));
-  }
-  return best;
+  return `${w.cols}x${w.rows}|${sum}|${w.pistes.map((p) => p.name + p.kind).join(',')}|${w.cannons.map((c) => `${c.x.toFixed(0)},${c.y.toFixed(0)}${c.dir === undefined ? '' : `,${c.dir.toFixed(2)}`}${(c.heaps ?? []).map((h) => `,${h.x.toFixed(0)},${h.y.toFixed(0)},${h.volume.toFixed(0)}`).join('')}`).join(';')}`;
 }
 
 function disposeAll(o: THREE.Object3D): void {

@@ -148,6 +148,11 @@ import {
   Fan,
   Hammer,
   Package,
+  Power,
+  TriangleAlert,
+  Wind,
+  DoorOpen,
+  Thermometer,
 } from 'lucide';
 
 type IconNode = [tag: string, attrs: Record<string, string | number | undefined>][];
@@ -339,6 +344,11 @@ const ICONS = {
   fan: Fan,
   hammer: Hammer,
   package: Package,
+  power: Power,
+  alert: TriangleAlert,
+  wind: Wind,
+  door: DoorOpen,
+  thermometer: Thermometer,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

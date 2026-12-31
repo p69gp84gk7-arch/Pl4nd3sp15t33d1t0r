@@ -9,8 +9,9 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BLADE, MACHINE, type Groomer } from './groomer';
+import { BLADE, MACHINE, PANEL, reachOf, type Groomer } from './groomer';
 import { painted } from './liftModels';
+import { bar, both, box, curved, decal, hose, merged, sheet, side, wheel, type FY, type Geo } from './parts';
 
 const RED = '#d8181f';
 const DEEP_RED = '#a81016';
@@ -20,62 +21,6 @@ const GREY = '#55514d';
 const STEEL = '#a9b0b7';
 const RUBBER = '#211f1d';
 const ORANGE = '#ff8a00';
-
-type FY = [f: number, y: number];
-type Geo = THREE.BufferGeometry;
-
-const box = (w: number, h: number, d: number, x: number, y: number, f: number, tilt = 0) => new THREE.BoxGeometry(w, h, d).rotateX(tilt).translate(x, y, -f);
-/** Un cylindre d'axe gauche-droite. */
-const wheel = (r: number, w: number, x: number, y: number, f: number, segs = 20) => new THREE.CylinderGeometry(r, r, w, segs).rotateZ(Math.PI / 2).translate(x, y, -f);
-/** Un tube entre deux points (x, y, f). */
-function bar(a: [number, number, number], b: [number, number, number], r: number, r2 = r, segs = 9): Geo {
-  const [p, q] = [new THREE.Vector3(a[0], a[1], -a[2]), new THREE.Vector3(b[0], b[1], -b[2])];
-  const d = q.clone().sub(p);
-  const g = new THREE.CylinderGeometry(r2, r, d.length(), segs);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
-  return g.translate((p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2);
-}
-const hose = (pts: [number, number, number][], r = 0.022) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(([x, y, f]) => new THREE.Vector3(x, y, -f))), 14, r, 6);
-
-/** Une pièce découpée dans une tôle vue de côté : contour (f, y), trous, de x0 à x1, arêtes adoucies. */
-function side(outline: FY[], x0: number, x1: number, o: { holes?: FY[][]; round?: number } = {}): Geo {
-  const shape = new THREE.Shape(outline.map(([f, y]) => new THREE.Vector2(f, y)));
-  for (const h of o.holes ?? []) shape.holes.push(new THREE.Path(h.map(([f, y]) => new THREE.Vector2(f, y))));
-  const r = o.round ?? 0;
-  const g = new THREE.ExtrudeGeometry(shape, { depth: x1 - x0 - 2 * r, bevelEnabled: r > 0, bevelSize: r, bevelThickness: r, bevelOffset: -r, bevelSegments: 3 });
-  // f vers −Z, l'épaisseur vers X.
-  return g.rotateY(Math.PI / 2).translate(x0 + r, 0, 0);
-}
-
-/** Un contour adouci qui passe près de ces points. */
-function curved(pts: FY[], n = 40, tension = 0.35): FY[] {
-  const c = new THREE.CatmullRomCurve3(pts.map(([f, y]) => new THREE.Vector3(f, y, 0)), true, 'catmullrom', tension);
-  return c.getPoints(n).slice(0, -1).map((p) => [p.x, p.y]);
-}
-
-/** Une surface entre deux lignes de points. */
-function sheet(a: THREE.Vector3[], b: THREE.Vector3[]): Geo {
-  const pos: number[] = [];
-  for (let i = 1; i < a.length; i++) for (const p of [a[i - 1], b[i - 1], a[i], a[i], b[i - 1], b[i]]) pos.push(p.x, p.y, p.z);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
-  g.computeVertexNormals();
-  return g;
-}
-
-const both = (make: (s: -1 | 1) => Geo[]): Geo[] => [...make(-1), ...make(1)];
-
-function merged(parts: Geo[], mat: THREE.Material): THREE.Mesh {
-  const flat = parts.map((g) => {
-    const out = g.index ? g.toNonIndexed() : g;
-    out.deleteAttribute('uv');
-    return out;
-  });
-  const mesh = new THREE.Mesh(mergeGeometries(flat)!, mat);
-  mesh.castShadow = mesh.receiveShadow = true;
-  return mesh;
-}
 
 // ---------- Les mesures ----------
 
@@ -122,25 +67,6 @@ function trackPath(): { at: (s: number) => { f: number; y: number; a: number }; 
       return { f: p.f + (q.f - p.f) * u, y: p.y + (q.y - p.y) * u, a: p.a + da * u };
     },
   };
-}
-
-/** Une inscription peinte sur la carrosserie. */
-function decal(text: string, color: string, w: number, h: number): THREE.Mesh {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = Math.round((256 * h) / w);
-  const c = canvas.getContext('2d');
-  if (c) {
-    c.fillStyle = color;
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.font = `italic 900 ${canvas.height * 0.98}px system-ui, sans-serif`;
-    c.fillText(text, 128, canvas.height * 0.54, 250);
-  }
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
-  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 }));
 }
 
 // ---------- Les morceaux ----------
@@ -388,17 +314,19 @@ function turret(): Geo[] {
   ];
 }
 
-/** La lame : trois panneaux creux, le central et deux ailes avancées, avec grille et couteau. */
-function blade(): Geo[] {
+/** Le pli entre la lame et ses oreilles, devant son dos (m). */
+const HINGE = 0.2;
+
+/**
+ * Un panneau creux de la lame, de `from` à `to` (m, vers la droite), avec sa grille et son couteau.
+ * Repère : f = 0 au dos de la lame, y = 0 au couteau. `low` : de combien la grille descend au bout.
+ */
+function bladePanel(from: number, to: number, low: (x: number) => number, ribs: number[]): Geo[] {
   const p = (g: Geo, hex: string) => painted(g, hex);
-  // Repère : f = 0 au dos de la lame, y = 0 au couteau.
   const PROFILE: FY[] = [[0.3, 0], [0.2, 0.1], [0.14, 0.26], [0.12, 0.44], [0.16, 0.62], [0.27, 0.8]];
-  const [MID, HALF, AHEAD] = [1.45, 2.3, 0.42];
-  // Où est la lame, le long de sa largeur : les ailes partent vers l'avant.
-  const ahead = (x: number) => (Math.abs(x) <= MID ? 0 : ((Math.abs(x) - MID) / (HALF - MID)) * AHEAD);
-  const xs = [-HALF, -MID, MID, HALF];
+  const xs = [from, to];
   const out: Geo[] = [];
-  const line = (y: number, f: number, back = 0) => xs.map((x) => new THREE.Vector3(x, y, -(f + ahead(x) - back)));
+  const line = (y: number, f: number, back = 0) => xs.map((x) => new THREE.Vector3(x, y, -(f - back)));
   for (let i = 1; i < PROFILE.length; i++) {
     const [a, b] = [PROFILE[i - 1], PROFILE[i]];
     out.push(p(sheet(line(a[1], a[0]), line(b[1], b[0])), i % 2 ? '#393532' : '#443f3b'));
@@ -407,22 +335,46 @@ function blade(): Geo[] {
   }
   out.push(p(sheet(line(0.8, 0.27, 0.09), line(0.8, 0.27)), GREY), p(sheet(line(0, 0.3), line(0, 0.3, 0.09)), BLACK));
   // Le couteau et ses dents.
-  for (const [a, b] of [[-HALF, -MID], [-MID, MID], [MID, HALF]]) out.push(p(bar([a, 0.03, 0.31 + ahead(a)], [b, 0.03, 0.31 + ahead(b)], 0.035, 0.035, 5), STEEL));
-  for (let x = -HALF + 0.1; x < HALF; x += 0.17) out.push(p(new THREE.ConeGeometry(0.03, 0.09, 4).rotateX(Math.PI).translate(x, -0.03, -(0.31 + ahead(x))), STEEL));
+  out.push(p(bar([from, 0.03, 0.31], [to, 0.03, 0.31], 0.035, 0.035, 5), STEEL));
+  for (let x = from + 0.1; x < to; x += 0.17) out.push(p(new THREE.ConeGeometry(0.03, 0.09, 4).rotateX(Math.PI).translate(x, -0.03, -0.31), STEEL));
   // Les joues et nervures.
-  for (const x of [-HALF, -MID, -0.5, 0.5, MID, HALF]) out.push(p(box(0.04, 0.78, 0.14, x, 0.42, 0.1 + ahead(x)), BLACK));
-  // La grille au-dessus : on voit le pied de la lame au travers. Elle descend vers les bouts.
-  const top = (x: number) => (Math.abs(x) <= MID ? 1.2 : 1.2 - ((Math.abs(x) - MID) / (HALF - MID)) * 0.34);
-  for (let i = 1; i < xs.length; i++) {
-    const [a, b] = [xs[i - 1], xs[i]];
-    out.push(p(bar([a, top(a), 0.42 + ahead(a)], [b, top(b), 0.42 + ahead(b)], 0.028, 0.028, 6), BLACK));
-    out.push(p(bar([a, 1.0 - (1.2 - top(a)) * 0.5, 0.35 + ahead(a)], [b, 1.0 - (1.2 - top(b)) * 0.5, 0.35 + ahead(b)], 0.012, 0.012, 5), DARK));
+  for (const x of [from, ...ribs, to]) out.push(p(box(0.04, 0.78, 0.14, x, 0.42, 0.1), BLACK));
+  // La grille au-dessus : on voit le pied de la lame au travers.
+  const top = (x: number) => 1.2 - low(x);
+  out.push(p(bar([from, top(from), 0.42], [to, top(to), 0.42], 0.028, 0.028, 6), BLACK));
+  out.push(p(bar([from, 1.0 - low(from) * 0.5, 0.35], [to, 1.0 - low(to) * 0.5, 0.35], 0.012, 0.012, 5), DARK));
+  const n = Math.round((to - from) / 0.115);
+  for (let i = 0; i <= n; i++) {
+    const x = from + ((to - from) * i) / n;
+    out.push(p(bar([x, 0.79, 0.27], [x, top(x), 0.42], i % n === 0 || Math.abs(x) < 0.05 ? 0.026 : 0.011, undefined, 5), BLACK));
   }
-  for (let x = -HALF; x <= HALF + 0.01; x += 0.115) out.push(p(bar([x, 0.79, 0.27 + ahead(x)], [x, top(x), 0.42 + ahead(x)], Math.abs(Math.abs(x) - MID) < 0.06 || Math.abs(x) < 0.05 ? 0.026 : 0.011, undefined, 5), Math.abs(x) < MID ? BLACK : DARK));
-  // Derrière : tablier, vérins et rotule.
-  out.push(p(box(1.7, 0.5, 0.12, 0, 0.42, -0.16), DARK), p(new THREE.SphereGeometry(0.17, 14, 10).translate(0, 0.42, 0.3), GREY));
-  out.push(...both((s) => [p(bar([s * 0.35, 0.72, -0.22], [s * 1.5, 0.6, 0.02], 0.045), DARK), p(bar([s * 1.2, 0.63, -0.04], [s * 1.95, 0.55, 0.22], 0.028), STEEL), p(hose([[s * 0.2, 0.6, -0.35], [s * 0.5, 1.02, -0.2], [s * 0.95, 0.85, -0.12], [s * 1.2, 0.66, -0.02]]), BLACK)]));
   return out;
+}
+
+/** Le milieu de la lame, avec son tablier, ses vérins et sa rotule. */
+function blade(): Geo[] {
+  const p = (g: Geo, hex: string) => painted(g, hex);
+  return [
+    ...bladePanel(-PANEL.mid, PANEL.mid, () => 0, [-0.5, 0.5]),
+    p(box(1.7, 0.5, 0.12, 0, 0.42, -0.16), DARK),
+    p(new THREE.SphereGeometry(0.17, 14, 10).translate(0, 0.42, 0.3), GREY),
+    ...both((s) => [
+      p(bar([s * 0.35, 0.72, -0.22], [s * 1.36, 0.62, -0.06], 0.045), DARK),
+      p(hose([[s * 0.2, 0.6, -0.35], [s * 0.5, 1.02, -0.2], [s * 0.95, 0.85, -0.12], [s * 1.2, 0.66, -0.08]]), BLACK),
+      // L'axe de l'oreille.
+      p(bar([s * PANEL.mid, 0.02, HINGE], [s * PANEL.mid, 0.86, HINGE], 0.05), STEEL),
+    ]),
+  ];
+}
+
+/** Une oreille (`s` : −1 à gauche, 1 à droite), dessinée depuis son axe. */
+function ear(s: number): Geo[] {
+  const low = (x: number) => (Math.abs(x) / PANEL.ear) * 0.34;
+  const parts = s < 0 ? bladePanel(-PANEL.ear, 0, low, []) : bladePanel(0, PANEL.ear, low, []);
+  parts.push(painted(bar([s * 0.05, 0.6, 0.0], [s * 0.52, 0.56, 0.06], 0.03), STEEL), painted(box(0.12, 0.16, 0.08, s * 0.55, 0.56, 0.07), DARK));
+  // Le bout, peint : on le voit bien depuis la cabine.
+  parts.push(painted(box(0.05, 0.86, 0.2, s * PANEL.ear, 0.44, 0.2), ORANGE));
+  return parts.map((g) => g.translate(0, 0, HINGE));
 }
 
 /** La fraise : bras, carter articulé en deux moitiés, bavette et finisseurs. */
@@ -507,6 +459,8 @@ export class GroomerModel {
   private cabin: THREE.Mesh;
   private panes: THREE.Mesh;
   private blade = new THREE.Group();
+  /** Les oreilles de la lame, chacune sur son axe : gauche, droite. */
+  private ears: THREE.Mesh[] = [];
   private arms: THREE.Group;
   private tillerArm: THREE.Group;
   private shaft: THREE.Mesh;
@@ -567,7 +521,14 @@ export class GroomerModel {
     this.root.add(this.turret);
 
     // La lame et son tas de neige.
+    this.blade.rotation.order = 'YXZ';
     this.blade.add(merged(blade(), dull));
+    for (const s of [-1, 1]) {
+      const e = merged(ear(s), dull);
+      e.position.set(s * PANEL.mid, 0, -HINGE);
+      this.ears.push(e);
+      this.blade.add(e);
+    }
     this.heap = new THREE.Mesh(heap(), new THREE.MeshLambertMaterial({ color: '#f2f6fd', side: THREE.DoubleSide }));
     this.heap.castShadow = this.heap.receiveShadow = true;
     this.blade.add(this.heap);
@@ -654,11 +615,17 @@ export class GroomerModel {
     // La lame : posée à sa hauteur, un peu relevée du nez quand elle est haute.
     const up = Math.min(1, s.blade / BLADE.up);
     this.blade.position.set(0, Math.max(0.02, s.blade), -(MACHINE.blade.at - 0.32));
-    this.blade.rotation.x = up * 0.12;
+    // Penchée vers l'avant par le gavage, tournée par l'orientation ; les oreilles sur leur axe.
+    this.blade.rotation.set(up * 0.12 - s.now.bite * 0.24, -s.now.angle, 0);
+    this.ears[0].rotation.y = -s.now.left * PANEL.fold;
+    this.ears[1].rotation.y = s.now.right * PANEL.fold;
     this.arms.rotation.x = Math.atan2(this.blade.position.y + 0.42 - ARMS.y, ARMS.long);
     const full = Math.cbrt(Math.min(1, s.load / MACHINE.blade.holds));
     this.heap.visible = s.load > 0.15;
-    this.heap.scale.set(0.55 + full * 0.45, full, 0.35 + full * 0.65);
+    // Le tas s'élargit avec les oreilles, et glisse du côté où la neige file.
+    const [l, r] = [reachOf(s.now.left), reachOf(s.now.right)];
+    this.heap.scale.set(((0.55 + full * 0.45) * (l + r)) / 4.6, full, 0.35 + full * 0.65);
+    this.heap.position.x = (r - l) / 2 + Math.sin(s.now.angle) * 1.1 * (1.2 - full * 0.6);
 
     // La fraise descend au sol, ou se relève.
     this.tillerArm.rotation.x += ((s.tilling || (s.tiller && Math.abs(s.speed) < 0.2) ? 0 : -0.26) - this.tillerArm.rotation.x) * Math.min(1, dt * 4);

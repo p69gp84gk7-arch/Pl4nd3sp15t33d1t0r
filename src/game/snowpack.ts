@@ -188,14 +188,16 @@ export class SnowPack {
 
   /**
    * Un coup de lame : la neige plus haute que `keep` (m) est prise dans la lame, les creux sont
-   * comblés jusqu'à `keep` tant qu'elle a de la neige. Renvoie ce qu'il y a dans la lame après (m³).
+   * comblés jusqu'à `keep` tant qu'elle a de la neige. `most` : l'épaisseur qu'elle prend au plus en
+   * un coup (m). Renvoie ce qu'il y a dans la lame après (m³).
    */
-  cut(p: Patch, keep: number, load: number): number {
+  cut(p: Patch, keep: number, load: number, most = Infinity): number {
     this.each(p, (i, j) => {
       const d = this.get(i, j);
       if (d > keep) {
-        load += (d - keep) * AREA;
-        this.set(i, j, keep);
+        const off = Math.min(most, d - keep);
+        load += off * AREA;
+        this.set(i, j, d - off);
       } else if (load > 0 && d < keep - 0.004) {
         const add = Math.min(keep - d, load / AREA);
         load -= add * AREA;
@@ -357,6 +359,13 @@ const measure = (p: Pile): number => {
   return v * AREA;
 };
 
+/** La forme d'un tas de `volume` m³ : un ventilateur l'étale plus loin qu'une perche. */
+export function heapShape(fan: boolean, volume: number): { long: number; wide: number; high: number } {
+  const [long, wide, high, full] = fan ? [8.5, 6.2, 2.3, 161] : [5.8, 4.3, 1.45, 48];
+  const k = Math.cbrt(Math.max(0.02, volume) / full);
+  return { long: long * k, wide: wide * k, high: high * k };
+}
+
 /** Pose un tas sur la neige à travailler. */
 export function layPile(pack: SnowPack, p: Pile): void {
   if (p.laid) return;
@@ -373,8 +382,10 @@ export const SPREAD = 0.45;
 /**
  * Les tas laissés par les canons pendant la nuit : un par canon proche d'une piste, là où il souffle
  * (vers le milieu de la piste, plutôt vers le bas), plus gros sous un ventilateur que sous une perche.
+ * Un canon que le nivoculteur a tourné souffle là où il l'a mis, et laisse les tas qu'il a faits.
+ * `usual` : seulement les tas ordinaires, sans ce que le nivoculteur a changé.
  */
-export function pilesOf(w: World): Pile[] {
+export function pilesOf(w: World, usual = false): Pile[] {
   const out: Pile[] = [];
   const on = (x: number, y: number) => {
     const i = cellIndex(w, x, y);
@@ -382,6 +393,14 @@ export function pilesOf(w: World): Pile[] {
   };
   w.cannons.forEach((c, n) => {
     const fan = c.kind !== 'snow_lance';
+    if (!usual && c.heaps?.length) {
+      for (const h of c.heaps) {
+        const p: Pile = { ...h, ...heapShape(fan, h.volume), cannon: n, piste: on(h.x, h.y) };
+        p.volume = measure(p);
+        out.push(p);
+      }
+      return;
+    }
     // Toujours les mêmes tailles pour le même canon, un peu différentes d'un canon à l'autre.
     const vary = 0.85 + ((n * 37) % 11) * 0.03;
     const [long, wide, high] = (fan ? [8.5, 6.2, 2.3] : [5.8, 4.3, 1.45]).map((v) => v * vary);
@@ -389,8 +408,9 @@ export function pilesOf(w: World): Pile[] {
     const e = w.cell;
     const fall = Math.atan2(heightAt(w, c.x - e, c.y) - heightAt(w, c.x + e, c.y), heightAt(w, c.x, c.y - e) - heightAt(w, c.x, c.y + e));
     let best: { x: number; y: number; dir: number; score: number } | undefined;
-    for (let k = 0; k < 16; k++) {
-      const dir = (k * Math.PI) / 8;
+    const turned = usual ? undefined : c.dir;
+    for (let k = 0; k < (turned === undefined ? 16 : 1); k++) {
+      const dir = turned ?? (k * Math.PI) / 8;
       const [x, y] = [c.x + Math.sin(dir) * away, c.y + Math.cos(dir) * away];
       if (!on(x, y)) continue;
       let score = 1.5 * Math.cos(dir - fall);

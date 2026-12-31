@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeProject, parseProject } from '../src/editor/project';
-import { anchorsOf, depot, drive, hook, isGroomed, MACHINE, nearestAnchor, spot, startGroomer, work, type Drive, type Groomer, type GroomGround } from '../src/game/groomer';
+import { bladeText } from '../src/game/bladePanel';
+import { ANGLE, anchorsOf, bladePatch, depot, drive, holdsOf, hook, isGroomed, MACHINE, nearestAnchor, spot, startGroomer, straight, work, type BladeSet, type Drive, type Groomer, type GroomGround } from '../src/game/groomer';
 import { buildParks, moduleLength, ParkGround, placed, traceParks, type Kick } from '../src/game/park';
 import { applyEdits, inFront, moduleVolume, nearestModule, onZone, parseEdits, preform, specsOf, whyNot, zoneAt } from '../src/game/parkEdit';
 import { radarColor } from '../src/game/snow';
@@ -254,5 +255,73 @@ describe('damage : radar', () => {
     expect(some[0]).toBeGreaterThan(some[2] + 100);
     expect(some[1]).toBeGreaterThan(high[1]);
     expect(high[0]).toBeGreaterThan(high[1] + 90);
+  });
+});
+
+describe('damage : orienter la lame, la gaver, régler ses oreilles', () => {
+  const flat = () => domain(wide, () => 2000);
+  /** Pousse 40 m dans une couche de neige épaisse de `deep`, avec cette lame. */
+  const push = (set: Partial<BladeSet>, deep = 0.35, blade = 0.15) => {
+    const w = flat();
+    const [pack, map] = [new SnowPack(), new GroomMap(w)];
+    pack.each({ x: 0, y: 66, dir: south, a0: 0, a1: 60, half: 12 }, (i, j) => pack.set(i, j, deep));
+    const all = pack.volume();
+    const g = ground(w, pack);
+    const s = startGroomer(0, 72, south, g);
+    s.set = { ...straight(), ...set };
+    s.now = { ...s.set };
+    Object.assign(s, { working: true, tiller: false, keep: blade, blade });
+    let most = 0;
+    for (let t = 0; t < 40 && s.y > 25; t += 1 / 60) {
+      run(s, { go: 1 }, 1 / 60, g, pack, map);
+      most = Math.max(most, s.load);
+    }
+    // En allant au sud, la droite du conducteur est à l'ouest (x négatif).
+    const side = (k: number) => {
+      let v = 0;
+      for (let y = 32; y < 52; y += 1) v += pack.depth(-k * 3.6, y) - deep;
+      return v;
+    };
+    expect(Math.abs(pack.volume() + s.load - all)).toBeLessThan(all * 0.01);
+    return { s, pack, most, right: side(1), left: side(-1), under: pack.survey(0, 42, 1).high };
+  };
+
+  it('les vérins prennent leur temps et s’arrêtent en butée ; à droite, la droite recule', () => {
+    const g = ground(flat(), new SnowPack());
+    const s = startGroomer(0, 0, 0, g);
+    drive(s, { go: 0, turn: 0, lift: 0, angle: 1 }, 0.1, g);
+    expect(s.now.angle).toBeGreaterThan(0);
+    expect(s.now.angle).toBeLessThan(ANGLE / 4);
+    for (let t = 0; t < 3; t += 0.05) drive(s, { go: 0, turn: 0, lift: 0, angle: 1, bite: -1, ears: 1 }, 0.05, g);
+    expect(s.now).toEqual({ angle: ANGLE, bite: -1, left: 1, right: 1 });
+    expect(bladePatch(s).dir).toBeCloseTo(ANGLE);
+    expect(bladeText(s.set)).toBe('25° droite');
+    expect(bladeText(straight())).toBe('droite');
+  });
+
+  it('orientée à droite, la neige file en cordon à droite ; à gauche, à gauche', () => {
+    const [mid, r, l] = [push({}), push({ angle: ANGLE }), push({ angle: -ANGLE })];
+    expect(r.right).toBeGreaterThan(r.left + 3);
+    expect(l.left).toBeGreaterThan(l.right + 3);
+    expect(Math.abs(mid.right - mid.left)).toBeLessThan(1.5);
+    // Elle se vide en marchant : elle garde bien moins de neige que droite.
+    expect(r.most).toBeLessThan(mid.most * 0.7);
+  });
+
+  it('oreilles fermées, elle garde plus de neige ; ouvertes, elle est plus large et en laisse filer', () => {
+    const [shut, open] = [push({ left: 1, right: 1 }), push({ left: 0, right: 0 })];
+    expect(shut.most).toBeGreaterThan(open.most * 1.25);
+    expect(open.left + open.right).toBeGreaterThan(shut.left + shut.right);
+    expect(bladePatch(open.s).half).toBeGreaterThan(bladePatch(shut.s).half + 0.4);
+    expect(holdsOf(straight())).toBeCloseTo(MACHINE.blade.holds);
+    // Orientée, l'oreille du bon côté refermée retient le cordon.
+    expect(push({ angle: ANGLE, right: 1 }).right).toBeLessThan(push({ angle: ANGLE, right: 0 }).right * 0.6);
+  });
+
+  it('gavée devant, elle descend plus bas ; derrière, elle glisse et laisse de la neige', () => {
+    const [front, mid, back] = [push({ bite: 1 }), push({}), push({ bite: -1 })];
+    expect(front.under).toBeLessThan(mid.under - 0.08);
+    expect(back.under).toBeGreaterThan(mid.under + 0.04);
+    expect(holdsOf({ ...straight(), bite: -1 })).toBeGreaterThan(holdsOf(straight()));
   });
 });
