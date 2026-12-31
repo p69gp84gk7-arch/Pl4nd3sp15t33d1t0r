@@ -108,7 +108,7 @@ export interface Groomer {
 
 /**
  * Ce que le conducteur demande : avancer (−1 à 1), tourner (−1 à 1, à droite), monter ou descendre la
- * lame ; et, tant qu'il tient la commande, l'orienter (à droite), la gaver, refermer ses oreilles.
+ * lame ; et, tant qu'il tient la commande, l'orienter (à droite), la gaver, refermer chaque oreille.
  */
 export interface Drive {
   go: number;
@@ -116,7 +116,8 @@ export interface Drive {
   lift: number;
   angle?: number;
   bite?: number;
-  ears?: number;
+  earLeft?: number;
+  earRight?: number;
 }
 
 export interface GroomGround {
@@ -208,7 +209,8 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
   const { set, now } = s;
   if (inp.angle) set.angle = clamp(set.angle + inp.angle * RAM.angle * dt, -ANGLE, ANGLE);
   if (inp.bite) set.bite = clamp(set.bite + inp.bite * RAM.bite * dt, -1, 1);
-  if (inp.ears) for (const k of ['left', 'right'] as const) set[k] = clamp(set[k] + inp.ears * RAM.ear * dt, 0, 1);
+  if (inp.earLeft) set.left = clamp(set.left + inp.earLeft * RAM.ear * dt, 0, 1);
+  if (inp.earRight) set.right = clamp(set.right + inp.earRight * RAM.ear * dt, 0, 1);
   for (const [k, v] of [['angle', RAM.angle], ['bite', RAM.bite], ['left', RAM.ear], ['right', RAM.ear]] as const) now[k] += clamp(set[k] - now[k], -v * dt, v * dt);
 
   // Les forces, dans l'axe de la machine et vers sa droite, par kilo.

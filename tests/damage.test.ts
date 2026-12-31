@@ -292,7 +292,7 @@ describe('damage : orienter la lame, la gaver, régler ses oreilles', () => {
     drive(s, { go: 0, turn: 0, lift: 0, angle: 1 }, 0.1, g);
     expect(s.now.angle).toBeGreaterThan(0);
     expect(s.now.angle).toBeLessThan(ANGLE / 4);
-    for (let t = 0; t < 3; t += 0.05) drive(s, { go: 0, turn: 0, lift: 0, angle: 1, bite: -1, ears: 1 }, 0.05, g);
+    for (let t = 0; t < 3; t += 0.05) drive(s, { go: 0, turn: 0, lift: 0, angle: 1, bite: -1, earLeft: 1, earRight: 1 }, 0.05, g);
     expect(s.now).toEqual({ angle: ANGLE, bite: -1, left: 1, right: 1 });
     expect(bladePatch(s).dir).toBeCloseTo(ANGLE);
     expect(bladeText(s.set)).toBe('25° droite');

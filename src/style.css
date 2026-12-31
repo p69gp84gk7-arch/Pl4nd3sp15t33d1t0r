@@ -5284,13 +5284,6 @@ body.mode-game #map {
   background: var(--accent);
   color: #fff;
 }
-.game-board kbd {
-  font: inherit;
-  font-size: 12px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.25);
-}
 @media (pointer: coarse) {
   .game-board kbd {
     display: none;
@@ -5931,12 +5924,60 @@ body.mode-game #map {
 }
 
 /* ---------- Jeu : damage ---------- */
-.grooming .game-back,
-.grooming .game-pads:not(.groom-pads) {
+.grooming:not(.gliding) .game-back,
+.grooming:not(.gliding) .game-pads:not(.groom-pads),
+.gliding .groom-pads {
   display: none;
+}
+/* Nivoculteur à skis : la remontée se propose au-dessus des outils. */
+.gliding .game-board-row,
+.game.gliding.riding .game-board-row {
+  bottom: 108px;
+  z-index: 1;
+}
+@media (min-height: 481px) {
+  .gliding:has(.site:not([hidden])) .game-board-row {
+    top: 150px;
+    bottom: auto;
+  }
+}
+.gliding:has(.game-board:not([hidden])) .groom-hint {
+  display: none;
+}
+@media (max-width: 900px) and (min-height: 481px) and (pointer: coarse) {
+  .gliding .game-board-row {
+    bottom: 254px;
+  }
+  .game.gliding.riding .game-board-row {
+    bottom: 100px;
+  }
+}
+@media (max-width: 760px) and (min-height: 481px) {
+  .gliding:has(.site:not([hidden])) .game-board-row {
+    top: 206px;
+  }
+}
+@media (max-height: 480px) and (pointer: coarse) {
+  .game.gliding .game-board-row,
+  .game.gliding.riding .game-board-row {
+    top: 58px;
+    bottom: auto;
+  }
+  .gliding .game-pad.back span,
+  .gliding:has(.game-wheel:not([hidden])) .nivo-top {
+    display: none;
+  }
+}
+/* En l'air, au doigt, les figures prennent la place des outils. */
+@media (pointer: coarse) {
+  .gliding:has(.game-wheel:not([hidden])) .groom-low {
+    visibility: hidden;
+  }
 }
 .grooming .game-stage {
   touch-action: none;
+}
+.grooming:not(.gliding) .game-stage {
   cursor: grab;
 }
 .groom[hidden] {
@@ -6021,20 +6062,46 @@ body.mode-game #map {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+/* La lettre du clavier, dessinée comme une touche. */
+.groom-tool kbd,
+.groom-act kbd,
+.groom-key kbd,
+.game-board kbd,
+.site-aim kbd {
+  box-sizing: border-box;
+  min-width: 20px;
+  padding: 1px 5px 2px;
+  border: 1px solid #aab6c6;
+  border-bottom-width: 3px;
+  border-radius: 5px;
+  background: #fff;
+  color: #14213a;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+}
 .groom-tool kbd {
   position: absolute;
   top: 4px;
-  right: 5px;
-  font: inherit;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--muted);
+  left: 5px;
+}
+/* « Espace » est un long mot : le dessin lui laisse la place. */
+@media (min-width: 761px) and (pointer: fine) {
+  .groom-tool.long {
+    width: 116px;
+  }
+  .groom-tool.long svg {
+    align-self: flex-end;
+    margin-right: 12px;
+  }
 }
 .groom-tool.on {
   background: #1f6fd1;
   color: #fff;
 }
-.groom-tool.on :is(small, kbd) {
+.groom-tool.on small {
   color: rgba(255, 255, 255, 0.86);
 }
 .groom-tool.ready {
@@ -6071,17 +6138,9 @@ body.mode-game #map {
   cursor: pointer;
   touch-action: manipulation;
 }
-.groom-act kbd {
-  font: inherit;
-  font-size: 11px;
-  color: var(--muted);
-}
 .groom-act.primary {
   background: #16794a;
   color: #fff;
-}
-.groom-act.primary kbd {
-  color: rgba(255, 255, 255, 0.85);
 }
 .groom-act.dim {
   opacity: 0.55;
@@ -6257,6 +6316,124 @@ body.mode-game #map {
   grid-template-columns: 1fr 1fr;
   gap: 8px 18px;
 }
+/* Un mouvement de la lame : ses deux touches, et son curseur entre elles. */
+.groom-row {
+  display: grid;
+  grid-template: 'head head head' auto 'less dial more' auto / auto 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  width: 262px;
+  font-size: 13px;
+}
+.groom-row.keep {
+  grid-column: 1 / -1;
+  width: auto;
+}
+.groom-row > span {
+  grid-area: head;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap;
+}
+.groom-row b {
+  font-weight: 600;
+}
+.groom-row input {
+  grid-area: dial;
+  min-width: 0;
+}
+.groom-key {
+  grid-area: less;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 42px;
+  padding: 3px 4px;
+  border: none;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  line-height: 1.1;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.groom-key:last-child {
+  grid-area: more;
+}
+.groom-key kbd {
+  min-width: 26px;
+  padding: 3px 6px;
+  font-size: 14px;
+}
+.groom-rows .groom-key small {
+  margin: 0;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.86);
+}
+.groom-key:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.groom-key.on {
+  background: #ff8a1f;
+}
+.groom-key.on kbd {
+  border-bottom-width: 1px;
+  transform: translateY(2px);
+}
+.groom-rows .groom-key.on small {
+  color: #14213a;
+  font-weight: 600;
+}
+/* Replié : une barre, avec les touches et la valeur de chaque réglage. */
+.groom-set.slim {
+  gap: 12px;
+  padding: 5px 8px;
+}
+.groom-set.slim .groom-view {
+  order: 2;
+}
+.groom-set.slim .groom-drawing,
+.groom-set.slim input {
+  display: none;
+}
+.groom-set.slim .groom-view .groom-act svg {
+  display: none;
+}
+.groom-set.slim .groom-view span {
+  width: min-content;
+  font-size: 12px;
+  line-height: 1.15;
+  text-align: left;
+}
+.groom-set.slim .groom-rows {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px 10px;
+}
+.groom-set.slim .groom-row {
+  grid-template: 'less head more' auto / auto 1fr auto;
+  gap: 4px;
+  width: auto;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.groom-set.slim .groom-key:not(.on, :hover) {
+  background: none;
+}
+.groom-set.slim .groom-row > span {
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 82px;
+  font-size: 12px;
+  line-height: 1.2;
+}
 .groom-rows label {
   display: block;
   width: 206px;
@@ -6268,6 +6445,16 @@ body.mode-game #map {
   justify-content: space-between;
   gap: 8px;
   white-space: nowrap;
+}
+.site-aim label b {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+.site-aim kbd {
+  padding: 0 4px 1px;
+  font-size: 11.5px;
 }
 .groom-rows output {
   font-weight: 500;
@@ -6297,9 +6484,22 @@ body.mode-game #map {
   .groom-pads {
     display: flex;
   }
-  .groom-tool kbd,
-  .groom-act kbd {
+  /* Au doigt, pas de lettres (sauf si l'on se sert d'un clavier), et le curseur prend toute la place. */
+  .game:not(.keyed) :is(.groom-tool, .groom-act, .groom-key, .site-aim) kbd,
+  .game:not(.keyed) .groom-set.slim,
+  .game:not(.keyed) .groom-row.keep {
     display: none;
+  }
+  .game:not(.keyed) .groom-row {
+    grid-template: 'head head' auto 'dial dial' auto 'less more' auto / 1fr 1fr;
+    width: 206px;
+  }
+  .game:not(.keyed) .groom-key {
+    justify-self: start;
+    padding: 5px 10px;
+  }
+  .game:not(.keyed) .groom-key:last-child {
+    justify-self: end;
   }
   .groom-low {
     bottom: 20px;
@@ -6354,12 +6554,14 @@ body.mode-game #map {
   .groom-rows {
     gap: 4px 14px;
   }
-  .groom-rows label {
+  .groom-rows label,
+  .game .groom-set .groom-row {
     width: auto;
     min-width: 0;
     font-size: 12px;
   }
-  .groom-rows label > span {
+  .groom-rows label > span,
+  .groom-row > span {
     flex-wrap: wrap;
     gap: 0 6px;
   }
@@ -6419,11 +6621,13 @@ body.mode-game #map {
   .groom-rows {
     gap: 2px 14px;
   }
-  .groom-rows label {
+  .groom-rows label,
+  .game .groom-set .groom-row {
     width: 158px;
     font-size: 11.5px;
   }
-  .groom-rows small {
+  .groom-rows label small,
+  .game:not(.keyed) .groom-key {
     display: none;
   }
   .groom-act {
@@ -6639,7 +6843,7 @@ body.mode-game #map {
   background: #b3170c;
   color: #fff;
 }
-.groom-tool.alarm :is(small, kbd) {
+.groom-tool.alarm small {
   color: rgba(255, 255, 255, 0.9);
 }
 .groom-label.fault {

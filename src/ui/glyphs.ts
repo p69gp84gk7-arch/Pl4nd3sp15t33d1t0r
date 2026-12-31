@@ -11,6 +11,7 @@ import {
   CloudOff,
   HardDrive,
   ArrowDownToLine,
+  ArrowLeftRight,
   ArrowBigUp,
   ChevronsUp,
   Gamepad2,
@@ -200,6 +201,7 @@ const CARPET: IconNode = [
 
 const ICONS = {
   'arrow-down-to-line': ArrowDownToLine,
+  swap: ArrowLeftRight,
   'arrow-up-to-line': ArrowUpToLine,
   'arrow-right-to-line': ArrowRightToLine,
   axe: Axe,

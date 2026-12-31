@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
-import { BladePanel, bladeText } from './bladePanel';
+import { BLADE_KEYS, BladePanel, bladeText, STRAIGHT_KEY, type BladeKey } from './bladePanel';
 import { touching, type Body, type Obstacles, type Push } from './bump';
 import type { SnowSpray } from './effects';
 import { anchorsOf, drive, EAR, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
@@ -66,15 +66,10 @@ const KEYS = {
   right: ['ArrowRight', 'KeyD'],
   go: ['ArrowUp', 'KeyW', 'KeyZ'],
   back: ['ArrowDown', 'KeyS'],
-  up: ['PageUp', 'KeyU'],
-  down: ['PageDown', 'KeyJ'],
-  // La lame : l'orienter, la gaver (penchée devant ou derrière), fermer ou ouvrir ses oreilles.
-  angleLeft: ['KeyB'],
-  angleRight: ['KeyN'],
-  bite: ['KeyI'],
-  glide: ['KeyK'],
-  shut: ['KeyL'],
-  open: ['KeyO'],
+  // La lame : les lettres écrites sur le panneau (bladePanel.ts).
+  ...(Object.fromEntries(Object.entries(BLADE_KEYS).map(([k, c]) => [k, [`Key${c}`]])) as Record<BladeKey, string[]>),
+  up: [`Key${BLADE_KEYS.up}`, 'PageUp'],
+  down: [`Key${BLADE_KEYS.down}`, 'PageDown'],
 };
 type Hold = keyof typeof KEYS;
 
@@ -152,8 +147,13 @@ export class GroomMode {
   private bar = el('div', { class: 'groom-bar', role: 'toolbar', 'aria-label': 'Outils de la dameuse' });
   private buttons: Record<'blade' | 'set' | 'tiller' | 'rope' | 'radar' | 'park', { b: HTMLButtonElement; sub: HTMLElement }>;
   private bladePanel = new BladePanel(
-    (key, v) => this.s && (this.s.set[key] = v),
-    () => this.s && (this.s.set = straight()),
+    (key, v) => {
+      if (!this.s) return;
+      if (key === 'keep') [this.s.keep, this.s.working] = [v, true];
+      else this.s.set[key] = v;
+    },
+    (key, on) => (this.held[key] = on),
+    () => this.straighten(),
   );
   private gauge = el('i');
   private hint = el('div', { class: 'groom-hint', hidden: '' });
@@ -170,7 +170,7 @@ export class GroomMode {
   constructor(private host: GroomHost) {
     const tool = (key: string, glyph: IconName, label: string, run: () => void) => {
       const sub = el('small', {}, '');
-      const b = el('button', { type: 'button', class: 'groom-tool', title: `${label} (${key})` }, icon(glyph, 22), el('span', {}, label), sub, el('kbd', {}, key)) as HTMLButtonElement;
+      const b = el('button', { type: 'button', class: `groom-tool${key.length > 1 ? ' long' : ''}`, title: `${label} (${key})` }, icon(glyph, 22), el('span', {}, label), sub, el('kbd', {}, key)) as HTMLButtonElement;
       b.addEventListener('click', () => {
         // Le bouton ne garde pas le clavier : Espace doit rester la lame.
         b.blur();
@@ -439,6 +439,7 @@ export class GroomMode {
     const one: Record<string, () => void> = {
       Space: () => this.toggleBlade(),
       KeyG: () => this.toggleSet(),
+      [`Key${STRAIGHT_KEY}`]: () => this.straighten(),
       KeyF: () => this.toggleTiller(),
       KeyT: () => this.toggleRope(),
       KeyV: () => this.toggleRadar(),
@@ -484,7 +485,7 @@ export class GroomMode {
   private padWas: Record<number, boolean> = {};
   private input(dt: number): Drive {
     const one = (a: Hold, b: Hold) => (this.on(a) ? 1 : 0) - (this.on(b) ? 1 : 0);
-    const out: Drive = { go: one('go', 'back'), turn: one('right', 'left'), lift: one('up', 'down'), angle: one('angleRight', 'angleLeft'), bite: one('bite', 'glide'), ears: one('shut', 'open') };
+    const out: Drive = { go: one('go', 'back'), turn: one('right', 'left'), lift: one('up', 'down'), angle: one('angleRight', 'angleLeft'), bite: one('bite', 'glide'), earLeft: one('leftShut', 'leftOpen'), earRight: one('rightShut', 'rightOpen') };
     if (this.wheel) {
       // Un cran de molette : la lame bouge pendant un court instant.
       out.lift ||= Math.sign(this.wheel);
@@ -524,6 +525,11 @@ export class GroomMode {
 
   private toggleBlade(): void {
     if (this.s) this.s.working = !this.s.working;
+  }
+
+  /** La lame droite, sans gavage, ses oreilles à peine refermées. */
+  private straighten(): void {
+    if (this.s) this.s.set = straight();
   }
 
   /** Le panneau de réglage de la lame ; celui du snowpark lui laisse la place. */
@@ -1049,7 +1055,8 @@ export class GroomMode {
     const full = s.load / holdsOf(s.now);
     this.gauge.style.width = `${Math.min(100, full * 100).toFixed(0)}%`;
     set(turn, this.bladePanel.open, bladeText(s.set));
-    this.bladePanel.update(s.set, s.now, full);
+    this.bladePanel.update(s.set, s.now, full, s.keep, s.working);
+    this.bladePanel.light((k) => this.on(k));
     set(tiller, s.tiller, s.tilling ? 'au travail' : s.tiller ? 'prête' : 'levée');
     const near = s.rope ? undefined : nearestAnchor(this.anchors, s.x, s.y);
     const close = !!near && near.d <= MACHINE.rope.reach;

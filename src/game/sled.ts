@@ -21,6 +21,8 @@ export interface Sled {
   roll: number;
   vz: number;
   air: boolean;
+  /** Détente de la suspension : hauteur de la caisse au-dessus de sa position de repos (m). */
+  hop: number;
   /** Chenille : chemin parcouru (m). */
   odo: number;
   /** Pente vue (vraie pente, sans le relief accentué), dans l'axe. */
@@ -55,6 +57,8 @@ export const SLED = {
   /** Distance du crochet au milieu, et longueur du timon jusqu'au canon tiré (m). */
   hitch: 1.6,
   pole: 2.9,
+  /** Course de la suspension (m) : tant qu'elle suffit, les skis et la chenille restent sur la neige. */
+  travel: 0.32,
 } as const;
 
 const GRIP = { piste: 1.05, snow: 0.95, forest: 0.7 };
@@ -67,16 +71,17 @@ export const around = (s: { x: number; y: number; heading: number }, f: number, 
   s.y + f * Math.cos(s.heading) - r * Math.sin(s.heading),
 ];
 
-/** Comment la machine repose sur la neige : hauteur, montée dans l'axe et vers la droite. */
+/** Comment la machine repose sur la neige, sur ses quatre coins : hauteur, montée dans l'axe et vers la droite. */
 function rest(s: { x: number; y: number; heading: number }, g: SledGround) {
   const at = (f: number, r: number) => g.height(...around(s, f, r));
-  const [f, b, r, l] = [at(SLED.half, 0), at(-SLED.half, 0), at(0, SLED.gauge), at(0, -SLED.gauge)];
-  return { z: Math.max((f + b) / 2, g.height(s.x, s.y)), along: (f - b) / (2 * SLED.half), right: (r - l) / (2 * SLED.gauge) };
+  const { half: h, gauge: w } = SLED;
+  const [fr, fl, br, bl] = [at(h, w), at(h, -w), at(-h, w), at(-h, -w)];
+  return { z: Math.max((fr + fl + br + bl) / 4, g.height(s.x, s.y)), along: (fr + fl - br - bl) / (4 * h), right: (fr + br - fl - bl) / (4 * w) };
 }
 
 export function startSled(x: number, y: number, heading: number, g: SledGround): Sled {
   const p = rest({ x, y, heading }, g);
-  return { x, y, z: p.z, heading, speed: 0, side: 0, spin: 0, bars: 0, pitch: Math.atan(p.along), roll: Math.atan(p.right), vz: 0, air: false, odo: 0, slope: p.along / g.relief, tow: false, behind: heading, blocked: false };
+  return { x, y, z: p.z, heading, speed: 0, side: 0, spin: 0, bars: 0, pitch: Math.atan(p.along), roll: Math.atan(p.right), vz: 0, air: false, hop: 0, odo: 0, slope: p.along / g.relief, tow: false, behind: heading, blocked: false };
 }
 
 export function rideSled(s: Sled, inp: SledInput, dt: number, g: SledGround): void {
@@ -86,6 +91,7 @@ export function rideSled(s: Sled, inp: SledInput, dt: number, g: SledGround): vo
 function step(s: Sled, inp: SledInput, dt: number, g: SledGround): void {
   const on = g.surface(s.x, s.y);
   const v = Math.abs(s.speed);
+  const from = rest(s, g).z;
   s.bars += clamp(inp.turn - s.bars, -4.5 * dt, 4.5 * dt);
   if (!s.air) {
     const n = 1 / Math.hypot(1, s.slope);
@@ -133,26 +139,22 @@ function step(s: Sled, inp: SledInput, dt: number, g: SledGround): void {
     s.odo += s.speed * dt;
   }
   const p = rest(s, g);
-  // Le sol s'en va plus vite que la chute : la machine décolle.
-  const climb = clamp((p.z - s.z) / dt, -40, 40);
-  if (s.air) {
-    s.vz -= G * dt;
-    s.z += s.vz * dt;
-    if (s.z <= p.z) {
-      s.speed *= 1 - Math.min(0.3, Math.max(0, -s.vz - 4) * 0.03);
-      [s.z, s.vz, s.air] = [p.z, 0, false];
-    }
-  } else if (climb < s.vz - G * dt - 1.4 && v > 6) {
-    s.air = true;
-    s.z += (s.vz -= G * dt) * dt;
-  } else {
-    const z = s.z + (p.z - s.z) * (1 - Math.exp(-dt * 26));
-    s.vz = clamp((z - s.z) / dt, -12, 12);
-    s.z = z;
-  }
-  const ease = 1 - Math.exp(-dt * (s.air ? 1.2 : 13));
-  s.pitch += (Math.atan(s.air ? s.vz / Math.max(6, v) : p.along) - s.pitch) * ease;
-  s.roll += ((s.air ? 0 : Math.atan(p.right)) - s.roll) * ease;
+  // La caisse suit la neige sur ses amortisseurs. Si le sol se dérobe plus vite qu'elle ne tombe, ils
+  // se détendent ; ce n'est qu'au bout de leur course que la machine décolle.
+  const rise = clamp((p.z - from) / dt, -40, 40);
+  s.vz -= G * dt;
+  s.hop = Math.max(0, s.hop + (s.vz - rise) * dt);
+  // Tant qu'elle touche, elle colle au terrain : une arête ou une descente qui se raidit ne la lance
+  // pas. En montant, elle garde son élan : une vraie bosse la fait sauter.
+  if (!s.hop || (!s.air && s.vz < 0)) s.vz += (rise - s.vz) * (1 - Math.exp(-dt * (s.hop ? 20 : 8)));
+  const air = s.hop > SLED.travel;
+  // Retombée : plus elle est dure, plus on perd de vitesse.
+  if (s.air && !air) s.speed *= 1 - Math.min(0.3, Math.max(0, rise - s.vz - 4) * 0.03);
+  s.air = air;
+  s.z = p.z + Math.max(0, s.hop - SLED.travel);
+  const ease = 1 - Math.exp(-dt * (air ? 1.2 : 11));
+  s.pitch += (Math.atan(air ? s.vz / Math.max(6, v) : p.along) - s.pitch) * ease;
+  s.roll += ((air ? 0 : Math.atan(p.right)) - s.roll) * ease;
   s.slope = p.along / g.relief;
   if (s.tow) {
     // Le canon suit son crochet ; en marche arrière, il est poussé droit.
