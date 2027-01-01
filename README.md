@@ -277,6 +277,17 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - une nouvelle figure dans les 7 secondes fait une **série** : points multipliés, jusqu'à 4 fois ;
   - sur une simple bosse, sans avoir sauté, la direction ou l'accélération déjà tenues ne lancent
     **pas** de figure : on la lâche puis on la reprend pour tourner en l'air.
+- **Des clients sur les pistes**, en ski libre : des skieurs et des snowboardeurs de tous niveaux, en
+  tenues variées, descendent vraiment les pistes vers le bas des remontées, en enchaînant leurs
+  virages. Ils s'écartent des gares et des bords, s'arrêtent parfois sur le côté, et on les voit en
+  orange sur le petit plan.
+  - **En toucher un** le fait tomber dans la neige et rapporte **100 points**, multipliés par la série
+    en cours, comme les figures. Il se relève tout seul quelques secondes plus tard. Sauter par-dessus
+    ne compte pas.
+  - Les **points** s'affichent en haut de l'écran, avec le record. Figures et clients s'ajoutent ; une
+    remontée ne les enlève pas. **Une chute les remet à zéro** (rembobiner avant la chute les rend).
+  - Combien il y en a : **aucun**, **quelques-uns** ou **beaucoup**, dans les réglages. La finesse du
+    dessin compte aussi (30 au plus).
 - **Pentes un peu plus raides** : le relief est étiré de 20 % vers le haut. Les altitudes et les
   dénivelés affichés restent les vrais. Le réglage **Pentes** permet de revenir au relief réel ou
   d'accentuer encore.
@@ -324,6 +335,7 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
     caméra en haut de l'écran) ;
   - **Taille du skieur** : petite (au départ), moyenne ou grande ;
+  - **Clients sur les pistes** : aucun, quelques-uns ou beaucoup ;
   - **Virages** : doux, normaux ou vifs ;
   - **Pentes** : réelles, un peu plus raides ou très raides ;
   - **Finesse du dessin** : légère, normale (par défaut sur tablette et téléphone) ou fine (par
@@ -349,7 +361,7 @@ Le menu du jeu a sept onglets (le dernier, **Réglages**, est celui du menu paus
   domaine**, la liste des pistes (cochées ou non), la distance skiée, la vitesse maximale, le
   plus long saut, la meilleure figure, et des **exploits** à réussir (toutes les couleurs, la
   moitié du domaine, 80 km/h, un saut d'une seconde, un 360, un salto, cinq puis neuf figures tenues, une figure à 1 000
-  points, 10 km skiés, une médaille d'or…). Un bouton efface tout.
+  points, 10 km skiés, 20 clients touchés, 2 000 points sans chuter, une médaille d'or…). Un bouton efface tout.
 - **Équipement** : **skis** ou **snowboard** (le snowboard va un peu moins vite sur piste
   damée mais mieux dans la poudreuse, et tourne plus large), et les couleurs de la **veste**,
   du **pantalon**, du **casque** et des **skis** (ou de la planche).
@@ -1285,6 +1297,8 @@ src/
     settings.ts      les réglages du menu pause (caméra, finesse, pentes…)
     sky.ts           le ciel, le soleil, les reflets
     skierModel.ts    le skieur : corps, squelette, gestes
+    clients.ts       les clients sur les pistes : chemins, virages, pauses, chutes
+    clientModel.ts   leur dessin, d'après le skieur du joueur
     airPoses.ts      les poses des figures de freestyle, à skis et en snowboard
     liftModels.ts    sièges, cabines, pylônes et gares d'après les vrais modèles
     buildings.ts     les bâtiments (chalets, résidences, Grand Hôtel)

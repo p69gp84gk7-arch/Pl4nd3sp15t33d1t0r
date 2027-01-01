@@ -5320,6 +5320,37 @@ body.mode-game #map {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.game-score {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.82);
+  color: #fff;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.game-score svg {
+  color: #ffd76a;
+}
+.game-score small {
+  color: rgba(255, 255, 255, 0.75);
+}
+.game-score.up {
+  animation: game-gain 0.45s ease-out;
+}
+.game-score[hidden],
+.grooming .game-score {
+  display: none;
+}
+@keyframes game-gain {
+  30% {
+    transform: scale(1.18);
+    background: rgba(214, 90, 0, 0.95);
+  }
+}
 .game-trick {
   padding: 4px 12px;
   border-radius: 999px;
@@ -5772,6 +5803,7 @@ body.mode-game #map {
 }
 @media (prefers-reduced-motion: reduce) {
   .game-wheel,
+  .game-score.up,
   .fell .game-pad.back,
   .fell .game-hud-buttons .game-back {
     animation: none;

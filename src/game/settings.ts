@@ -15,9 +15,9 @@ export type CameraId = keyof typeof CAMERAS;
  * largeurs de morceau) jusqu'où il reste fin ; `area` : demi-largeur de la zone des ombres (m).
  */
 export const QUALITIES = {
-  light: { label: 'Légère', ratio: 1.25, step: 2, reach: 1.2, trees: 12000, treeShadow: false, shadow: 1024, area: 40, poles: 4000 },
-  normal: { label: 'Normale', ratio: 1.75, step: 1, reach: 1.5, trees: 20000, treeShadow: true, shadow: 2048, area: 50, poles: 5000 },
-  fine: { label: 'Fine', ratio: 2, step: 1, reach: 3, trees: 50000, treeShadow: true, shadow: 4096, area: 80, poles: 9000 },
+  light: { label: 'Légère', ratio: 1.25, step: 2, reach: 1.2, trees: 12000, treeShadow: false, shadow: 1024, area: 40, poles: 4000, clients: 14 },
+  normal: { label: 'Normale', ratio: 1.75, step: 1, reach: 1.5, trees: 20000, treeShadow: true, shadow: 2048, area: 50, poles: 5000, clients: 22 },
+  fine: { label: 'Fine', ratio: 2, step: 1, reach: 3, trees: 50000, treeShadow: true, shadow: 4096, area: 80, poles: 9000, clients: 30 },
 } as const;
 export type QualityId = keyof typeof QUALITIES;
 
@@ -44,12 +44,21 @@ export const SIZES = {
 } as const;
 export type SizeId = keyof typeof SIZES;
 
+/** Les clients sur les pistes, à ski : part du nombre que permet la finesse (`QUALITIES`). */
+export const CROWDS = {
+  none: { label: 'Aucun', share: 0 },
+  some: { label: 'Quelques-uns', share: 0.5 },
+  many: { label: 'Beaucoup', share: 1 },
+} as const;
+export type CrowdId = keyof typeof CROWDS;
+
 export interface GameSettings {
   camera: CameraId;
   size: SizeId;
   quality: QualityId;
   slopes: SlopeId;
   turns: TurnId;
+  clients: CrowdId;
   /** Petit plan des pistes à l'écran. */
   map: boolean;
   /** Le damage se fait de nuit, phares allumés. */
@@ -60,7 +69,7 @@ const KEY = 'plan-des-pistes:jeu-reglages';
 
 /** Relit des réglages enregistrés ; ce qui manque ou n'existe plus reprend sa valeur de départ. */
 export function parseSettings(raw: string | null, touch: boolean): GameSettings {
-  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', map: true, night: true };
+  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', clients: 'many', map: true, night: true };
   try {
     const o = JSON.parse(raw ?? '{}') as Record<string, unknown>;
     const pick = <T extends string>(v: unknown, list: Record<T, unknown>, d: T): T => (typeof v === 'string' && Object.hasOwn(list, v) ? (v as T) : d);
@@ -69,6 +78,7 @@ export function parseSettings(raw: string | null, touch: boolean): GameSettings 
     out.quality = pick(o.quality, QUALITIES, out.quality);
     out.slopes = pick(o.slopes, SLOPES, out.slopes);
     out.turns = pick(o.turns, TURNS, out.turns);
+    out.clients = pick(o.clients, CROWDS, out.clients);
     if (typeof o.map === 'boolean') out.map = o.map;
     if (typeof o.night === 'boolean') out.night = o.night;
   } catch {
