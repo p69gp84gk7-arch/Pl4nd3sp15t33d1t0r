@@ -371,6 +371,12 @@ Le menu du jeu a sept onglets (le dernier, **Réglages**, est celui du menu paus
 temps, vitesse maximale, points de figures. La tenue et la progression sont gardées dans l'appareil (une
 progression par domaine).
 
+**Les nouveautés** sont annoncées aux joueurs. Tant qu'il y en a à lire, l'onglet **Jeu** porte un point
+orange et sa carte de la page d'accueil dit combien. À l'ouverture du jeu, une fenêtre les présente, jeu
+par jeu, avec un bouton pour essayer ; une fois lues, elles ne reviennent plus sur cet appareil. Le bouton
+**Nouveautés**, en haut du menu et de la pause, les rouvre quand on veut. Qui découvre le jeu n'est pas
+dérangé. Pour en annoncer une : l'ajouter en tête de la liste de `src/game/news.ts`.
+
 ### Damage : la dameuse à treuil
 
 L'onglet **Damage** du menu met au volant d'une grande dameuse à treuil de 520 ch (sans marque ni
@@ -1319,6 +1325,7 @@ src/
     surround.ts      les vraies montagnes autour du domaine
     planDetails.ts   filets, barrières à neige et panneaux du plan
     settings.ts      les réglages du menu pause (caméra, finesse, pentes…)
+    news.ts          les nouveautés annoncées aux joueurs (newsCard.ts : leur fenêtre)
     sky.ts           le ciel, le soleil, les reflets
     skierModel.ts    le skieur : corps, squelette, gestes
     clients.ts       les clients sur les pistes : chemins, virages, pauses, chutes

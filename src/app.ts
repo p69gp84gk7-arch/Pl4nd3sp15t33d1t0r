@@ -66,6 +66,7 @@ import { OrientSection } from './orienteering/orientSection';
 import { adminSession, logOut } from './auth/admin';
 import { can, isAdmin, userKey, type Part } from './auth/space';
 import { openUsers } from './auth/usersDialog';
+import { newsCount, unread } from './game/news';
 import type { GamePiste, GameSource } from './game/world';
 import { type HomeCard, HomeView, openingText, startsAtHome } from './ui/home';
 import { LazyTab } from './ui/lazyTab';
@@ -1345,6 +1346,7 @@ const game = new LazyTab(
           keepGame('canons', edits);
         },
       },
+      newsRead: () => flagNews(),
     });
   },
   'Le jeu se prépare…',
@@ -1469,7 +1471,13 @@ const homeCards: Record<Exclude<Mode, 'home'>, Omit<HomeCard, 'id' | 'icon' | 't
       return { text: `Dernière sortie ${whenText(last.start, false)}${km}` };
     },
   },
-  game: { text: 'Skier ou surfer en 3D sur tout le domaine, avec ses remontées et ses défis.' },
+  game: {
+    text: 'Skier, damer ou produire la neige en 3D, sur tout le domaine et ses remontées.',
+    info: () => {
+      const n = unread().length;
+      return n ? { text: `${newsCount(n)} à découvrir`, fresh: true } : undefined;
+    },
+  },
 };
 
 /** « aujourd'hui à 14:32 », « hier », « le 24 décembre ». */
@@ -1513,6 +1521,15 @@ const home = new HomeView(document.getElementById('home')!, {
   cards: myModes.map(([id, title, , glyph]) => ({ id, title, icon: glyph, ...homeCards[id] })),
 });
 opsModel.onChange(() => home.refresh());
+/** Un point sur l'onglet du jeu tant que ses nouveautés ne sont pas lues. */
+function flagNews(): void {
+  const b = tabButtons.get('game');
+  if (!b) return;
+  const n = unread().length;
+  b.classList.toggle('fresh', n > 0);
+  b.setAttribute('aria-label', n ? `Jeu, ${newsCount(n)}` : 'Jeu');
+}
+flagNews();
 
 function setMode(mode: Mode): void {
   if (!tabButtons.has(mode)) return;

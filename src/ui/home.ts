@@ -13,6 +13,8 @@ export interface HomeInfo {
   percent?: number;
   /** À voir tout de suite (une sortie en cours d'enregistrement). */
   live?: boolean;
+  /** Du nouveau à voir. */
+  fresh?: boolean;
 }
 
 export interface HomeCard {
@@ -108,6 +110,7 @@ export class HomeView {
     box.hidden = !info?.text;
     if (!info) return;
     box.classList.toggle('live', !!info.live);
+    box.classList.toggle('fresh', !!info.fresh);
     box.replaceChildren(info.text);
     if (info.percent !== undefined) {
       const bar = el('span', { class: 'home-bar' }, el('span'));

@@ -62,6 +62,8 @@ import { Film, FILM } from './film';
 import { buildParks, moduleLength, onModule, ParkGround, traceParks } from './park';
 import { groundImage, wholePlan, type PlanImage } from './plan';
 import { spotAt, freeHeading, freePlace, StartMap, type Spot } from './startMap';
+import { markRead, unread } from './news';
+import { newsCard } from './newsCard';
 import { LIGHT, streetLamps, type LightId } from './night';
 import { buildParkModels, gatePosts } from './parkModels';
 import { depot } from './groomer';
@@ -115,6 +117,8 @@ export interface GameOptions {
   snowparks: { read(): unknown; write(edits: ParkEdits): void };
   /** Les canons déplacés, orientés et leurs tas (mode Nivoculteur), gardés avec le projet. */
   guns: { read(): unknown; write(edits: GunEdits): void };
+  /** Les nouveautés viennent d'être lues : plus rien à signaler ailleurs. */
+  newsRead?(): void;
 }
 
 const LOOK_KEY = 'plan-des-pistes:jeu-tenue';
@@ -607,7 +611,12 @@ export class GameView {
         this.snow.setWorld(w);
         this.foldGates();
         if (this.playing && (this.skier || this.crew)) this.openPause();
-        else this.openMenu();
+        else if (unread().length) this.openNews(() => this.openMenu());
+        else {
+          // Qui découvre le jeu n'a rien à rattraper.
+          markRead();
+          this.openMenu();
+        }
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         this.showLoading(`Le jeu n’a pas pu se préparer : ${err instanceof Error ? err.message : String(err)}`);
@@ -812,12 +821,42 @@ export class GameView {
       el(
         'div',
         { class: 'game-card' },
-        el('h2', {}, icon('gamepad', 22), 'Jeu : découvre la station'),
+        el('h2', {}, icon('gamepad', 22), el('span', {}, 'Jeu', el('span', { class: 'game-motto' }, ' : découvre la station')), this.newsButton(() => this.openMenu())),
         this.playing ? el('div', { class: 'game-actions' }, resume, again) : '',
         tabs,
         body,
       ),
     );
+  }
+
+  /** Les nouveautés : d'elles-mêmes à l'ouverture du jeu s'il y en a, ou par le bouton des menus. */
+  private openNews(back: () => void): void {
+    this.paused = true;
+    this.keys.clear();
+    this.pads.hidden = true;
+    this.menu.hidden = false;
+    const leave = (then: () => void) => {
+      markRead();
+      this.opts.newsRead?.();
+      then();
+    };
+    const card = newsCard({
+      fresh: unread(),
+      close: () => leave(back),
+      open: (mode) =>
+        leave(() => {
+          this.menuTab = mode === 'ski' ? 'departs' : mode;
+          this.openMenu();
+        }),
+    });
+    this.menu.replaceChildren(card);
+  }
+
+  private newsButton(back: () => void): HTMLElement {
+    const n = unread().length;
+    const b = el('button', { type: 'button', class: 'game-news-btn' }, icon('sparkles', 15), 'Nouveautés', n ? el('b', { 'aria-label': `${n} à lire` }, String(n)) : '');
+    b.addEventListener('click', () => this.openNews(back));
+    return b;
   }
 
   /** Le menu pause : reprendre, recommencer, changer de départ, et tous les réglages. */
@@ -838,7 +877,7 @@ export class GameView {
     const card = el(
       'div',
       { class: 'game-card game-pause' },
-      el('h2', {}, icon('pause', 22), 'Pause'),
+      el('h2', {}, icon('pause', 22), 'Pause', this.newsButton(() => this.openPause())),
       el(
         'div',
         { class: 'game-actions' },
