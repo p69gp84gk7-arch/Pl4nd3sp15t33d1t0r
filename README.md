@@ -392,8 +392,13 @@ n'est pas compté.
   la station au loin. Le menu pause remet le jour.
 - **Les tas des canons** : chaque canon au bord d'une piste a laissé un tas de neige (un ventilateur
   plus qu'une perche). La **lame** le pousse et l'étale ; pleine (14 m³), elle déborde en cordons sur
-  les côtés. La neige n'est ni créée ni perdue. Le tas est « étalé » quand il en reste moins de 45 cm
+  les côtés, et remonte sur un tas trop gros au lieu de passer au travers. La neige n'est ni créée ni
+  perdue. Le tas est « étalé » quand il en reste moins de 45 cm
   (sans compter le pied du canon, où la lame n'entre pas).
+- **La machine roule sur la neige, jamais dessous** : elle grimpe sur un tas, bascule au sommet et
+  redescend de l'autre côté, posée sur ses chenilles. La lame et la fraise suivent le terrain.
+- **La neige dans la lame** se voit et bouge : elle entre là où la lame la touche, roule devant, glisse
+  du côté qui recule quand la lame est orientée, et se dépose peu à peu quand on la lève.
 - **La lame se règle comme la vraie**, tout au **pavé numérique** : en bas de l'écran, chaque mouvement
   montre ses deux touches et sa valeur ; la touche tenue s'allume. Sans pavé numérique, des lettres font
   la même chose ; s'en servir les affiche à la place des chiffres. Le bouton **Réglages** ajoute un
@@ -406,7 +411,10 @@ n'est pas compté.
     sur les côtés ; fermées, elles la retiennent (jusqu'à 18 m³).
 - **Les creux** : les skieurs ont creusé les pistes par endroits. La neige des tas sert à les combler.
 - **La fraise** : baissée, en marche avant, elle laisse la neige damée en fines rainures. Le haut de
-  l'écran dit quelle part de la piste est faite, et le petit plan la colorie.
+  l'écran dit quelle part de la piste est faite, et le petit plan la colorie. Elle se conduit de deux
+  façons, au choix (gardé dans l'appareil) : **fixe**, elle reste dans l'axe de la machine ; **libre**,
+  elle pivote sur son attache et suit la machine dans les virages, comme une remorque. Relevée ou en
+  marche arrière, elle revient dans l'axe. En conduite simple, elle est toujours libre.
 - **Les flaps de fraise**, un volet de chaque côté, élargissent la trace. On les sort et on les replie ;
   contre un pylône ou un mur, ils se replient seuls, puis ressortent.
 - **Le treuil** : sans lui, la machine patine au-delà de 50 % de pente environ, bien avant si la lame
@@ -436,8 +444,9 @@ n'est pas compté.
     pour le curseur de vitesse (ou à la souris). La lame, au
     pavé numérique : **0** pour la poser ou la lever, **8 / 2** pour sa hauteur, **4 / 6** pour l'orienter,
     **+ / −** pour le gavage, **7 / 1** pour ouvrir et fermer l'oreille gauche, **9 / 3** la droite, **5**
-    pour la remettre droite, **.** pour les flaps ; ou, en lettres, **Espace**, **U / J** (ou Page haut /
-    bas, ou la molette), **B / N**, **I / K**, **Y / H**, **O / L**, **X** et **E**. Puis **G** pour le panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
+    pour la remettre droite, **.** pour les flaps, **\*** pour libérer ou fixer la fraise ; ou, en lettres,
+    **Espace**, **U / J** (ou Page haut / bas, ou la molette), **B / N**, **I / K**, **Y / H**, **O / L**,
+    **X**, **E** et **M**. Puis **G** pour le panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
     **Entrée** pour poser. La souris tenue sur l'image tourne la vue ; **C** change de caméra
     (cabine comprise), **R** ramène au départ ;
   - tablette et téléphone : **Gauche / Droite** sous le pouce gauche, le **curseur de vitesse** et
@@ -1323,6 +1332,8 @@ src/
     parkEdit.ts      refaire un snowpark : préformes, place libre, enregistrement
     snowpack.ts      la neige à travailler : tas, creux, volumes, part damée
     groomer.ts       la dameuse : conduite, adhérence, lame, fraise, treuil et ancrages
+    stance.ts        comment la machine se pose sur la neige, et bascule sur un tas
+    bladeLoad.ts     la neige dans la lame (bladeSnow.ts : son dessin)
     groomerModel.ts  la dameuse en 3D
     throttle.ts      le curseur de vitesse de la dameuse
     bladePanel.ts    le panneau de réglage de la lame (dessin et curseurs)

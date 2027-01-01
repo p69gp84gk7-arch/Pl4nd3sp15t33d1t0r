@@ -4,7 +4,7 @@
  *
  * Les codes disent la place de la touche, pas sa lettre : « KeyW » est le Z d'un clavier AZERTY.
  */
-import { BLADE_KEYS, BLADE_PAD, FLAPS_KEY, PAD_BLADE, PAD_FLAPS, PAD_STRAIGHT, padCode, STRAIGHT_KEY, type BladeKey } from './bladePanel';
+import { BLADE_KEYS, BLADE_PAD, FLAPS_KEY, FREE_KEY, PAD_BLADE, PAD_FLAPS, PAD_FREE, PAD_STRAIGHT, padCode, STRAIGHT_KEY, type BladeKey } from './bladePanel';
 
 /** À skis ou en snowboard. */
 export const SKI_KEYS = {
@@ -39,6 +39,8 @@ export const GROOM_TAPS = {
   [`Key${STRAIGHT_KEY}`]: 'straight',
   [padCode(PAD_FLAPS)]: 'flaps',
   [`Key${FLAPS_KEY}`]: 'flaps',
+  [padCode(PAD_FREE)]: 'free',
+  [`Key${FREE_KEY}`]: 'free',
   KeyG: 'set',
   KeyF: 'tiller',
   KeyT: 'rope',
@@ -159,7 +161,8 @@ export function keyHelp(mode: KeyMode): KeyGroup[] {
       title: 'Dameuse',
       rows: [
         ...DRIVE,
-        row('Fraise', [[letter('F')]]),
+        row('Fraise : baisser, relever', [[letter('F')]]),
+        row('Fraise libre ou fixe', [[cap(PAD_FREE, padCode(PAD_FREE))], [letter(FREE_KEY)]]),
         row('Flaps de fraise', [[cap(PAD_FLAPS, padCode(PAD_FLAPS))], [letter(FLAPS_KEY)]]),
         row('Treuil', [[letter('T')]]),
         row('Radar', [[letter('V')]]),

@@ -30,6 +30,7 @@ function domain(pistes: Piste[], fall: (y: number) => number = (y) => 2000 + y *
 
 const ground = (w: World, pack: SnowPack): GroomGround => ({
   height: (x, y) => heightAt(w, x, y) + pack.depth(x, y),
+  snow: (x, y) => pack.depth(x, y),
   surface: () => 'piste',
   inside: (x, y) => Math.abs(x) < 380 && Math.abs(y) < 380,
   relief: 1,

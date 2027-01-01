@@ -8,10 +8,11 @@
 import * as THREE from 'three';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
+import { BladeSnow } from './bladeSnow';
 import { BLADE_KEYS, BladePanel, bladeText, PAD_BLADE, STRAIGHT_KEY } from './bladePanel';
 import { touching, type Body, type Obstacles, type Push } from './bump';
 import type { SnowSpray } from './effects';
-import { anchorName, anchorsOf, assist, BLADE, drive, EAR, flatUnder, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
+import { anchorName, anchorsOf, assist, BLADE, covers, drive, EAR, flatUnder, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
 import { GroomerModel } from './groomerModel';
 import { EASY_TOOLS, GROOM_KEYS, GROOM_TAPS } from './keys';
 import { Labels, type Label } from './labels';
@@ -39,6 +40,8 @@ export interface GroomHost extends Obstacles {
   /** Pas du relief dessiné près de la caméra (cases), et matière de la neige à travailler. */
   step(): number;
   layer(): THREE.Material;
+  /** Retient le choix de la fraise, libre ou fixe. */
+  keepTiller(free: boolean): void;
   parks(): ParkGround;
   cameraId(): CameraId;
   toast(msg: string, big?: boolean): void;
@@ -64,10 +67,23 @@ const LAY = 260;
 /** Rayon des ronds qui font le tour de la machine, et leur place le long d'elle (m). */
 const SIDE = 0.4;
 const ends = (along: number, half: number) => [-1, 1].map((k) => [along, k * (half - SIDE), SIDE] as const);
+/** Un point de la fraise (m), quand elle a pivoté de `swing` sur son attache. */
+const swung = (swing: number, along: number, right: number): readonly [number, number] => {
+  const { at } = MACHINE.hitch;
+  const [s, c] = [Math.sin(swing), Math.cos(swing)];
+  return [at + (along - at) * c - right * s, (along - at) * s + right * c];
+};
+const TAIL = -3.9;
 /** La machine ; les bouts de la lame et de la fraise dépassent, et n'accrochent que ce qui est en dur. */
-const BODY: Body = { round: 1.95, rounds: [3.1, 1, -1, -2.9], brush: 0.3, sides: [...ends(4.4, MACHINE.blade.half), ...ends(-3.9, MACHINE.tiller.half)] };
+const bodyOf = (swing: number): Body => ({
+  round: 1.95,
+  rounds: [3.1, 1, -1, -2.9],
+  brush: 0.3,
+  sides: [...ends(4.4, MACHINE.blade.half), ...ends(TAIL, MACHINE.tiller.half).map(([a, b, r]) => [...swung(swing, a, b), r] as const)],
+});
+const BODY = bodyOf(0);
 /** Un flap déplié, du côté `k` : le petit rond qui dit s'il touche quelque chose. */
-const FLAP: Body[] = [-1, 1].map((k) => ({ round: 0, rounds: [], brush: 0, sides: [[-3.9, k * (MACHINE.tiller.half + 0.35), 0.35]] }));
+const flapOf = (k: number, swing: number): Body => ({ round: 0, rounds: [], brush: 0, sides: [[...swung(swing, TAIL, k * (MACHINE.tiller.half + 0.35)), 0.35]] });
 /**
  * Le bout de la lame : là où il n'entre pas (au pied d'un canon, contre un mur), la neige peut rester.
  * En mode simple (le second), pas besoin de s'approcher autant.
@@ -116,6 +132,7 @@ export class GroomMode {
   private anchorsFor?: World;
   private model?: GroomerModel;
   private mesh?: PackMesh;
+  private pushed?: BladeSnow;
   private tex?: THREE.DataTexture;
   private posts3d?: THREE.InstancedMesh;
   private rope = new Rope();
@@ -130,6 +147,8 @@ export class GroomMode {
   private throttle = new Throttle();
   /** Mode simple : la lame et la fraise se règlent seules ; `atWork` : on dame, ou l'on roule. */
   private easy = false;
+  /** Fraise libre, en mode complet (en mode simple, elle l'est toujours). */
+  private loose = false;
   private atWork = true;
   /** Le treuil demandé en roulant : il s'accroche, ou se décroche, dès l'arrêt (temps qui reste, s). */
   private ropeSoon = 0;
@@ -171,6 +190,7 @@ export class GroomMode {
     (key, on) => (this.held[key] = on),
     () => this.straighten(),
     () => this.toggleFlaps(),
+    () => this.toggleFree(),
   );
   private gauge = el('i');
   private hint = el('div', { class: 'groom-hint', hidden: '' });
@@ -232,7 +252,16 @@ export class GroomMode {
     this.atWork = true;
     const s = this.s;
     if (!s || on) return;
-    Object.assign(s, { easy: false, set: straight(), keep: BLADE.usual, working: false });
+    Object.assign(s, { easy: false, set: straight(), keep: BLADE.usual, working: false, free: this.loose });
+  }
+
+  /** Fraise libre : elle pivote et suit la machine ; sinon, elle reste dans l'axe. */
+  get freeTiller(): boolean {
+    return this.loose;
+  }
+  set freeTiller(on: boolean) {
+    this.loose = on;
+    if (this.s && !this.easy) this.s.free = on;
   }
 
   // ---------- Début et fin ----------
@@ -269,6 +298,8 @@ export class GroomMode {
 
   /** Tout ce que le mode a mis dans la scène. */
   private clearView(): void {
+    this.pushed?.dispose();
+    this.pushed = undefined;
     this.mesh?.dispose();
     this.mesh = undefined;
     this.tex?.dispose();
@@ -305,7 +336,9 @@ export class GroomMode {
     this.tex = workTexture(n.map);
     host.work.workMap.value = this.tex;
     const reach = host.touch() || host.step() > 1 ? 130 : 190;
-    this.mesh = new PackMesh(n.pack, n.piles, w, host.layer(), (x, y) => meshHeight(w, x, y, host.step()), reach);
+    const snow = host.layer();
+    this.mesh = new PackMesh(n.pack, n.piles, w, snow, (x, y) => meshHeight(w, x, y, host.step()), reach);
+    this.pushed = new BladeSnow(w, snow, (x, y) => this.ground.height(x, y));
     host.work.reach.value = reach - 5;
     this.posts3d = anchorPosts(this.anchors, (x, y) => meshHeight(w, x, y, host.step()));
     this.far = [Infinity, Infinity];
@@ -323,7 +356,7 @@ export class GroomMode {
 
   private show(on: boolean): void {
     const { scene, work } = this.host;
-    for (const o of [this.model?.root, this.mesh?.group, this.posts3d, this.rope.mesh, this.build?.mesh]) if (o) on ? scene.add(o) : scene.remove(o);
+    for (const o of [this.model?.root, this.mesh?.group, this.pushed?.mesh, this.posts3d, this.rope.mesh, this.build?.mesh]) if (o) on ? scene.add(o) : scene.remove(o);
     if (this.ghost) on ? scene.add(this.ghost.mesh) : scene.remove(this.ghost.mesh);
     work.work.value = on ? 1 : 0;
     if (!on) work.radar.value = this.glowing = 0;
@@ -380,7 +413,7 @@ export class GroomMode {
   private place(x: number, y: number, heading: number): void {
     const had = this.s;
     this.layAround(x, y);
-    this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller, flaps: had.flaps, set: had.set, now: had.now });
+    this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller, flaps: had.flaps, set: had.set, now: had.now }, { free: this.easy || this.loose });
     this.throttle.set(0);
     this.ropeSoon = this.stuck = 0;
     this.camHeading = heading;
@@ -420,6 +453,7 @@ export class GroomMode {
     const m = w.cell * 4;
     return {
       height: (x, y) => this.host.parks().over(x, y, meshHeight(w, x, y, this.host.step()), -Infinity) + (this.night?.pack.depth(x, y) ?? 0),
+      snow: (x, y) => this.night?.pack.depth(x, y) ?? 0,
       surface: (x, y) => {
         const i = cellIndex(w, x, y);
         const s = i < 0 ? 0 : w.surf[i];
@@ -431,9 +465,9 @@ export class GroomMode {
   }
 
   /** Ce que la machine touche ici : de combien la repousser, et quoi (les box des snowparks en plus). */
-  private touching(s: { x: number; y: number; heading: number }, room = 0): Push | undefined {
+  private touching(s: { x: number; y: number; heading: number; swing?: number }, room = 0): Push | undefined {
     const w = this.w!;
-    return touching(w, this.host, BODY, s, room, (x, y) => this.gates.some(([a, b]) => a === x && b === y), (x, y, R, push) => {
+    return touching(w, this.host, s.swing ? bodyOf(s.swing) : BODY, s, room, (x, y) => this.gates.some(([a, b]) => a === x && b === y), (x, y, R, push) => {
       for (const p of w.parks)
         for (const m of p.modules) {
           if (m.type !== 'box' || Math.hypot(m.x - x, m.y - y) > 22) continue;
@@ -450,7 +484,7 @@ export class GroomMode {
   /** Un obstacle arrête la machine, ou la fait glisser le long. */
   private bump(s: Groomer): void {
     // Un flap qui touche un pylône ou un mur se replie tout seul.
-    if (s.flaps && s.tiller) for (const i of [0, 1] as const) s.pinched[i] = !!touching(this.w!, this.host, FLAP[i], s, s.pinched[i] ? 0.25 : 0);
+    if (s.flaps && s.tiller) for (const i of [0, 1] as const) s.pinched[i] = !!touching(this.w!, this.host, flapOf(i ? 1 : -1, s.swing), s, s.pinched[i] ? 0.25 : 0);
     const t = this.touching(s);
     if (!t) return;
     const l = Math.hypot(t.dx, t.dy) || 1;
@@ -512,6 +546,7 @@ export class GroomMode {
       blade: () => this.toggleBlade(),
       straight: () => this.straighten(),
       flaps: () => this.toggleFlaps(),
+      free: () => this.toggleFree(),
       set: () => this.toggleSet(),
       tiller: () => this.toggleTiller(),
       rope: () => this.toggleRope(),
@@ -652,6 +687,13 @@ export class GroomMode {
     if (!s) return;
     s.flaps = !s.flaps;
     this.host.toast(s.flaps ? (s.tiller ? 'Flaps sortis : le passage de fraise est plus large, sans cordon.' : 'Flaps prêts : ils sortiront avec la fraise.') : 'Flaps repliés.');
+  }
+
+  /** Fraise libre (elle suit la machine) ou fixe (dans l'axe). */
+  private toggleFree(): void {
+    this.freeTiller = !this.loose;
+    this.host.keepTiller(this.loose);
+    this.host.toast(this.loose ? 'Fraise libre : elle pivote et suit la machine dans les virages.' : 'Fraise fixe : elle reste dans l’axe de la machine.');
   }
 
   toggleRadar(): void {
@@ -942,6 +984,7 @@ export class GroomMode {
       }
     }
     this.model.update(s, paused ? 0 : dt);
+    this.pushed!.update(s);
     this.layerUpdate(s, n, dt);
     if (!paused) this.placeCamera(false, dt);
     this.updateRope(s, w);
@@ -996,7 +1039,7 @@ export class GroomMode {
   private check(s: Groomer, n: Night): void {
     this.layAround(s.x, s.y);
     // Les murs de neige laissés par la lame s'éboulent peu à peu.
-    if (Math.abs(s.speed) > 0.1) n.pack.settle({ x: s.x, y: s.y, dir: s.heading, a0: -7, a1: 8, half: 6.5 }, 2);
+    if (Math.abs(s.speed) > 0.1) n.pack.settle({ x: s.x, y: s.y, dir: s.heading, a0: -7, a1: 8, half: 6.5 }, 2, covers(s));
     for (const p of n.piles) {
       if (p.flat || !p.laid || Math.hypot(p.x - s.x, p.y - s.y) > 40) continue;
       const r = n.pack.survey(p.x, p.y, p.wide, (x, y) => !!touching(this.w!, this.host, TIP[this.easy ? 1 : 0], { x, y, heading: 0 }));
@@ -1181,7 +1224,8 @@ export class GroomMode {
     this.bladePanel.update(s.set, s.now, full, s.keep, s.working);
     this.bladePanel.light((k) => this.on(k));
     this.bladePanel.flaps(s.flaps, !s.flaps ? 'repliés' : !s.tiller ? 'attendent la fraise' : s.pinched.some(Boolean) ? 'obstacle' : 'sortis');
-    set(tiller, s.tiller, s.tilling ? 'au travail' : s.tiller ? 'prête' : 'levée');
+    this.bladePanel.tiller(s.free);
+    set(tiller, s.tiller, !s.tiller ? 'levée' : s.free ? 'libre' : 'fixe');
     const near = s.rope ? undefined : nearestAnchor(this.anchors, s.x, s.y);
     const close = !!near && near.d <= MACHINE.rope.reach;
     set(rope, !!s.rope, s.rope ? `${num(s.rope.out)} m · ${num(s.rope.pull / 9810, 1)} t` : close ? 'accrocher' : near ? `à ${near.d < 1000 ? `${Math.round(near.d)} m` : `${num(near.d / 1000, 1)} km`}` : '—');

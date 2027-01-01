@@ -6580,10 +6580,9 @@ body.mode-game #map {
   grid-column: 1 / -1;
   width: auto;
 }
-/* Les flaps n'ont qu'une touche : sortir, ou replier. */
+/* Les flaps et la fraise n'ont qu'une touche : sortir ou replier, libérer ou fixer. */
 .game .groom-row.flaps {
   grid-template: 'head more' auto / 1fr auto;
-  grid-column: 1 / -1;
   width: auto;
 }
 .groom-row > span {
@@ -6671,18 +6670,18 @@ body.mode-game #map {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 5px 7px;
+  gap: 5px;
 }
 .groom-set.slim .groom-row,
 .groom-set.slim .groom-row.flaps {
   grid-template: 'less head more' auto / auto 1fr auto;
-  gap: 4px;
+  gap: 3px;
   width: auto;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.1);
 }
 .groom-set.slim .groom-key {
-  min-width: 37px;
+  min-width: 34px;
   padding: 3px 1px;
 }
 .groom-set.slim .groom-key:not(.on, :hover) {
@@ -6691,11 +6690,15 @@ body.mode-game #map {
 .groom-set.slim .groom-row.flaps {
   grid-template: 'head more' auto / auto auto;
 }
+.game .groom-set.slim .groom-row.flaps > span {
+  min-width: 42px;
+  padding-left: 6px;
+}
 .groom-set.slim .groom-row > span {
   flex-direction: column;
   align-items: center;
   gap: 1px;
-  min-width: 78px;
+  min-width: 46px;
   font-size: 12px;
   line-height: 1.2;
 }
@@ -6849,6 +6852,9 @@ body.mode-game #map {
   .basher:has(.groom-panel:not([hidden])) .groom-hint {
     top: 184px;
   }
+  .game:has(.basher:not([hidden]) .groom-set:not(.slim, [hidden])) .game-toast {
+    top: 328px;
+  }
   .basher:has(.groom-set:not(.slim)) :is(.groom-hint, .groom-legend) {
     display: none;
   }
@@ -6987,9 +6993,9 @@ body.mode-game #map {
   }
   .basher .groom-set:not(.slim) {
     display: grid;
-    grid-template-columns: repeat(4, 1fr) auto;
+    grid-template-columns: repeat(4, 1fr) auto auto;
     align-items: center;
-    gap: 2px 12px;
+    gap: 2px 10px;
   }
   .basher .groom-set:not(.slim) .groom-rows {
     display: contents;
@@ -7002,9 +7008,22 @@ body.mode-game #map {
     grid-area: 1 / 5;
     grid-template: 'head more' auto / auto auto;
   }
+  .game .basher .groom-set:not(.slim) .groom-row.free {
+    grid-area: 2 / 5;
+  }
   .basher .groom-set:not(.slim) .groom-view {
     display: flex;
-    grid-area: 2 / 5;
+    grid-area: 1 / 6 / 3;
+  }
+  .basher .groom-set .groom-view .groom-act {
+    min-width: 34px;
+    justify-content: center;
+  }
+  .basher .groom-set .groom-view .groom-act span {
+    display: none;
+  }
+  .basher .groom-set .groom-view .groom-act svg {
+    display: block;
   }
   .basher .groom-set .groom-drawing {
     display: none;
@@ -7018,8 +7037,19 @@ body.mode-game #map {
     flex-direction: column;
     gap: 0;
   }
+  .game .basher .groom-set:not(.slim) .groom-row {
+    font-size: 11px;
+  }
+  .basher .groom-row.flaps output {
+    display: none;
+  }
   .basher:has(.groom-panel:not([hidden])) .groom-hint {
     top: 106px;
+  }
+  .game:has(.basher:not([hidden]) .groom-set:not(.slim, [hidden])) .game-toast {
+    top: 148px;
+    padding: 6px 12px;
+    font-size: 13px;
   }
   .basher:has(.groom-set:not(.slim)) :is(.groom-hint, .groom-legend) {
     display: none;
@@ -7033,10 +7063,7 @@ body.mode-game #map {
       padding: 5px 7px;
     }
     .game .basher .groom-set:not(.slim) .groom-row {
-      font-size: 10.5px;
-    }
-    .basher .groom-row.flaps output {
-      display: none;
+      font-size: 10px;
     }
     .basher .groom-set .groom-act {
       padding: 3px 6px;

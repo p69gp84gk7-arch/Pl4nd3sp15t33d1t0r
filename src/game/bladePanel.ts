@@ -42,12 +42,13 @@ export const BLADE_PAD = {
   rightOpen: '9',
   rightShut: '3',
 } as const;
-/** Sur le pavé aussi : remettre la lame droite, la baisser ou la lever, sortir ou replier les flaps. */
+/** Sur le pavé aussi : remettre la lame droite, la baisser ou la lever, sortir ou replier les flaps, fraise libre ou fixe. */
 export const PAD_STRAIGHT = '5';
 export const PAD_BLADE = '0';
 export const PAD_FLAPS = '.';
+export const PAD_FREE = '*';
 
-const PAD_CODES: Record<string, string> = { '+': 'NumpadAdd', '−': 'NumpadSubtract', '.': 'NumpadDecimal' };
+const PAD_CODES: Record<string, string> = { '+': 'NumpadAdd', '−': 'NumpadSubtract', '.': 'NumpadDecimal', '*': 'NumpadMultiply' };
 /** Le code clavier d'une touche du pavé numérique (le même, que « Verr Num » soit allumé ou non). */
 export const padCode = (key: string): string => PAD_CODES[key] ?? `Numpad${key}`;
 
@@ -69,6 +70,7 @@ export type BladeKey = keyof typeof BLADE_KEYS;
 export const STRAIGHT_KEY = 'X';
 /** Les lettres des outils qui ont aussi une touche sur le pavé. */
 export const FLAPS_KEY = 'E';
+export const FREE_KEY = 'M';
 
 /** Ce que règle chaque ligne : la hauteur de travail, ou un mouvement de la lame. */
 export type BladeDial = 'keep' | keyof BladeSet;
@@ -98,8 +100,12 @@ export class BladePanel {
   private flapsOut = el('output', {}, '');
   private flapsBtn = el('button', { type: 'button', class: 'groom-key', title: `Sortir ou replier les flaps (${PAD_FLAPS} ou ${FLAPS_KEY})`, 'aria-label': 'Flaps de fraise' }, this.flapsCap, el('small', {}, 'replier')) as HTMLButtonElement;
 
-  /** `change` : un curseur a bougé ; `hold` : une touche dessinée est tenue ; `reset` : tout remettre au neutre ; `flaps` : les sortir ou les replier. */
-  constructor(change: (key: BladeDial, value: number) => void, hold: (key: BladeKey, on: boolean) => void, reset: () => void, flaps: () => void) {
+  private freeCap = el('kbd', {}, PAD_FREE);
+  private freeOut = el('output', {}, '');
+  private freeBtn = el('button', { type: 'button', class: 'groom-key', title: `Fraise libre ou fixe (${PAD_FREE} ou ${FREE_KEY})`, 'aria-label': 'Fraise libre' }, this.freeCap, el('small', {}, 'libérer')) as HTMLButtonElement;
+
+  /** `change` : un curseur a bougé ; `hold` : une touche dessinée est tenue ; `reset` : tout remettre au neutre ; `flaps` : les sortir ou les replier ; `free` : fraise libre ou fixe. */
+  constructor(change: (key: BladeDial, value: number) => void, hold: (key: BladeKey, on: boolean) => void, reset: () => void, flaps: () => void, free: () => void) {
     const cap = (key: BladeKey, what: string, label: string) => {
       const b = el('button', { type: 'button', class: 'groom-key', title: `${label} : ${what} (${BLADE_PAD[key]} du pavé, ou ${BLADE_KEYS[key]})`, 'aria-label': `${label} : ${what}` }, el('kbd', {}, BLADE_PAD[key]), el('small', {}, what));
       const set = (on: boolean) => (e: Event) => {
@@ -134,7 +140,7 @@ export class BladePanel {
     machine.append(shape('rect', { x: CX - 0.7 * M, y: CY + 18, width: 1.4 * M, height: 34, rx: 4 }));
     // De côté : la neige, et la lame qui se penche.
     svg.append(machine, this.flow, this.top, this.tips, shape('path', { d: 'M124 66H164', class: 'groom-snow' }), this.side);
-    const back = el('button', { type: 'button', class: 'groom-act', title: `Remettre la lame droite (${PAD_STRAIGHT} du pavé, ou ${STRAIGHT_KEY})` }, icon('rotate-ccw', 18), el('span', {}, 'Remettre droite'), this.straightCap);
+    const back = el('button', { type: 'button', class: 'groom-act', 'aria-label': 'Remettre la lame droite', title: `Remettre la lame droite (${PAD_STRAIGHT} du pavé, ou ${STRAIGHT_KEY})` }, icon('rotate-ccw', 18), el('span', {}, 'Remettre droite'), this.straightCap);
     back.addEventListener('click', () => {
       back.blur();
       reset();
@@ -142,6 +148,10 @@ export class BladePanel {
     this.flapsBtn.addEventListener('click', () => {
       this.flapsBtn.blur();
       flaps();
+    });
+    this.freeBtn.addEventListener('click', () => {
+      this.freeBtn.blur();
+      free();
     });
     this.root = el(
       'div',
@@ -156,6 +166,7 @@ export class BladePanel {
         row('left', 'Oreille gauche', ['leftOpen', 'ouvrir'], ['leftShut', 'fermer'], 0, 1),
         row('right', 'Oreille droite', ['rightOpen', 'ouvrir'], ['rightShut', 'fermer'], 0, 1),
         el('div', { class: 'groom-row flaps' }, el('span', {}, el('b', {}, 'Flaps'), this.flapsOut), this.flapsBtn),
+        el('div', { class: 'groom-row flaps free' }, el('span', {}, el('b', {}, 'Fraise'), this.freeOut), this.freeBtn),
       ),
     );
   }
@@ -180,6 +191,7 @@ export class BladePanel {
     for (const [key, b] of this.caps) b.firstElementChild!.textContent = on ? BLADE_PAD[key] : BLADE_KEYS[key];
     this.straightCap.textContent = on ? PAD_STRAIGHT : STRAIGHT_KEY;
     this.flapsCap.textContent = on ? PAD_FLAPS : FLAPS_KEY;
+    this.freeCap.textContent = on ? PAD_FREE : FREE_KEY;
   }
 
   /** Allume les touches tenues, au clavier comme à la souris. */
@@ -193,6 +205,15 @@ export class BladePanel {
     this.flapsOut.textContent = text;
     this.flapsBtn.setAttribute('aria-pressed', String(on));
     this.flapsBtn.lastElementChild!.textContent = on ? 'replier' : 'sortir';
+  }
+
+  /** La fraise, libre ou fixe. */
+  tiller(free: boolean): void {
+    const text = free ? 'libre' : 'fixe';
+    if (this.freeOut.textContent === text) return;
+    this.freeOut.textContent = text;
+    this.freeBtn.setAttribute('aria-pressed', String(free));
+    this.freeBtn.lastElementChild!.textContent = free ? 'fixer' : 'libérer';
   }
 
   /** Remet le dessin et les curseurs d'accord avec la lame (`load` : part de la contenance, 0 à 1). */

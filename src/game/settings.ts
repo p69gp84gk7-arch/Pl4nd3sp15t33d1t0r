@@ -59,6 +59,13 @@ export const DRIVES = {
 } as const;
 export type DriveId = keyof typeof DRIVES;
 
+/** La fraise de la dameuse, en conduite complète (en mode simple, elle est toujours libre). */
+export const TILLERS = {
+  fixed: { label: 'Fixe', what: 'La fraise reste dans l’axe de la machine.' },
+  free: { label: 'Libre', what: 'La fraise pivote sur son attache et suit la machine dans les virages, comme une remorque.' },
+} as const;
+export type TillerId = keyof typeof TILLERS;
+
 export interface GameSettings {
   camera: CameraId;
   size: SizeId;
@@ -72,13 +79,14 @@ export interface GameSettings {
   night: boolean;
   /** La conduite de la dameuse. */
   drive: DriveId;
+  tiller: TillerId;
 }
 
 const KEY = 'plan-des-pistes:jeu-reglages';
 
 /** Relit des réglages enregistrés ; ce qui manque ou n'existe plus reprend sa valeur de départ. */
 export function parseSettings(raw: string | null, touch: boolean): GameSettings {
-  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', clients: 'many', map: true, night: true, drive: 'full' };
+  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', clients: 'many', map: true, night: true, drive: 'full', tiller: 'fixed' };
   try {
     const o = JSON.parse(raw ?? '{}') as Record<string, unknown>;
     const pick = <T extends string>(v: unknown, list: Record<T, unknown>, d: T): T => (typeof v === 'string' && Object.hasOwn(list, v) ? (v as T) : d);
@@ -89,6 +97,7 @@ export function parseSettings(raw: string | null, touch: boolean): GameSettings 
     out.turns = pick(o.turns, TURNS, out.turns);
     out.clients = pick(o.clients, CROWDS, out.clients);
     out.drive = pick(o.drive, DRIVES, out.drive);
+    out.tiller = pick(o.tiller, TILLERS, out.tiller);
     if (typeof o.map === 'boolean') out.map = o.map;
     if (typeof o.night === 'boolean') out.night = o.night;
   } catch {

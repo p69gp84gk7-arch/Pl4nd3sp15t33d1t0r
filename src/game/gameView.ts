@@ -53,7 +53,7 @@ import { buildTrees, treeSpots, trunkRadius, type Tree } from './trees';
 import { DEFAULT_LOOK, SkierModel, type SkierLook } from './skierModel';
 import { buildBuildings } from './buildings';
 import { buildFences, buildSigns, crosses, fenceSegments, type FenceSegment } from './planDetails';
-import { CAMERAS, CROWDS, DRIVES, loadSettings, QUALITIES, saveSettings, SIZES, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
+import { CAMERAS, CROWDS, DRIVES, loadSettings, QUALITIES, saveSettings, SIZES, SLOPES, TILLERS, TURNS, type CameraId, type GameSettings } from './settings';
 import { SkiTracks, SnowSpray } from './effects';
 import { CLIENT_POINTS, Crowd, Ways } from './clients';
 import { CrowdView } from './clientModel';
@@ -355,6 +355,10 @@ export class GameView {
     env: () => this.env,
     step: () => this.fine.step,
     layer: () => snowMaterial(this.snowTex!.map, this.snowTex!.edges, this.world!, this.work, true),
+    keepTiller: (free) => {
+      this.settings = { ...this.settings, tiller: free ? 'free' : 'fixed' };
+      saveSettings(this.settings);
+    },
     parks: () => this.park,
     posts: () => this.posts,
     trunks: () => this.trunks,
@@ -897,6 +901,7 @@ export class GameView {
       row('Pentes', seg(SLOPES, s.slopes, (slopes) => set({ slopes }, true)), 'Les altitudes affichées restent les vraies.'),
       row('Finesse du dessin', seg(QUALITIES, s.quality, (quality) => set({ quality }, true)), 'Si le jeu saccade ou si l’appareil chauffe, choisissez une finesse plus basse.'),
       this.grooming ? row('Conduite', seg(DRIVES, s.drive, (drive) => ((this.groom.simple = drive === 'simple'), set({ drive }))), DRIVES[s.drive].what) : '',
+      this.grooming && s.drive === 'full' ? row('Fraise', seg(TILLERS, s.tiller, (tiller) => ((this.groom.freeTiller = tiller === 'free'), set({ tiller }))), TILLERS[s.tiller].what) : '',
       this.grooming ? row('Lumière', seg({ night: { label: 'Nuit' }, day: { label: 'Jour' } }, s.night ? 'night' : 'day', (v) => (set({ night: v === 'night' }), this.setLight())), 'La nuit, la dameuse allume ses projecteurs et son gyrophare.') : '',
       row('Petit plan des pistes', seg(yesNo, s.map ? 'on' : 'off', (v) => set({ map: v === 'on' }))),
     );
@@ -990,6 +995,7 @@ export class GameView {
 
   private startGroom(at: { x: number; y: number; heading?: number; label: string }): void {
     const simple = (this.groom.simple = this.settings.drive === 'simple');
+    this.groom.freeTiller = this.settings.tiller === 'free';
     this.drive(this.groom, at);
     const how = coarse()
       ? `Poussez le curseur de droite pour avancer : il tient la vitesse.${simple ? '' : ' Touchez Lame pour pousser la neige.'}`
