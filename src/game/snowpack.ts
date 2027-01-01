@@ -10,7 +10,7 @@
  * rainures dans le vrai sens de la marche.
  */
 import { bank, local, moduleLength, moduleSnow, type ParkModule } from './park';
-import { cellIndex, heightAt, PISTE, type World } from './world';
+import { buildingAt, cellIndex, heightAt, outsideRing, PISTE, type World } from './world';
 
 /** Écart entre deux nœuds (m), et nœuds par côté d'un carré. */
 export const CELL = 0.5;
@@ -172,14 +172,17 @@ export class SnowPack {
     return v * AREA;
   }
 
-  /** Le plus creux et le plus haut dans un rond (m), et ce qu'il y a en trop et ce qui manque (m³). */
-  survey(x: number, y: number, r: number): { low: number; high: number; over: number; under: number } {
+  /**
+   * Le plus creux et le plus haut dans un rond (m), et ce qu'il y a en trop et ce qui manque (m³).
+   * `shut` : là où aucune machine ne passe ; la neige n'y compte pas dans le plus haut.
+   */
+  survey(x: number, y: number, r: number, shut?: (x: number, y: number) => boolean): { low: number; high: number; over: number; under: number } {
     const out = { low: 0, high: 0, over: 0, under: 0 };
     this.each({ x, y, dir: 0, a0: -r, a1: r, half: r }, (i, j, a, b) => {
       if (a * a + b * b > r * r) return;
       const d = this.get(i, j);
       out.low = Math.min(out.low, d);
-      out.high = Math.max(out.high, d);
+      if (d > out.high && !shut?.(i * CELL, j * CELL)) out.high = d;
       if (d > 0) out.over += d * AREA;
       else out.under -= d * AREA;
     });
@@ -380,6 +383,10 @@ export function layPile(pack: SnowPack, p: Pile): void {
 /** Ce qui reste d'un tas : sous cette épaisseur (m), il est étalé. */
 export const SPREAD = 0.45;
 
+/** La place laissée entre le milieu d'un tas et un bâtiment, ou le milieu d'une gare de remontée (m). */
+const WALL = 7;
+const STATION = 15;
+
 /**
  * Les tas laissés par les canons pendant la nuit : un par canon proche d'une piste, là où il souffle
  * (vers le milieu de la piste, plutôt vers le bas), plus gros sous un ventilateur que sous une perche.
@@ -391,6 +398,15 @@ export function pilesOf(w: World, usual = false): Pile[] {
   const on = (x: number, y: number) => {
     const i = cellIndex(w, x, y);
     return i >= 0 && w.surf[i] === PISTE ? w.piste[i] : 0;
+  };
+  // Contre un mur ou une gare, la dameuse ne pourrait pas passer sur le tas.
+  const walled = (x: number, y: number) => {
+    if (buildingAt(w, x, y) || w.lifts.some(({ pts }) => [pts[0], pts[pts.length - 1]].some((p) => p && Math.hypot(p[0] - x, p[1] - y) < STATION))) return true;
+    return w.buildings.some((b) => {
+      if (Math.hypot(b.ring[0][0] - x, b.ring[0][1] - y) > 90) return false;
+      const [px, py] = outsideRing(b.ring, x, y, 0);
+      return Math.hypot(px - x, py - y) < WALL;
+    });
   };
   w.cannons.forEach((c, n) => {
     const fan = c.kind !== 'snow_lance';
@@ -413,7 +429,7 @@ export function pilesOf(w: World, usual = false): Pile[] {
     for (let k = 0; k < (turned === undefined ? 16 : 1); k++) {
       const dir = turned ?? (k * Math.PI) / 8;
       const [x, y] = [c.x + Math.sin(dir) * away, c.y + Math.cos(dir) * away];
-      if (!on(x, y)) continue;
+      if (!on(x, y) || walled(x, y)) continue;
       let score = 1.5 * Math.cos(dir - fall);
       for (const [a, b] of [[long * 0.7, 0], [-long * 0.7, 0], [0, wide * 0.8], [0, -wide * 0.8], [long * 1.3, 0]]) {
         const [s, co] = [Math.sin(dir), Math.cos(dir)];

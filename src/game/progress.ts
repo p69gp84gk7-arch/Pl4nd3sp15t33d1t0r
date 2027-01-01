@@ -44,9 +44,12 @@ export interface Progress {
   box: number;
   boxAcross: number;
   kicks: number;
+  /** Clients touchés, et meilleur total de points sans chuter. */
+  clients: number;
+  bestScore: number;
 }
 
-export const emptyProgress = (): Progress => ({ found: [], best: {}, done: [], grabs: [], cork: 0, distance: 0, maxSpeed: 0, maxAir: 0, bestTrick: 0, maxSpin: 0, maxFlips: 0, box: 0, boxAcross: 0, kicks: 0 });
+export const emptyProgress = (): Progress => ({ found: [], best: {}, done: [], grabs: [], cork: 0, distance: 0, maxSpeed: 0, maxAir: 0, bestTrick: 0, maxSpin: 0, maxFlips: 0, box: 0, boxAcross: 0, kicks: 0, clients: 0, bestScore: 0 });
 
 /** Relit un enregistrement (en ignorant ce qui serait abîmé). */
 export function parseProgress(text: string | null): Progress {
@@ -59,7 +62,7 @@ export function parseProgress(text: string | null): Progress {
     if (Array.isArray(o.grabs)) p.grabs = o.grabs.filter((x) => typeof x === 'string');
     if (o.best && typeof o.best === 'object')
       for (const [k, v] of Object.entries(o.best)) if (typeof v === 'number' && v > 0) p.best[k] = v;
-    for (const k of ['distance', 'maxSpeed', 'maxAir', 'bestTrick', 'maxSpin', 'maxFlips', 'cork', 'box', 'boxAcross', 'kicks'] as const) if (typeof o[k] === 'number' && o[k]! >= 0) p[k] = o[k]!;
+    for (const k of ['distance', 'maxSpeed', 'maxAir', 'bestTrick', 'maxSpin', 'maxFlips', 'cork', 'box', 'boxAcross', 'kicks', 'clients', 'bestScore'] as const) if (typeof o[k] === 'number' && o[k]! >= 0) p[k] = o[k]!;
   } catch {
     /* enregistrement illisible : on repart de zéro */
   }
@@ -166,6 +169,8 @@ export interface Stats {
   box?: number;
   boxAcross?: number;
   kicks?: number;
+  clients?: number;
+  bestScore?: number;
 }
 
 /** Les exploits à réussir. */
@@ -187,6 +192,8 @@ export const ACHIEVEMENTS: { id: string; label: string; ok: (s: Stats) => boolea
   { id: 'kick', label: 'Réussir une figure sur un kick du snowpark', ok: (s) => (s.kicks ?? 0) >= 1 },
   { id: 'box', label: 'Glisser sur un box du snowpark', ok: (s) => (s.box ?? 0) >= 5 },
   { id: 'box-across', label: 'Glisser en travers sur un box', ok: (s) => (s.boxAcross ?? 0) >= 3 },
+  { id: 'clients', label: 'Toucher 20 clients', ok: (s) => (s.clients ?? 0) >= 20 },
+  { id: 'score', label: 'Cumuler 2 000 points sans chuter', ok: (s) => (s.bestScore ?? 0) >= 2000 },
   { id: 'medal', label: 'Gagner une médaille à un défi', ok: (s) => s.medals >= 1 },
   { id: 'gold', label: 'Gagner une médaille d’or', ok: (s) => s.gold >= 1 },
 ];
@@ -204,7 +211,7 @@ export function statsOf(p: Progress, all: { key: string; kind: string }[], list:
     if (m) medals++;
     if (m === 'or') gold++;
   }
-  return { found: all.filter((x) => found.has(x.key)).length, total: all.length, colors, distance: p.distance, maxSpeed: p.maxSpeed, maxAir: p.maxAir, medals, gold, bestTrick: p.bestTrick, maxSpin: p.maxSpin, maxFlips: p.maxFlips, grabs: p.grabs.length, cork: p.cork, box: p.box, boxAcross: p.boxAcross, kicks: p.kicks };
+  return { found: all.filter((x) => found.has(x.key)).length, total: all.length, colors, distance: p.distance, maxSpeed: p.maxSpeed, maxAir: p.maxAir, medals, gold, bestTrick: p.bestTrick, maxSpin: p.maxSpin, maxFlips: p.maxFlips, grabs: p.grabs.length, cork: p.cork, box: p.box, boxAcross: p.boxAcross, kicks: p.kicks, clients: p.clients, bestScore: p.bestScore };
 }
 
 /** Exploits nouvellement réussis (ajoutés à `p.done`). */

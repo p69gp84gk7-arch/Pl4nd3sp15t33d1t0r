@@ -976,6 +976,7 @@ export class SkierModel {
             hard,
           ),
         );
+        pole.name = 'pole';
         this.poles.push(pole);
         this.root.add(pole);
       }
@@ -998,6 +999,7 @@ export class SkierModel {
         put(box(0.05, 0.03, 0.135, -0.01, 0.15, 0), '#2f353d');
       }
       g.add(new THREE.Mesh(mergeGeometries(parts)!, hard));
+      g.name = 'ski';
       this.skis.push(g);
       this.root.add(g);
     } else
@@ -1018,6 +1020,7 @@ export class SkierModel {
             hard,
           ),
         );
+        g.name = 'ski';
         this.skis.push(g);
         this.root.add(g);
       }

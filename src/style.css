@@ -5320,6 +5320,37 @@ body.mode-game #map {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.game-score {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.82);
+  color: #fff;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.game-score svg {
+  color: #ffd76a;
+}
+.game-score small {
+  color: rgba(255, 255, 255, 0.75);
+}
+.game-score.up {
+  animation: game-gain 0.45s ease-out;
+}
+.game-score[hidden],
+.grooming .game-score {
+  display: none;
+}
+@keyframes game-gain {
+  30% {
+    transform: scale(1.18);
+    background: rgba(214, 90, 0, 0.95);
+  }
+}
 .game-trick {
   padding: 4px 12px;
   border-radius: 999px;
@@ -5772,6 +5803,7 @@ body.mode-game #map {
 }
 @media (prefers-reduced-motion: reduce) {
   .game-wheel,
+  .game-score.up,
   .fell .game-pad.back,
   .fell .game-hud-buttons .game-back {
     animation: none;
@@ -6154,6 +6186,7 @@ body.mode-game #map {
 .groom-tool kbd,
 .groom-act kbd,
 .groom-key kbd,
+.groom-speed kbd,
 .game-board kbd,
 .site-aim kbd {
   box-sizing: border-box;
@@ -6330,6 +6363,136 @@ body.mode-game #map {
 }
 .groom-pads {
   display: none;
+}
+/* Les outils laissent sa place au curseur de vitesse, à droite. */
+.basher .groom-low {
+  left: calc(50% - 42px);
+  max-width: calc(100% - 104px);
+}
+/* Le curseur de vitesse : il reste où on le met. */
+.groom-speed {
+  --track: 196px;
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  pointer-events: auto;
+}
+.groom-track {
+  position: relative;
+  width: 58px;
+  height: var(--track);
+  border-radius: 29px;
+  background: rgba(17, 24, 39, 0.72);
+  box-shadow: 0 2px 10px rgba(20, 40, 70, 0.25);
+  cursor: ns-resize;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.groom-track span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.72);
+}
+.groom-track .up {
+  top: 8px;
+}
+.groom-track .down {
+  bottom: 6px;
+}
+/* Le cran d'arrêt. */
+.groom-track::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: calc(26px + var(--zero) * (100% - 52px) - 1px);
+  height: 2px;
+  background: rgba(255, 255, 255, 0.6);
+}
+.groom-track i {
+  position: absolute;
+  left: calc(50% - 7px);
+  width: 14px;
+  bottom: calc(26px + var(--from) * (100% - 52px));
+  height: calc(var(--long) * (100% - 52px));
+  background: #2f8bf0;
+}
+.groom-speed.back .groom-track i {
+  background: #ff8a1f;
+}
+.groom-track b {
+  position: absolute;
+  left: 50%;
+  bottom: calc(26px + var(--at) * (100% - 52px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 42px;
+  border-radius: 13px;
+  background: #fff;
+  color: #14213a;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  font-size: 18px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transform: translate(-50%, 50%);
+}
+.groom-track b small {
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #4a5a72;
+}
+.groom-speed.set .groom-track b {
+  background: #1f6fd1;
+  color: #fff;
+}
+.groom-speed.set.back .groom-track b {
+  background: #b45309;
+}
+.groom-speed.set .groom-track b small {
+  color: inherit;
+}
+.groom-track.held b {
+  outline: 3px solid rgba(255, 255, 255, 0.85);
+}
+.groom-stop {
+  width: 58px;
+  min-height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 10px rgba(20, 40, 70, 0.22);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.groom-speed.set .groom-stop {
+  background: #c62828;
+  color: #fff;
+}
+.groom-speed-keys {
+  display: flex;
+  gap: 2px;
+}
+.groom-speed-keys kbd {
+  min-width: 17px;
+  padding: 1px 3px 2px;
+  font-size: 11px;
 }
 .groom-help {
   list-style: none;
@@ -6588,6 +6751,7 @@ body.mode-game #map {
   }
   /* Au doigt, pas de lettres (sauf si l'on se sert d'un clavier), et le curseur prend toute la place. */
   .game:not(.keyed) :is(.groom-tool, .groom-act, .groom-key, .site-aim) kbd,
+  .game:not(.keyed) .groom-speed-keys,
   .game:not(.keyed) .groom-set.slim,
   .game:not(.keyed) .groom-row.keep {
     display: none;
@@ -6606,10 +6770,90 @@ body.mode-game #map {
   .groom-low {
     bottom: 20px;
   }
+  /* Dameuse : la direction sous le pouce gauche, la vitesse et la hauteur de la lame sous le droit. */
+  .groom-speed {
+    --track: 210px;
+    right: 12px;
+  }
+  .groom-track,
+  .groom-stop {
+    width: 68px;
+  }
+  .groom-track {
+    border-radius: 34px;
+  }
+  .groom-track b {
+    width: 66px;
+    height: 46px;
+    font-size: 20px;
+  }
+  .groom-stop {
+    min-height: 44px;
+  }
+  .basher .groom-pads {
+    right: 92px;
+  }
+  .basher.easy .groom-pads .game-pad-mid {
+    display: none;
+  }
 }
 @media (max-width: 900px) and (min-height: 481px) and (pointer: coarse) {
   .groom-low {
     bottom: 172px;
+  }
+  /* Dameuse, écran debout : les outils tout en bas, les pouces au-dessus, la vue dégagée au milieu. */
+  .basher .groom-low {
+    display: contents;
+  }
+  .basher .groom-bar {
+    position: absolute;
+    inset: auto 8px 10px;
+    justify-content: center;
+  }
+  .basher :is(.groom-pads, .groom-speed) {
+    bottom: 92px;
+  }
+  /* Ce qui s'ouvre se pose en haut, à la place du petit plan : la machine reste visible. */
+  .basher :is(.groom-panel, .groom-set) {
+    position: absolute;
+    inset: 118px 8px auto;
+    z-index: 1;
+    justify-content: center;
+  }
+  /* Un curseur par réglage suffit au doigt ; les flaps et le retour au neutre sur la dernière ligne. */
+  .basher .groom-set:not(.slim) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 18px;
+  }
+  .basher .groom-set:not(.slim) .groom-rows {
+    display: contents;
+  }
+  .basher .groom-set:not(.slim) .groom-view {
+    display: flex;
+    order: 2;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .basher .groom-set .groom-drawing,
+  .game:not(.keyed) .basher .groom-row:not(.flaps) .groom-key {
+    display: none;
+  }
+  .game:not(.keyed) .basher .groom-row.flaps {
+    grid-column: auto;
+    grid-template: 'head more' auto / 1fr auto;
+  }
+  .basher .groom-rows input {
+    height: 34px;
+  }
+  .basher:has(.groom-panel:not([hidden])) .groom-hint {
+    top: 184px;
+  }
+  .basher:has(.groom-set:not(.slim)) :is(.groom-hint, .groom-legend) {
+    display: none;
+  }
+  .game:has(.basher:not([hidden]) :is(.groom-panel:not([hidden]), .groom-set:not(.slim))) .game-minimap:not(.big) {
+    visibility: hidden;
   }
 }
 @media (max-width: 760px) {
@@ -6668,6 +6912,28 @@ body.mode-game #map {
     gap: 0 6px;
   }
 }
+/* Tablette couchée : les outils entre les deux pouces. */
+@media (min-width: 901px) and (min-height: 481px) and (pointer: coarse) {
+  .basher .groom-low {
+    left: calc(50% + 18px);
+    max-width: calc(100% - 410px);
+  }
+  .basher .groom-tool {
+    min-width: 0;
+  }
+  .basher.easy .groom-low {
+    left: 50%;
+  }
+}
+/* Téléphone debout : six outils sur une ligne. */
+@media (max-width: 480px) {
+  .basher .groom-tool {
+    flex: 1 1 0;
+    max-width: 92px;
+    min-width: 0;
+    font-size: 11px;
+  }
+}
 /* Petits écrans : la légende du radar tient en une bande. */
 @media (max-width: 760px), (max-height: 480px) {
   .groom-legend {
@@ -6692,6 +6958,94 @@ body.mode-game #map {
   }
   .groom-legend {
     top: 58px;
+  }
+  .basher .groom-speed {
+    --track: clamp(120px, calc(100dvh - 126px), 210px);
+    bottom: 8px;
+  }
+  .basher .groom-legend {
+    right: 90px;
+  }
+  .basher .groom-low {
+    display: contents;
+  }
+  .basher .groom-bar {
+    position: absolute;
+    left: calc(50% + 12px);
+    bottom: 8px;
+    transform: translateX(-50%);
+  }
+  .basher.easy .groom-bar {
+    left: 50%;
+  }
+  /* Ce qui s'ouvre tient en une bande, en haut, entre le petit plan et le curseur. */
+  .basher :is(.groom-panel, .groom-set) {
+    position: absolute;
+    inset: 54px 90px auto 172px;
+    z-index: 1;
+    justify-content: center;
+  }
+  .basher .groom-set:not(.slim) {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr) auto;
+    align-items: center;
+    gap: 2px 12px;
+  }
+  .basher .groom-set:not(.slim) .groom-rows {
+    display: contents;
+  }
+  .game .basher .groom-set:not(.slim) .groom-row {
+    grid-row: 1 / 3;
+    width: auto;
+  }
+  .game .basher .groom-set:not(.slim) .groom-row.flaps {
+    grid-area: 1 / 5;
+    grid-template: 'head more' auto / auto auto;
+  }
+  .basher .groom-set:not(.slim) .groom-view {
+    display: flex;
+    grid-area: 2 / 5;
+  }
+  .basher .groom-set .groom-drawing {
+    display: none;
+  }
+  .basher .groom-set .groom-act {
+    display: flex;
+    min-height: 28px;
+    font-size: 11.5px;
+  }
+  .basher .groom-row:not(.flaps) > span {
+    flex-direction: column;
+    gap: 0;
+  }
+  .basher:has(.groom-panel:not([hidden])) .groom-hint {
+    top: 106px;
+  }
+  .basher:has(.groom-set:not(.slim)) :is(.groom-hint, .groom-legend) {
+    display: none;
+  }
+  @media (max-width: 740px) {
+    .basher :is(.groom-panel, .groom-set) {
+      inset: 76px 88px auto 120px;
+    }
+    .basher .groom-set:not(.slim) {
+      column-gap: 8px;
+      padding: 5px 7px;
+    }
+    .game .basher .groom-set:not(.slim) .groom-row {
+      font-size: 10.5px;
+    }
+    .basher .groom-row.flaps output {
+      display: none;
+    }
+    .basher .groom-set .groom-act {
+      padding: 3px 6px;
+      font-size: 10.5px;
+    }
+  }
+  /* Au volant, toute la hauteur est pour la piste : la barre de l'application revient en pause. */
+  body:has(.game:not([hidden]) > .game-menu[hidden]):has(.game > .basher:not([hidden])) #topbar {
+    display: none;
   }
   /* Entre les commandes de gauche et celles de droite. */
   .groom-bar {

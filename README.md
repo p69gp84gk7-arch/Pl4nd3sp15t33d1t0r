@@ -277,6 +277,17 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - une nouvelle figure dans les 7 secondes fait une **série** : points multipliés, jusqu'à 4 fois ;
   - sur une simple bosse, sans avoir sauté, la direction ou l'accélération déjà tenues ne lancent
     **pas** de figure : on la lâche puis on la reprend pour tourner en l'air.
+- **Des clients sur les pistes**, en ski libre : des skieurs et des snowboardeurs de tous niveaux, en
+  tenues variées, descendent vraiment les pistes vers le bas des remontées, en enchaînant leurs
+  virages. Ils s'écartent des gares et des bords, s'arrêtent parfois sur le côté, et on les voit en
+  orange sur le petit plan.
+  - **En toucher un** le fait tomber dans la neige et rapporte **100 points**, multipliés par la série
+    en cours, comme les figures. Il se relève tout seul quelques secondes plus tard. Sauter par-dessus
+    ne compte pas.
+  - Les **points** s'affichent en haut de l'écran, avec le record. Figures et clients s'ajoutent ; une
+    remontée ne les enlève pas. **Une chute les remet à zéro** (rembobiner avant la chute les rend).
+  - Combien il y en a : **aucun**, **quelques-uns** ou **beaucoup**, dans les réglages. La finesse du
+    dessin compte aussi (30 au plus).
 - **Pentes un peu plus raides** : le relief est étiré de 20 % vers le haut. Les altitudes et les
   dénivelés affichés restent les vrais. Le réglage **Pentes** permet de revenir au relief réel ou
   d'accentuer encore.
@@ -324,12 +335,14 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
     caméra en haut de l'écran) ;
   - **Taille du skieur** : petite (au départ), moyenne ou grande ;
+  - **Clients sur les pistes** : aucun, quelques-uns ou beaucoup ;
   - **Virages** : doux, normaux ou vifs ;
   - **Pentes** : réelles, un peu plus raides ou très raides ;
   - **Finesse du dessin** : légère, normale (par défaut sur tablette et téléphone) ou fine (par
     défaut sur ordinateur) ; à baisser si le jeu saccade ou si l'appareil chauffe ;
   - **Petit plan des pistes** : affiché ou caché ;
-  - **Lumière** (en damage) : nuit ou jour.
+  - **Lumière** (en damage) : nuit ou jour ;
+  - **Conduite** (en damage) : simple ou complète (voir plus bas).
 - Plus on va vite, plus l'angle de vue de la caméra s'ouvre.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
@@ -349,7 +362,7 @@ Le menu du jeu a sept onglets (le dernier, **Réglages**, est celui du menu paus
   domaine**, la liste des pistes (cochées ou non), la distance skiée, la vitesse maximale, le
   plus long saut, la meilleure figure, et des **exploits** à réussir (toutes les couleurs, la
   moitié du domaine, 80 km/h, un saut d'une seconde, un 360, un salto, cinq puis neuf figures tenues, une figure à 1 000
-  points, 10 km skiés, une médaille d'or…). Un bouton efface tout.
+  points, 10 km skiés, 20 clients touchés, 2 000 points sans chuter, une médaille d'or…). Un bouton efface tout.
 - **Équipement** : **skis** ou **snowboard** (le snowboard va un peu moins vite sur piste
   damée mais mieux dans la poudreuse, et tourne plus large), et les couleurs de la **veste**,
   du **pantalon**, du **casque** et des **skis** (ou de la planche).
@@ -365,11 +378,22 @@ logo, dessinée d'après les cotes de la vraie machine : lame, fraise, chenilles
 Elle part **du haut du Baby** ; on peut aussi l'emmener en haut d'une autre remontée. Le carburant
 n'est pas compté.
 
+- **Deux conduites au choix**, dans l'onglet Damage ou dans le menu pause, même en cours de nuit ; le choix
+  est gardé dans l'appareil :
+  - **Complet** (au départ) : tout ce qui suit, comme en vrai ;
+  - **Simple** : on ne s'occupe que de la direction et de la vitesse. La lame, la fraise et les flaps se
+    règlent seuls, la machine patine beaucoup moins et un gros tas s'étale en quelques passages. L'écran
+    dit où est le prochain tas et l'affiche sur la neige. Trois boutons restent : **Damer** (ou rouler
+    sans toucher la neige), **Radar**, et **Treuil** quand un ancrage est à portée.
+- **Le curseur de vitesse**, à droite : vers le haut elle avance (jusqu'à 19 km/h), vers le bas elle
+  recule (jusqu'à 14 km/h). Il **reste où on le met** et la machine tient cette vitesse, en montée comme
+  en descente. Le bouton **Stop**, un coup de frein ou un obstacle le ramènent à l'arrêt.
 - **De nuit** : comme en vrai, on dame la nuit, aux projecteurs de la machine, avec les lampadaires de
   la station au loin. Le menu pause remet le jour.
 - **Les tas des canons** : chaque canon au bord d'une piste a laissé un tas de neige (un ventilateur
   plus qu'une perche). La **lame** le pousse et l'étale ; pleine (14 m³), elle déborde en cordons sur
-  les côtés. La neige n'est ni créée ni perdue. Le tas est « étalé » quand il en reste moins de 45 cm.
+  les côtés. La neige n'est ni créée ni perdue. Le tas est « étalé » quand il en reste moins de 45 cm
+  (sans compter le pied du canon, où la lame n'entre pas).
 - **La lame se règle comme la vraie**, tout au **pavé numérique** : en bas de l'écran, chaque mouvement
   montre ses deux touches et sa valeur ; la touche tenue s'allume. Sans pavé numérique, des lettres font
   la même chose ; s'en servir les affiche à la place des chiffres. Le bouton **Réglages** ajoute un
@@ -408,15 +432,18 @@ n'est pas compté.
   annule tout. Le damage des pistes, lui, dure jusqu'à la fermeture de la page, ou jusqu'à
   « Nouvelle nuit ».
 - **Commandes** :
-  - clavier et souris : flèches ou **ZQSD** pour conduire (elle pivote sur place). La lame, au
+  - clavier et souris : flèches ou **ZQSD** pour conduire (elle pivote sur place), **Maj** avec **↑ / ↓**
+    pour le curseur de vitesse (ou à la souris). La lame, au
     pavé numérique : **0** pour la poser ou la lever, **8 / 2** pour sa hauteur, **4 / 6** pour l'orienter,
     **+ / −** pour le gavage, **7 / 1** pour ouvrir et fermer l'oreille gauche, **9 / 3** la droite, **5**
     pour la remettre droite, **.** pour les flaps ; ou, en lettres, **Espace**, **U / J** (ou Page haut /
     bas, ou la molette), **B / N**, **I / K**, **Y / H**, **O / L**, **X** et **E**. Puis **G** pour le panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
     **Entrée** pour poser. La souris tenue sur l'image tourne la vue ; **C** change de caméra
     (cabine comprise), **R** ramène au départ ;
-  - tablette et téléphone : **Gauche / Droite** à gauche, **Avancer / Reculer** et **Lame + / −** à
-    droite, les outils au milieu ; un doigt sur l'image tourne la vue ;
+  - tablette et téléphone : **Gauche / Droite** sous le pouce gauche, le **curseur de vitesse** et
+    **Lame + / −** sous le pouce droit, les outils sur une ligne en bas. Ce qu'on ouvre (réglages de la
+    lame, snowpark) se met en haut, pour garder la machine en vue. Téléphone couché, la barre de
+    l'application se cache pendant qu'on conduit et revient en pause. Un doigt sur l'image tourne la vue ;
   - manette : stick gauche et gâchettes pour conduire, croix pour la hauteur (haut, bas) et
     l'orientation (gauche, droite) de la lame, stick gauche enfoncé pour les oreilles, stick droit
     enfoncé pour le gavage, **A** lame ou poser, **X** fraise, **Y** treuil, **LB** radar, **RB** snowpark, **B** caméra, stick droit
@@ -1285,6 +1312,8 @@ src/
     settings.ts      les réglages du menu pause (caméra, finesse, pentes…)
     sky.ts           le ciel, le soleil, les reflets
     skierModel.ts    le skieur : corps, squelette, gestes
+    clients.ts       les clients sur les pistes : chemins, virages, pauses, chutes
+    clientModel.ts   leur dessin, d'après le skieur du joueur
     airPoses.ts      les poses des figures de freestyle, à skis et en snowboard
     liftModels.ts    sièges, cabines, pylônes et gares d'après les vrais modèles
     buildings.ts     les bâtiments (chalets, résidences, Grand Hôtel)
@@ -1295,6 +1324,7 @@ src/
     snowpack.ts      la neige à travailler : tas, creux, volumes, part damée
     groomer.ts       la dameuse : conduite, adhérence, lame, fraise, treuil et ancrages
     groomerModel.ts  la dameuse en 3D
+    throttle.ts      le curseur de vitesse de la dameuse
     bladePanel.ts    le panneau de réglage de la lame (dessin et curseurs)
     packMesh.ts      le dessin de la neige travaillée
     night.ts         la nuit du damage : projecteurs de la machine, lampadaires

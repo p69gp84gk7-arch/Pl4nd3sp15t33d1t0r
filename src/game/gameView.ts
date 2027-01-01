@@ -53,11 +53,13 @@ import { buildTrees, treeSpots, trunkRadius, type Tree } from './trees';
 import { DEFAULT_LOOK, SkierModel, type SkierLook } from './skierModel';
 import { buildBuildings } from './buildings';
 import { buildFences, buildSigns, crosses, fenceSegments, type FenceSegment } from './planDetails';
-import { CAMERAS, loadSettings, QUALITIES, saveSettings, SIZES, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
+import { CAMERAS, CROWDS, DRIVES, loadSettings, QUALITIES, saveSettings, SIZES, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
 import { SkiTracks, SnowSpray } from './effects';
+import { CLIENT_POINTS, Crowd, Ways } from './clients';
+import { CrowdView } from './clientModel';
 import { FigurePad } from './figurePad';
 import { Film, FILM } from './film';
-import { buildParks, onModule, ParkGround, traceParks } from './park';
+import { buildParks, moduleLength, onModule, ParkGround, traceParks } from './park';
 import { groundImage, wholePlan, type PlanImage } from './plan';
 import { spotAt, freeHeading, freePlace, StartMap, type Spot } from './startMap';
 import { LIGHT, streetLamps, type LightId } from './night';
@@ -157,11 +159,29 @@ interface Run {
   time: number;
   dist: number;
   maxSpeed: number;
-  /** Points des figures. */
-  points: number;
 }
 
+/** Les points gagnés depuis la dernière chute : figures réussies et clients touchés. */
+interface Score {
+  points: number;
+  clients: number;
+}
+
+const formatPoints = (n: number): string => `${n.toLocaleString('fr-FR')} point${n > 1 ? 's' : ''}`;
+
 /** Appareil tactile (tablette, téléphone) : boutons à l'écran et dessin plus léger. */
+/** Un choix entre quelques boutons accolés. */
+const seg = <T extends string>(list: Record<T, { label: string }>, value: T, pick: (id: T) => void): HTMLElement =>
+  el(
+    'div',
+    { class: 'game-seg' },
+    ...(Object.keys(list) as T[]).map((id) => {
+      const b = el('button', { type: 'button', class: id === value ? 'on' : '', 'aria-pressed': String(id === value) }, list[id].label);
+      b.addEventListener('click', () => id !== value && pick(id));
+      return b;
+    }),
+  );
+
 const coarse = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 /** Pendant un saut, la caméra tourne d'autant autour du skieur (radians). */
@@ -180,6 +200,8 @@ interface Shot {
   steer: number;
   run?: Run;
   combo: { n: number; left: number };
+  score: Score;
+  crowd?: Float32Array;
   airTime: number;
   mark: number;
 }
@@ -295,6 +317,14 @@ export class GameView {
   private fromKick = false;
   /** Série de figures enchaînées : nombre, et temps restant pour continuer (s). */
   private combo = { n: 0, left: 0 };
+  /** Les points, et leur compteur à l'écran ; une chute les remet à zéro. */
+  private score: Score = { points: 0, clients: 0 };
+  private scoreEl = el('div', { class: 'game-score', hidden: '' });
+  private scoreKey = '';
+  /** Les clients de la station, et leur dessin (fait à la première descente). */
+  private ways?: Ways;
+  private crowd?: Crowd;
+  private crowdView?: CrowdView;
   /** Filets et barrières du plan, qu'on ne traverse pas. */
   private fences: FenceSegment[] = [];
   /** Le relief tel que l'IGN le donne, avant le damage et l'accentuation des pentes. */
@@ -404,7 +434,7 @@ export class GameView {
     this.skipBtn.addEventListener('click', () => this.ride && this.arrive());
     this.hud.append(
       el('div', { class: 'game-speed' }, this.speedEl, el('small', {}, ' km/h'), el('br'), this.altEl),
-      el('div', { class: 'game-hud-mid' }, this.whereEl, this.chronoEl, this.trickEl),
+      el('div', { class: 'game-hud-mid' }, this.whereEl, this.scoreEl, this.chronoEl, this.trickEl),
       this.hudButtons(),
     );
     this.trickEl.hidden = true;
@@ -557,6 +587,8 @@ export class GameView {
         this.zones = hasPisteZones(src) ? src.pistes.filter((p) => p.areas.length).length : 0;
         this.loadProgress(w, src);
         this.makeScene(w);
+        this.ways = undefined;
+        this.openSlopes();
         if (this.skier && !groundOf(w).inside(this.skier.x, this.skier.y)) {
           this.skier = undefined;
           this.playing = false;
@@ -824,7 +856,7 @@ export class GameView {
   /** Les touches du clavier du mode en cours ; repliées sur un écran tactile sans clavier. */
   private keysOpen?: boolean;
   private keysPanel(): HTMLElement {
-    const mode: KeyMode = this.grooming ? 'groom' : this.crew !== this.snow ? 'ski' : this.snow.glides ? 'snowski' : 'sled';
+    const mode: KeyMode = this.grooming ? (this.groom.simple ? 'groomEasy' : 'groom') : this.crew !== this.snow ? 'ski' : this.snow.glides ? 'snowski' : 'sled';
     const group = (g: ReturnType<typeof keyHelp>[number]) =>
       el(
         'div',
@@ -842,16 +874,6 @@ export class GameView {
 
   /** Caméra et réglages (menu pause et onglet Réglages). `redraw` : rouvre le même écran. */
   private settingsPanel(redraw: () => void): HTMLElement {
-    const seg = <T extends string>(list: Record<T, { label: string }>, value: T, pick: (id: T) => void) =>
-      el(
-        'div',
-        { class: 'game-seg' },
-        ...(Object.keys(list) as T[]).map((id) => {
-          const b = el('button', { type: 'button', class: id === value ? 'on' : '', 'aria-pressed': String(id === value) }, list[id].label);
-          b.addEventListener('click', () => id !== value && pick(id));
-          return b;
-        }),
-      );
     const s = this.settings;
     const set = (change: Partial<GameSettings>, rebuild = false) => {
       this.settings = { ...this.settings, ...change };
@@ -870,9 +892,11 @@ export class GameView {
       row('Caméra', seg(this.cameraNames(), s.camera, (camera) => set({ camera })), coarse() ? 'Le bouton caméra, en haut de l’écran, la change aussi en skiant.' : 'La touche C la change aussi en jouant.'),
       this.crew === this.snow ? row('Se déplacer', seg(MOUNTS, this.mount, (id) => (this.setMount(id), redraw())), `${MOUNTS[this.mount].what}${coarse() ? '' : ' En jouant, à l’arrêt : la touche X.'}`) : '',
       this.wheel ? '' : row('Taille du skieur', seg(SIZES, s.size, (size) => (this.model.resize(SIZES[size].scale), set({ size })))),
+      this.crew ? '' : row('Clients sur les pistes', seg(CROWDS, s.clients, (clients) => (set({ clients }), this.openSlopes())), `Les toucher rapporte ${CLIENT_POINTS} points chacun. Une chute remet les points à zéro.`),
       this.wheel ? '' : row('Virages', seg(TURNS, s.turns, (turns) => set({ turns }))),
       row('Pentes', seg(SLOPES, s.slopes, (slopes) => set({ slopes }, true)), 'Les altitudes affichées restent les vraies.'),
       row('Finesse du dessin', seg(QUALITIES, s.quality, (quality) => set({ quality }, true)), 'Si le jeu saccade ou si l’appareil chauffe, choisissez une finesse plus basse.'),
+      this.grooming ? row('Conduite', seg(DRIVES, s.drive, (drive) => ((this.groom.simple = drive === 'simple'), set({ drive }))), DRIVES[s.drive].what) : '',
       this.grooming ? row('Lumière', seg({ night: { label: 'Nuit' }, day: { label: 'Jour' } }, s.night ? 'night' : 'day', (v) => (set({ night: v === 'night' }), this.setLight())), 'La nuit, la dameuse allume ses projecteurs et son gyrophare.') : '',
       row('Petit plan des pistes', seg(yesNo, s.map ? 'on' : 'off', (v) => set({ map: v === 'on' }))),
     );
@@ -965,8 +989,14 @@ export class GameView {
   }
 
   private startGroom(at: { x: number; y: number; heading?: number; label: string }): void {
+    const simple = (this.groom.simple = this.settings.drive === 'simple');
     this.drive(this.groom, at);
-    this.toast(`Dameuse en haut de ${at.label}. ${coarse() ? 'Touchez Lame pour pousser la neige.' : '0 du pavé (ou Espace) : lame. F : fraise. T : treuil. Échap : toutes les touches.'}`);
+    const how = coarse()
+      ? `Poussez le curseur de droite pour avancer : il tient la vitesse.${simple ? '' : ' Touchez Lame pour pousser la neige.'}`
+      : simple
+        ? 'Flèches pour conduire, ou le curseur de droite, qui tient la vitesse. La lame et la fraise se règlent seules.'
+        : '0 du pavé (ou Espace) : lame. F : fraise. T : treuil. À droite, le curseur tient la vitesse. Échap : toutes les touches.';
+    this.toast(`Dameuse en haut de ${at.label}. ${how}`);
   }
 
   /** Rend la dameuse ou la motoneige (on repart à ski) : le travail attend son retour. */
@@ -1009,9 +1039,28 @@ export class GameView {
       this.invalidate();
     });
     const others = this.deps.filter((d) => d !== start && d.type !== 'piste');
+    const { drive } = this.settings;
+    const ways = seg(DRIVES, drive, (id) => {
+      this.settings = { ...this.settings, drive: id };
+      saveSettings(this.settings);
+      if (this.grooming) this.groom.simple = id === 'simple';
+      this.openMenu();
+    });
     const row = (what: string, how: string) => el('li', {}, el('b', {}, what), el('span', {}, how));
-    const steps = [
-      row('Conduire', t ? 'à gauche : tourner (elle pivote sur place) ; à droite : avancer, reculer. Un doigt sur l’image tourne la vue.' : 'flèches ou ZQSD ; elle pivote sur place. Souris tenue sur l’image : tourner la vue.'),
+    const common = [
+      row('Conduire', t ? 'à gauche, tourner : la machine pivote sur place. Un doigt sur l’image tourne la vue.' : 'flèches ou ZQSD ; elle pivote sur place. Souris tenue sur l’image : tourner la vue.'),
+      row('Vitesse', `le curseur de droite reste où on le met, et la machine tient cette vitesse : vers le haut elle avance, vers le bas elle recule, Stop l’arrête.${t ? '' : ' Au clavier : Maj avec ↑ ou ↓ ; freiner l’arrête.'}`),
+    ];
+    const easy = [
+      ...common,
+      row('Damer', `passez sur les tas, puis sur toute la piste. ${t ? 'Le bouton Damer' : 'Espace'} relève tout, pour rouler sans toucher la neige.`),
+      row('Tas', 'le message en haut de l’écran dit où est le prochain ; les points orange du petit plan les montrent tous.'),
+      row('Radar', `${t ? 'touchez Radar' : 'V'} : la neige en trop en orange et rouge, les creux en bleu.`),
+      row('Treuil', 'le bouton apparaît près d’un poteau orange. Il aide dans les murs les plus raides.'),
+      row('Canons', 'un canon heurté tombe et casse, dans tous les modes ; le nivoculteur devra le relever.'),
+    ];
+    const full = [
+      ...common,
       row('Lame', t ? 'touchez Lame pour la baisser ou la lever ; Lame + et Lame − règlent sa hauteur.' : 'au pavé numérique : 0 la pose ou la relève, 8 et 2 (ou la molette) règlent sa hauteur. Sans pavé : Espace, U et J.'),
       row('Réglages', t ? 'touchez Réglages : des curseurs pour orienter la lame, la gaver (penchée devant, elle mord ; derrière, elle glisse) et ouvrir ou fermer ses oreilles.' : '4 et 6 orientent la lame ; + et − règlent son gavage (penchée devant, elle mord ; derrière, elle glisse) ; 7 et 1 ouvrent et ferment l’oreille gauche, 9 et 3 la droite ; 5 remet la lame droite. Les touches sont écrites en bas de l’écran (les lettres, si vous vous servez des lettres) ; G ajoute un dessin et des curseurs.'),
       row('Fraise', `${t ? 'touchez Fraise' : 'F'} : baissée, elle lisse et couche la neige en marche avant.`),
@@ -1026,6 +1075,7 @@ export class GameView {
       'div',
       {},
       el('p', { class: 'hint' }, 'La nuit, les canons ont laissé des tas de neige et les skieurs ont creusé les pistes. Au volant d’une dameuse de 520 ch à treuil, étalez les tas, comblez les creux et fraisez les pistes. À ski, les tas disparaissent ; vos changements dans les snowparks, eux, restent.'),
+      el('div', { class: 'game-set' }, el('h3', {}, 'Conduite'), ways, el('p', { class: 'hint' }, DRIVES[drive].what)),
       el('div', { class: 'game-actions' }, go, did ? again : '', Object.keys(this.parkEdits).length ? undo : ''),
       did
         ? el(
@@ -1035,7 +1085,7 @@ export class GameView {
             did.done.length ? el('p', { class: 'hint' }, `Pistes prêtes : ${did.done.join(', ')}.`) : '',
           )
         : '',
-      el('ul', { class: 'groom-help' }, ...steps),
+      el('ul', { class: 'groom-help' }, ...(drive === 'simple' ? easy : full)),
       others.length ? el('h3', {}, 'Emmener la dameuse en haut de…') : '',
       others.length
         ? el(
@@ -1151,7 +1201,7 @@ export class GameView {
     this.model.setSeated(false);
     this.model.reset();
     this.skier = startSkier(at.x, at.y, at.heading, this.land(w));
-    this.run = { time: 0, dist: 0, maxSpeed: 0, points: 0 };
+    this.run = { time: 0, dist: 0, maxSpeed: 0 };
     this.backHeld = false;
     this.steer = 0;
     this.placeCamera(true);
@@ -1403,7 +1453,8 @@ export class GameView {
         row('Kick (snowpark)', 'filer droit sur la rampe ; tenir Sauter jusqu’au bord donne plus d’élan'),
         row('Box (snowpark)', `le prendre par sa rampe, bien en face ; dessus, ${t ? 'Travers' : '← ou →'} met les skis en travers`),
         row('Switch', 'un 180 (ou 540) fait continuer en marche arrière ; repartir d’un saut ainsi rapporte plus'),
-        row('Série', `une nouvelle figure dans les ${COMBO_TIME} secondes multiplie les points (jusqu’à 4 fois)`),
+        row('Clients', `en toucher un rapporte ${CLIENT_POINTS} points ; une chute remet tous les points à zéro`),
+        row('Série', `une nouvelle figure (ou un client touché) dans les ${COMBO_TIME} secondes multiplie les points (jusqu’à 4 fois)`),
       ),
       el(
         'p',
@@ -1566,6 +1617,18 @@ export class GameView {
     if (this.crew) {
       const to = (x: number, y: number): [number, number] => [ox + ((x - w.west) / w.cell) * scale * k, oy + ((w.north - y) / w.cell) * scale * k];
       this.crew.drawMap(ctx, to, ratio, [ox, oy, w.cols * scale * k, w.rows * scale * k]);
+    } else if (this.crowd) {
+      // Les clients : de petits points orange.
+      ctx.fillStyle = '#ff7a00';
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = ratio;
+      for (const o of this.crowd.clients) {
+        if (!o.on) continue;
+        ctx.beginPath();
+        ctx.arc(ox + ((o.x - w.west) / w.cell) * scale * k, oy + ((w.north - o.y) / w.cell) * scale * k, 2.6 * ratio, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fill();
+      }
     }
     // Le skieur (ou la machine) : une flèche rouge dans sa direction.
     const px = ox + sx * k;
@@ -1666,7 +1729,7 @@ export class GameView {
         { class: 'hint' },
         `Une piste est découverte quand on y a skié une centaine de mètres. Distance skiée : ${formatDistance(p.distance)} · vitesse la plus haute : ${Math.round(
           stats.maxSpeed * 3.6,
-        )} km/h · plus long saut : ${p.maxAir.toFixed(1).replace('.', ',')} s.`,
+        )} km/h · plus long saut : ${p.maxAir.toFixed(1).replace('.', ',')} s · clients touchés : ${p.clients} · record sans chuter : ${formatPoints(p.bestScore)}.`,
       ),
       el('h3', {}, 'Exploits'),
       el('ul', { class: 'game-list game-ach' }, ...ach),
@@ -1752,7 +1815,7 @@ export class GameView {
       this.flag.position.set(fx, heightAt(w, fx, fy), -fy);
       this.flag.rotation.y = -Math.atan2(fx - chrono.start[0], fy - chrono.start[1]);
     }
-    this.run = { time: 0, dist: 0, maxSpeed: 0, points: 0 };
+    this.run = { time: 0, dist: 0, maxSpeed: 0 };
     this.ride = undefined;
     this.root.classList.remove('riding');
     this.skipBtn.hidden = true;
@@ -1761,12 +1824,15 @@ export class GameView {
     this.endCombo();
     const [x, y] = this.freeAt(w, d.x, d.y);
     this.skier = startSkier(x, y, this.freeWay(w, x, y, d.heading ?? downhill(ground, x, y, 8)), ground);
+    this.score = { points: 0, clients: 0 };
+    this.crowd?.fill(this.skier);
     this.film.clear();
     this.backHeld = false;
     this.playing = true;
     this.steer = 0;
     this.placeCamera(true);
     this.resume();
+    if (this.crowd && !this.progress.clients && !chrono) this.toast(`Touchez les clients sur les pistes : ${CLIENT_POINTS} points chacun. Une chute, et les points repartent à zéro.`);
   }
 
   /** Repart du même endroit ; un défi est relancé avec son chrono. */
@@ -2017,7 +2083,10 @@ export class GameView {
       if (!this.paused && advanceRide(this.ride, l, dt)) this.arrive();
       else {
         this.drawRider(w, l, this.ride);
-        if (!this.paused) this.rideCamera(l, this.ride, false, dt);
+        if (!this.paused) {
+          this.rideCamera(l, this.ride, false, dt);
+          if (this.skier && !nivo) this.crowd?.update(dt, this.skier);
+        }
         if (nivo) this.drawMinimap(w, this.skier, dt);
       }
       if (nivo) this.snow.update(real, this.paused);
@@ -2042,6 +2111,10 @@ export class GameView {
         this.sprayFrom(this.skier, inp, dt);
         this.hitObstacle(w, before, this.skier);
         this.hitFence(w, before, this.skier);
+        if (!nivo) {
+          this.meetClients(w, before, this.skier, dt);
+          if (this.skier.fallen && !before.fallen) this.losePoints();
+        }
       }
       this.drawSkier(w, this.skier, inp, !!shot);
       const sk = this.skier;
@@ -2049,7 +2122,7 @@ export class GameView {
       else if (sk.air || sk.fallen || sk.onBox || sk.speed < 0.8) this.tracks.lift();
       // La trace naît aux talons des skis : elle ne passe pas dessus.
       else this.tracks.add((x, y) => this.snowAt(w, x, y, sk.z), sk.x - Math.sin(sk.heading) * 0.78, sk.y - Math.cos(sk.heading) * 0.78, sk.heading, this.look.board, this.sinkAt(w, sk) > 0, this.model.skateSteps());
-      if (!this.paused && !shot) this.film.record(dt, { s: sk, input: inp, steer: this.steer, run: this.run && { ...this.run }, combo: { ...this.combo }, airTime: this.airTime, mark: this.tracks.mark });
+      if (!this.paused && !shot) this.film.record(dt, { s: sk, input: inp, steer: this.steer, run: this.run && { ...this.run }, combo: { ...this.combo }, score: { ...this.score }, crowd: nivo ? undefined : this.crowd?.save(), airTime: this.airTime, mark: this.tracks.mark });
       // Un canon à orienter : la vue passe derrière lui, puis revient en douceur.
       if (nivo && this.snow.turning) this.camPos.copy(this.camera.position);
       else if (!this.paused) this.placeCamera(false, shot ? real : dt);
@@ -2057,12 +2130,14 @@ export class GameView {
         this.snow.update(real, this.paused);
         this.groomHud(this.snow);
       } else this.updateHud(w, this.skier);
+      this.updateScore();
       this.drawMinimap(w, sk, dt);
       this.updateBoard(sk);
       this.updateTrick(sk, this.paused || shot ? 0 : dt);
     } else this.orbitCamera(w, dt);
     this.carriers?.update(this.liftClock, this.camera.position, this.ride, this.ride && this.model.thighs(new THREE.Vector3()));
     this.spray.update(dt);
+    this.drawClients(w);
     const inCabin = !!this.ride && this.lines[this.ride.lift]?.type === 'cabin';
     this.model.root.visible = this.model.ground.visible = this.playing && !inCabin && !this.wheel;
     if (this.sky) this.sky.position.copy(this.camera.position);
@@ -2108,6 +2183,8 @@ export class GameView {
     this.steer = shot.steer;
     this.run = shot.run && { ...shot.run };
     this.combo = { ...shot.combo };
+    this.score = { ...shot.score };
+    if (shot.crowd) this.crowd?.load(shot.crowd);
     this.airTime = shot.airTime;
     this.grab = undefined;
     this.touch.jump = false;
@@ -2192,6 +2269,102 @@ export class GameView {
             : '';
     if (text !== this.trickEl.textContent) this.trickEl.textContent = text;
     this.trickEl.hidden = !text;
+  }
+
+  // ---------- Les clients et les points ----------
+
+  /** Les clients sur les pistes, autant que le réglage et la finesse du dessin le permettent. */
+  private openSlopes(): void {
+    const w = this.world;
+    if (!w) return;
+    const n = Math.round(this.fine.clients * CROWDS[this.settings.clients].share);
+    this.crowd = undefined;
+    if (!n) return;
+    this.ways ??= new Ways(w, [
+      ...this.solids.halls.map((h) => ({ x: h.x, y: h.y, r: Math.hypot(h.half, h.deep) + 2, inside: (x: number, y: number) => this.solids.inside(x, y, 2) })),
+      ...w.parks.flatMap((p) => p.modules).map((m) => ({ x: m.x, y: m.y, r: moduleLength(m) + 8, inside: (x: number, y: number) => onModule(m, x, y, 3) })),
+    ]);
+    this.crowd = new Crowd(w, this.ways, n, (x, y, r) => {
+      const post = this.posts.hit(x, y, r);
+      if (!post) return this.solids.push(x, y, r);
+      const d = Math.hypot(x - post[0], y - post[1]) || 1e-3;
+      const out = post[2] + r - d;
+      return [((x - post[0]) / d) * out, ((y - post[1]) / d) * out];
+    });
+    if (this.playing && this.skier && !this.crew) this.crowd.fill(this.skier);
+  }
+
+  private drawClients(w: World): void {
+    const on = this.playing && !this.crew && !!this.crowd;
+    if (on && !this.crowdView) {
+      this.crowdView = new CrowdView(QUALITIES.fine.clients);
+      reflect(this.crowdView.group, this.env);
+      this.scene.add(this.crowdView.group);
+    }
+    if (!this.crowdView) return;
+    this.crowdView.group.visible = on;
+    if (on) this.crowdView.update(this.crowd!, this.camera, SIZES[this.settings.size].scale, (x, y) => this.snowAt(w, x, y), this.settings.camera === 'head' ? 0.9 : 3.8);
+  }
+
+  /** Les clients avancent ; celui qu'on touche tombe dans la neige et rapporte des points, qui comptent dans la série. */
+  private meetClients(w: World, a: Skier, b: Skier, dt: number): void {
+    const { crowd } = this;
+    if (!crowd) return;
+    crowd.update(dt, b);
+    if (b.fallen) return;
+    const hit = crowd.touched(a, b, (x, y) => b.z - this.snowAt(w, x, y));
+    if (!hit.length) return;
+    const [sn, cs] = [Math.sin(b.heading), Math.cos(b.heading)];
+    const [vx, vy] = [sn * b.speed + cs * b.side, cs * b.speed - sn * b.side];
+    let pts = 0;
+    for (const c of hit) {
+      crowd.knock(c, b.x, b.y, vx, vy);
+      this.spray.emit(Math.round(14 + Math.min(26, b.speed * 1.6)), c.x, c.y, this.snowAt(w, c.x, c.y) + 0.3, c.vx * 0.5, c.vy * 0.5);
+      this.combo = { n: this.combo.n + 1, left: COMBO_TIME };
+      pts += Math.round(CLIENT_POINTS * comboFactor(this.combo.n));
+    }
+    // Le choc secoue et freine un peu, sans faire tomber.
+    if (!b.air) Object.assign(b, { speed: b.speed * 0.92, wobble: Math.max(b.wobble ?? 0, WOBBLE_TIME * 0.5) });
+    this.progress.clients += hit.length;
+    this.score.clients += hit.length;
+    this.earn(pts);
+    const factor = comboFactor(this.combo.n);
+    const what = `${hit.length > 1 ? `${hit.length} clients touchés` : 'Client touché'} · ${pts} points${factor > 1 ? ` (série ×${String(factor).replace('.', ',')})` : ''}`;
+    this.toast(what);
+    this.checkAchievements(what);
+    this.saveProgress();
+  }
+
+  /** Des points de plus (pas pendant le travail du nivoculteur). */
+  private earn(pts: number): void {
+    if (this.crew) return;
+    this.score.points += pts;
+    this.progress.bestScore = Math.max(this.progress.bestScore, this.score.points);
+  }
+
+  /** La chute remet les points à zéro ; le message de la chute dit combien on en perd. */
+  private losePoints(): void {
+    const { points } = this.score;
+    this.score = { points: 0, clients: 0 };
+    if (points) this.toast(`${this.toastEl.textContent}\n${formatPoints(points)} perdus : on repart de zéro.`);
+  }
+
+  private updateScore(): void {
+    const { points } = this.score;
+    const hidden = !this.crowd && !points;
+    const key = hidden ? '' : `${points}:${this.progress.bestScore}`;
+    if (key === this.scoreKey) return;
+    const more = points > Number(this.scoreKey.split(':')[0] || 0);
+    this.scoreKey = key;
+    this.scoreEl.hidden = hidden;
+    if (hidden) return;
+    const best = this.progress.bestScore;
+    this.scoreEl.replaceChildren(icon('star', 16), el('b', {}, formatPoints(points)), best > points ? el('small', {}, `record ${best.toLocaleString('fr-FR')}`) : points ? el('small', {}, 'record !') : '');
+    // Un petit sursaut à chaque gain.
+    this.scoreEl.classList.remove('up');
+    if (!more) return;
+    void this.scoreEl.offsetWidth;
+    this.scoreEl.classList.add('up');
   }
 
   private endCombo(): void {
@@ -2323,7 +2496,7 @@ export class GameView {
     if (l.grab && !p.grabs.includes(l.grab)) p.grabs.push(l.grab);
     if (trick && this.fromKick) p.kicks++;
     if (l.flips && Math.abs(l.spin) >= 360) p.cork = Math.max(p.cork, Math.abs(l.spin));
-    if (this.run) this.run.points += pts;
+    this.earn(pts);
     const result = `${trickName(l, this.look.board)}${l.rough ? ' · rattrapé de justesse' : ''} · ${pts} points${factor > 1 ? ` (série ×${String(factor).replace('.', ',')})` : ''}${record && trick ? ' · record !' : ''}`;
     this.toast(result, trick);
     this.checkAchievements(trick ? result : '');
@@ -2339,7 +2512,7 @@ export class GameView {
     this.combo = { n: this.combo.n + 1, left: COMBO_TIME };
     const factor = comboFactor(this.combo.n);
     const pts = Math.round(slidePoints(l) * factor);
-    if (this.run) this.run.points += pts;
+    this.earn(pts);
     const result = `${slideName(l, this.look.board)} · ${pts} points${factor > 1 ? ` (série ×${String(factor).replace('.', ',')})` : ''}`;
     this.toast(result, true);
     this.checkAchievements(result);
@@ -2602,7 +2775,7 @@ export class GameView {
     }
     if (r && r.dist > 150)
       this.toast(
-        `Descente : ${formatDistance(r.dist)} en ${formatTime(r.time)} · vitesse max ${Math.round(r.maxSpeed * 3.6)} km/h${r.points ? ` · ${r.points} points de figures` : ''}`,
+        `Descente : ${formatDistance(r.dist)} en ${formatTime(r.time)} · vitesse max ${Math.round(r.maxSpeed * 3.6)} km/h${this.score.points ? ` · ${formatPoints(this.score.points)}` : ''}`,
       );
   }
 
@@ -2674,8 +2847,10 @@ export class GameView {
     this.model.root.visible = true;
     this.skier = { ...startSkier(x, y, this.freeWay(w, x, y, downhill(ground, x, y, 8)), ground), speed: 1 };
     this.film.clear();
-    this.run = { time: 0, dist: 0, maxSpeed: 0, points: 0 };
+    this.run = { time: 0, dist: 0, maxSpeed: 0 };
     this.steer = 0;
+    // Arrivée directe : les clients sont restés en bas, il y en a d'autres ici.
+    if (this.crowd && !this.crew && this.crowd.around(this.skier, 260) < this.crowd.clients.length / 3) this.crowd.fill(this.skier);
     this.placeCamera(true);
   }
 

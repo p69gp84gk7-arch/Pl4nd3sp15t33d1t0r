@@ -7,7 +7,7 @@
  * lame de 4,6 m, fraise de 5,5 m, 19 km/h, treuil de 4,6 t avec 1 000 m de câble utile).
  */
 import { G } from './physics';
-import { GROOMED, type GroomMap, type Patch, type SnowPack } from './snowpack';
+import { GROOMED, SPREAD, type GroomMap, type Patch, type SnowPack } from './snowpack';
 import { cellCenter, cellIndex, heightAt, PISTE, type World } from './world';
 
 /** La machine : longueurs et largeurs (m), poids (kg), puissance (W), vitesses (m/s). */
@@ -110,6 +110,8 @@ export interface Groomer {
   tilt: number;
   /** Un obstacle ou une marche l'arrête. */
   blocked: boolean;
+  /** Mode simple : elle s'aide (voir `assist`). */
+  easy?: boolean;
 }
 
 /**
@@ -124,6 +126,8 @@ export interface Drive {
   bite?: number;
   earLeft?: number;
   earRight?: number;
+  /** Vitesse à tenir (m/s, négative en arrière), au lieu de `go` : celle du curseur. */
+  speed?: number;
 }
 
 export interface GroomGround {
@@ -199,6 +203,9 @@ function stance(s: { x: number; y: number; heading: number }, g: GroomGround): {
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
+/** L'adhérence des chenilles, là où elles sont. */
+const gripOf = (s: Groomer, g: GroomGround): number => GRIP[g.surface(s.x, s.y)] * (s.easy ? EASY.grip : 1);
+
 /** Une marche plus haute que cela devant les chenilles arrête la machine (m). */
 const STEP_UP = 0.95;
 
@@ -228,7 +235,10 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
 
   // Les forces, dans l'axe de la machine et vers sa droite, par kilo.
   const n = 1 / Math.hypot(1, s.slope, s.tilt);
-  const grip = GRIP[g.surface(s.x, s.y)] * G * n;
+  const grip = gripOf(s, g) * G * n;
+  const back = (inp.speed ?? inp.go) < 0;
+  const top = s.rope ? MACHINE.winch : back ? MACHINE.back : MACHINE.fast;
+  const go = inp.speed === undefined ? inp.go : clamp(inp.speed / top, -1, 1);
   let along = -G * s.slope * n;
   let right = -G * s.tilt * n;
   if (s.rope) {
@@ -239,7 +249,7 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
     const ua = (dx * sn + dy * c) / d;
     const ub = (dx * c - dy * sn) / d;
     // Le treuil tire de lui-même juste ce qu'il faut pour porter la machine, et l'aide à monter.
-    const hold = -(along * ua + right * ub) + (inp.go * ua > 0 ? 1.1 : 0.1);
+    const hold = -(along * ua + right * ub) + (go * ua > 0 ? 1.1 : 0.1);
     const pull = clamp(hold, 0.12, MACHINE.rope.pull / MACHINE.mass);
     s.rope.pull = pull * MACHINE.mass;
     along += pull * ua;
@@ -249,15 +259,14 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
   // Ce que les chenilles peuvent encore donner dans l'axe, une fois la machine tenue en travers.
   const sideways = Math.min(Math.abs(right), grip);
   const hold = Math.sqrt(Math.max(0, grip * grip - sideways * sideways));
-  const push = (s.load * SNOW_MASS * G) / MACHINE.mass;
+  const push = ((s.load * SNOW_MASS * G) / MACHINE.mass) * (s.easy ? EASY.weight : 1);
   // Gavée, la lame s'accroche à la neige : il faut pousser plus fort.
   const gorge = Math.max(0, now.bite);
   const drag = ROLL + (s.tilling ? TILL : 0) + (s.speed > 0 ? push * SNOW_DRAG * (1 + 0.35 * gorge) + (pushing(s) ? 0.35 * gorge : 0) : 0) + 0.02 * s.speed * s.speed;
   // De travers, la neige qui file d'un côté repousse la machine de l'autre.
   if (s.speed > 0.1) right -= push * 0.3 * Math.sin(now.angle);
   if (s.speed > 0) along -= push * s.slope;
-  const top = s.rope ? MACHINE.winch : inp.go < 0 ? MACHINE.back : MACHINE.fast;
-  const want = inp.go * top;
+  const want = go * top;
   const wish = clamp((want - s.speed) / 0.35, -3.2, 1.7);
   const against = Math.abs(s.speed) > 0.05 ? Math.sign(s.speed) * drag : 0;
   let force = wish - along + against;
@@ -269,14 +278,14 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
   const before = s.speed;
   s.speed += acc * dt;
   // À l'arrêt, la machine reste où elle est tant que ses chenilles la tiennent.
-  if (!inp.go && Math.abs(along) <= hold && before * s.speed <= 0) s.speed = 0;
+  if (!go && Math.abs(along) <= hold && before * s.speed <= 0) s.speed = 0;
   // En travers : elle ne glisse que si la pente est plus forte que ses crampons.
   const over = Math.abs(right) - grip * 0.92;
   if (over > 0) s.side += Math.sign(right) * over * dt;
   else s.side -= clamp(s.side, -4 * dt, 4 * dt);
   s.side = clamp(s.side, -5, 5);
   s.speed = clamp(s.speed, -9, 9);
-  s.slipping = Math.abs(along) > hold + 0.02 || over > 0.02 || (inp.go !== 0 && inp.go * s.speed < 0.3 && hold < drag + 0.05 - inp.go * along);
+  s.slipping = Math.abs(along) > hold + 0.02 || over > 0.02 || (go !== 0 && go * s.speed < 0.3 && hold < drag + 0.05 - go * along);
 
   // Pivoter : sur place, une chenille avance et l'autre recule.
   const rate = 0.72 - 0.4 * Math.min(1, Math.abs(s.speed) / MACHINE.fast);
@@ -310,6 +319,29 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
   s.tilt = p.right / g.relief;
 }
 
+/**
+ * Mode simple, plus facile qu'en vrai : les chenilles tiennent mieux (on se passe du treuil presque
+ * partout), la neige poussée pèse moins, la lame en garde davantage et la tasse (`pack` : la part de
+ * volume qui reste). `keep` : l'épaisseur laissée, lame vide, et lame pleine (m).
+ */
+const EASY = { grip: 1.7, weight: 0.4, holds: 2.2, pack: 0.45, keep: [0.12, 0.36] };
+/** Un tas est étalé sous cette épaisseur de neige (m) ; le mode simple est moins exigeant. */
+export const flatUnder = (s: Groomer): number => (s.easy ? 0.65 : SPREAD);
+
+/**
+ * Mode simple : la machine s'occupe de la lame et de la fraise. `on` : on dame ; sinon on roule, tout
+ * relevé. Plus la lame est chargée, plus elle laisse une couche épaisse : le tas s'étale tout seul.
+ */
+export function assist(s: Groomer, on: boolean): void {
+  s.easy = true;
+  s.set = { angle: 0, bite: 0, left: 0.7, right: 0.7 };
+  s.flaps = true;
+  s.tiller = on;
+  s.working = on && s.speed > -0.1;
+  const full = clamp((s.load / holdsOf(s.now, s.easy) - 0.35) / 0.55, 0, 1);
+  s.keep = EASY.keep[0] + (EASY.keep[1] - EASY.keep[0]) * full;
+}
+
 /** La lame est assez basse pour pousser la neige. */
 export const pushing = (s: Groomer): boolean => s.working && s.blade < BLADE.high + 0.02;
 
@@ -319,7 +351,7 @@ const BITE = 0.25;
 /** Demi-largeur de la lame d'un côté (m) : ouverte, l'oreille l'élargit. */
 export const reachOf = (ear: number): number => PANEL.mid + PANEL.ear * Math.cos(ear * PANEL.fold);
 /** Ce que la lame peut garder devant elle (m³) : plus avec les oreilles refermées, ou penchée en arrière. */
-export const holdsOf = (b: BladeSet): number => MACHINE.blade.holds * (0.8 + 0.25 * (b.left + b.right)) * (1 + 0.15 * Math.max(0, -b.bite));
+export const holdsOf = (b: BladeSet, easy = false): number => MACHINE.blade.holds * (easy ? EASY.holds : 1) * (0.8 + 0.25 * (b.left + b.right)) * (1 + 0.15 * Math.max(0, -b.bite));
 /** Hauteur du couteau au-dessus de la piste (m) : négative, il creuse. */
 export const edgeOf = (s: Groomer): number => s.blade - DIG * Math.max(0, s.now.bite) + GLIDE * Math.max(0, -s.now.bite);
 
@@ -388,9 +420,10 @@ export function work(s: Groomer, pack: SnowPack, map: GroomMap): Work {
       const b = s.now;
       // Penchée en arrière, elle ne prend qu'un peu de neige à chaque coup, et passe sur le reste.
       s.load = pack.cut(p, edgeOf(at), s.load, b.bite < 0 ? 0.45 + 0.37 * b.bite : Infinity);
+      if (s.easy && s.load > had) s.load = had + (s.load - had) * EASY.pack;
       out.pushed += Math.abs(s.load - had);
       // Ce qui s'échappe sur les côtés : en cordon du côté de l'orientation ; trop pleine, elle déborde.
-      const extra = Math.max(0, s.load - holdsOf(b));
+      const extra = Math.max(0, s.load - holdsOf(b, s.easy));
       const lean = Math.sin(b.angle) / Math.sin(ANGLE);
       let gone = 0;
       for (const k of [-1, 1]) {
@@ -536,5 +569,5 @@ export function hook(s: Groomer, a: Anchor): boolean {
 /** Les chenilles suffisent-elles à tenir ici sans câble ? */
 export function holds(s: Groomer, g: GroomGround): boolean {
   const n = 1 / Math.hypot(1, s.slope, s.tilt);
-  return Math.hypot(s.slope, s.tilt) * n * G < GRIP[g.surface(s.x, s.y)] * G * n * 0.92;
+  return Math.hypot(s.slope, s.tilt) * n * G < gripOf(s, g) * G * n * 0.92;
 }
