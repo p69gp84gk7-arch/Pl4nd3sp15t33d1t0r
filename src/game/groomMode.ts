@@ -8,12 +8,14 @@
 import * as THREE from 'three';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
-import { BLADE_KEYS, BladePanel, bladeText, STRAIGHT_KEY, type BladeKey } from './bladePanel';
+import { BLADE_KEYS, BladePanel, bladeText, PAD_BLADE, STRAIGHT_KEY } from './bladePanel';
 import { touching, type Body, type Obstacles, type Push } from './bump';
 import type { SnowSpray } from './effects';
-import { anchorsOf, drive, EAR, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
+import { anchorName, anchorsOf, drive, EAR, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
 import { GroomerModel } from './groomerModel';
+import { GROOM_KEYS, GROOM_TAPS } from './keys';
 import { Labels, type Label } from './labels';
+import type { Beams } from './night';
 import { painted } from './liftModels';
 import { PackMesh, refreshWork, workTexture } from './packMesh';
 import { local, moduleSnow, placed, setModules, type Box, type Kick, type Park, type ParkGround, type ParkModule } from './park';
@@ -59,19 +61,16 @@ const PARK_CAM = { label: '', back: 15, up: 17 };
 /** Les tas et les creux sont posés pour de vrai quand la machine en approche (m). */
 const LAY = 260;
 /** Rayon des ronds qui font le tour de la machine, et leur place le long d'elle (m). */
-const BODY: Body = { round: 1.95, rounds: [3.1, 1, -1, -2.9], brush: 0.3 };
+const SIDE = 0.4;
+const ends = (along: number, half: number) => [-1, 1].map((k) => [along, k * (half - SIDE), SIDE] as const);
+/** La machine ; les bouts de la lame et de la fraise dépassent, et n'accrochent que ce qui est en dur. */
+const BODY: Body = { round: 1.95, rounds: [3.1, 1, -1, -2.9], brush: 0.3, sides: [...ends(4.4, MACHINE.blade.half), ...ends(-3.9, MACHINE.tiller.half)] };
+/** Un flap déplié, du côté `k` : le petit rond qui dit s'il touche quelque chose. */
+const FLAP: Body[] = [-1, 1].map((k) => ({ round: 0, rounds: [], brush: 0, sides: [[-3.9, k * (MACHINE.tiller.half + 0.35), 0.35]] }));
+/** Vitesse (m/s) à partir de laquelle la dameuse renverse un canon. */
+const KNOCK = 0.5;
 
-const KEYS = {
-  left: ['ArrowLeft', 'KeyA', 'KeyQ'],
-  right: ['ArrowRight', 'KeyD'],
-  go: ['ArrowUp', 'KeyW', 'KeyZ'],
-  back: ['ArrowDown', 'KeyS'],
-  // La lame : les lettres écrites sur le panneau (bladePanel.ts).
-  ...(Object.fromEntries(Object.entries(BLADE_KEYS).map(([k, c]) => [k, [`Key${c}`]])) as Record<BladeKey, string[]>),
-  up: [`Key${BLADE_KEYS.up}`, 'PageUp'],
-  down: [`Key${BLADE_KEYS.down}`, 'PageDown'],
-};
-type Hold = keyof typeof KEYS;
+type Hold = keyof typeof GROOM_KEYS;
 
 /** Une nuit de damage : tout ce qui a été fait à la neige. */
 interface Night {
@@ -140,6 +139,8 @@ export class GroomMode {
   private build?: Build;
 
   // Caméra : un doigt (ou la souris) la fait tourner autour de la machine.
+  /** Part du recul de la caméra laissée libre par les murs des gares (1 : tout). */
+  private free = 1;
   private camPos = new THREE.Vector3();
   private camHeading = 0;
   private look = { yaw: 0, lift: 0, held: false, rest: 0 };
@@ -154,6 +155,7 @@ export class GroomMode {
     },
     (key, on) => (this.held[key] = on),
     () => this.straighten(),
+    () => this.toggleFlaps(),
   );
   private gauge = el('i');
   private hint = el('div', { class: 'groom-hint', hidden: '' });
@@ -166,6 +168,8 @@ export class GroomMode {
   readonly pads = el('div', { class: 'game-pads groom-pads' });
   /** Ce qui est damé, sur le petit plan. */
   private mapLayer?: HTMLCanvasElement;
+  /** La touche écrite sur le bouton Lame : celle du pavé, ou Espace. */
+  private bladeKey = 'Espace';
 
   constructor(private host: GroomHost) {
     const tool = (key: string, glyph: IconName, label: string, run: () => void) => {
@@ -180,7 +184,7 @@ export class GroomMode {
       return { b, sub };
     };
     this.buttons = {
-      blade: tool('Espace', 'shovel', 'Lame', () => this.toggleBlade()),
+      blade: tool(this.bladeKey, 'shovel', 'Lame', () => this.toggleBlade()),
       set: tool('G', 'sliders', 'Réglages', () => this.toggleSet()),
       tiller: tool('F', 'fan', 'Fraise', () => this.toggleTiller()),
       rope: tool('T', 'cable', 'Treuil', () => this.toggleRope()),
@@ -194,6 +198,13 @@ export class GroomMode {
   }
 
   // ---------- Début et fin ----------
+
+  /** L'éclairage de la machine : rien le jour ; la nuit, plus ou moins de projecteurs selon l'appareil. */
+  private beams: [0 | Beams, boolean] = [0, false];
+  light(beams: 0 | Beams, shadows: boolean): void {
+    this.beams = [beams, shadows];
+    this.model?.lights.set(beams, shadows);
+  }
 
   /** Le domaine vient d'être (re)préparé : la nuit en cours continue si les pistes n'ont pas changé. */
   setWorld(w: World): void {
@@ -250,6 +261,7 @@ export class GroomMode {
     }
     if (!this.model) {
       this.model = new GroomerModel();
+      this.model.lights.set(...this.beams);
       reflect(this.model.root, host.env());
     }
     this.tex = workTexture(n.map);
@@ -330,7 +342,7 @@ export class GroomMode {
   private place(x: number, y: number, heading: number): void {
     const had = this.s;
     this.layAround(x, y);
-    this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller, set: had.set, now: had.now });
+    this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller, flaps: had.flaps, set: had.set, now: had.now });
     this.camHeading = heading;
     this.look = { yaw: 0, lift: 0, held: false, rest: 0 };
     this.model?.update(this.s, 0);
@@ -397,6 +409,8 @@ export class GroomMode {
 
   /** Un obstacle arrête la machine, ou la fait glisser le long. */
   private bump(s: Groomer): void {
+    // Un flap qui touche un pylône ou un mur se replie tout seul.
+    if (s.flaps && s.tiller) for (const i of [0, 1] as const) s.pinched[i] = !!touching(this.w!, this.host, FLAP[i], s, s.pinched[i] ? 0.25 : 0);
     const t = this.touching(s);
     if (!t) return;
     const l = Math.hypot(t.dx, t.dy) || 1;
@@ -406,6 +420,13 @@ export class GroomMode {
     const into = -(Math.sin(s.heading) * t.dx + Math.cos(s.heading) * t.dy) / l;
     if (into * s.speed <= 0) return;
     const hit = Math.abs(s.speed) * Math.abs(into);
+    const gun = t.gun === undefined ? undefined : this.w!.cannons[t.gun];
+    if (gun && hit > KNOCK && gun.down === undefined) {
+      // Il tombe du côté opposé à la machine.
+      this.host.knock(t.gun!, Math.atan2(-t.dx, -t.dy));
+      this.warned = this.clock;
+      this.host.toast(`Canon ${gun.num !== undefined ? `n° ${gun.num} ` : ''}renversé, et cassé ! Au nivoculteur de le relever.`);
+    }
     s.speed *= 1 - Math.min(1, Math.abs(into) * 1.2);
     s.blocked = true;
     if (hit > 0.7) this.warn(BUMPS[t.what] ?? 'Obstacle !');
@@ -429,31 +450,33 @@ export class GroomMode {
 
   /** Une touche du clavier ; renvoie `true` si elle sert à la dameuse. */
   key(e: KeyboardEvent, down: boolean): boolean {
-    const known = Object.values(KEYS).some((k) => k.includes(e.code));
+    const known = Object.values(GROOM_KEYS).some((k) => k.includes(e.code));
+    // L'écran montre les touches dont on se sert : le pavé, ou les lettres.
+    if (e.code.startsWith('Numpad')) this.bladePanel.keypad = true;
+    else if (LETTERS.has(e.code)) this.bladePanel.keypad = false;
     if (known) {
       if (down) this.keys.add(e.code);
       else this.keys.delete(e.code);
       return true;
     }
     if (!down) return e.code === 'Space';
-    const one: Record<string, () => void> = {
-      Space: () => this.toggleBlade(),
-      KeyG: () => this.toggleSet(),
-      [`Key${STRAIGHT_KEY}`]: () => this.straighten(),
-      KeyF: () => this.toggleTiller(),
-      KeyT: () => this.toggleRope(),
-      KeyV: () => this.toggleRadar(),
-      KeyP: () => this.toggleTools(),
-      Enter: () => this.confirm(),
-      Digit1: () => this.panelAct(0),
-      Digit2: () => this.panelAct(1),
-      Digit3: () => this.panelAct(2),
-      Digit4: () => this.panelAct(3),
-      Digit5: () => this.panelAct(4),
+    const does = {
+      blade: () => this.toggleBlade(),
+      straight: () => this.straighten(),
+      flaps: () => this.toggleFlaps(),
+      set: () => this.toggleSet(),
+      tiller: () => this.toggleTiller(),
+      rope: () => this.toggleRope(),
+      radar: () => this.toggleRadar(),
+      park: () => this.toggleTools(),
+      confirm: () => this.confirm(),
     };
-    const run = one[e.code];
-    if (!run) return false;
-    if (!e.repeat) run();
+    const digit = /^Digit([1-5])$/.exec(e.code);
+    const tap = (GROOM_TAPS as Record<string, keyof typeof does | undefined>)[e.code];
+    if (!digit && !tap) return false;
+    if (e.repeat) return true;
+    if (digit) this.panelAct(Number(digit[1]) - 1);
+    else does[tap!]();
     return true;
   }
 
@@ -479,7 +502,7 @@ export class GroomMode {
   }
 
   private on(k: Hold): boolean {
-    return !!this.held[k] || KEYS[k].some((c) => this.keys.has(c));
+    return !!this.held[k] || GROOM_KEYS[k].some((c) => this.keys.has(c));
   }
 
   private padWas: Record<number, boolean> = {};
@@ -558,6 +581,14 @@ export class GroomMode {
     this.s.tiller = !this.s.tiller;
   }
 
+  /** Les flaps : deux volets qui prolongent la fraise et effacent le cordon qu'elle laisse. */
+  private toggleFlaps(): void {
+    const s = this.s;
+    if (!s) return;
+    s.flaps = !s.flaps;
+    this.host.toast(s.flaps ? (s.tiller ? 'Flaps sortis : le passage de fraise est plus large, sans cordon.' : 'Flaps prêts : ils sortiront avec la fraise.') : 'Flaps repliés.');
+  }
+
   toggleRadar(): void {
     this.radar = !this.radar;
     this.far = [Infinity, Infinity];
@@ -576,7 +607,7 @@ export class GroomMode {
     const near = nearestAnchor(this.anchors, s.x, s.y);
     if (!near || near.d > MACHINE.rope.reach) return this.host.toast(near && near.d < 1500 ? `L’ancrage le plus proche est à ${Math.round(near.d)} m : approchez-vous à moins de ${MACHINE.rope.reach} m.` : 'Pas d’ancrage par ici.');
     if (!hook(s, near.a)) return this.host.toast('Arrêtez la machine pour accrocher le treuil.');
-    this.host.toast(`Treuil accroché${near.a.name ? ` en haut de ${near.a.name}` : ''} : ${MACHINE.rope.length} m de câble.`);
+    this.host.toast(`Treuil accroché${near.a.num ? ` : ${anchorName(near.a).toLowerCase()}` : ''}${near.a.name ? ` (${near.a.name})` : ''}, ${MACHINE.rope.length} m de câble.`);
   }
 
   private buildPads(): void {
@@ -981,7 +1012,10 @@ export class GroomMode {
     const house = buildingAt(this.w!, this.camPos.x, -this.camPos.z);
     const floor = this.ground.height(this.camPos.x, -this.camPos.z) + (house ? house.height + 3 : 1.3);
     if (this.camPos.y < floor) this.camPos.y = floor;
-    camera.position.copy(this.camPos);
+    // Un mur de gare entre la machine et la caméra : elle passe devant.
+    const free = this.host.solids().sight(s.x, s.y, s.z + 2, this.camPos.x, -this.camPos.z, this.camPos.y);
+    this.free = snap ? free : this.free + (free - this.free) * (1 - Math.exp(-dt * (free < this.free ? 14 : 3)));
+    camera.position.set(s.x, s.z + 2, -s.y).lerp(this.camPos, this.free);
     const f = id === 'side' ? 0.6 : (high ? 8 : 3) * Math.cos(l.yaw);
     camera.lookAt(s.x + Math.sin(this.camHeading) * f, s.z + (id === 'side' ? 1 : 0.1) - (upright ? 3.2 : 0) + Math.sin(s.pitch) * f, -(s.y + Math.cos(this.camHeading) * f));
   }
@@ -1008,7 +1042,11 @@ export class GroomMode {
       }
       if (!s.rope) {
         const near = nearestAnchor(this.anchors, s.x, s.y);
-        if (near && near.d < 90 && near.d > 13) add(near.a.x, near.a.y, 3.1, 'anchor', 'Ancrage du treuil', `${Math.round(near.d)} m`);
+        for (const a of this.anchors) {
+          const d = Math.hypot(a.x - s.x, a.y - s.y);
+          // Le plus proche dit à quelle distance il est ; les autres, seulement leur numéro.
+          if (d < 90 && d > 13 && (a === near?.a || a.num)) add(a.x, a.y, 3.1, 'anchor', anchorName(a), a === near?.a ? `${Math.round(d)} m${a.note ? ` · ${a.note.slice(0, 24).toLowerCase()}` : ''}` : '');
+        }
       }
       const b = this.build;
       if (b) {
@@ -1055,8 +1093,15 @@ export class GroomMode {
     const full = s.load / holdsOf(s.now);
     this.gauge.style.width = `${Math.min(100, full * 100).toFixed(0)}%`;
     set(turn, this.bladePanel.open, bladeText(s.set));
+    const key0 = this.bladePanel.keypad ? PAD_BLADE : 'Espace';
+    if (this.bladeKey !== key0) {
+      this.bladeKey = key0;
+      blade.b.querySelector('kbd')!.textContent = key0;
+      blade.b.classList.toggle('long', key0.length > 1);
+    }
     this.bladePanel.update(s.set, s.now, full, s.keep, s.working);
     this.bladePanel.light((k) => this.on(k));
+    this.bladePanel.flaps(s.flaps, !s.flaps ? 'repliés' : !s.tiller ? 'attendent la fraise' : s.pinched.some(Boolean) ? 'obstacle' : 'sortis');
     set(tiller, s.tiller, s.tilling ? 'au travail' : s.tiller ? 'prête' : 'levée');
     const near = s.rope ? undefined : nearestAnchor(this.anchors, s.x, s.y);
     const close = !!near && near.d <= MACHINE.rope.reach;
@@ -1100,7 +1145,7 @@ export class GroomMode {
     if (this.park && !this.tools) return `${t ? 'Touchez Snowpark' : 'P'} : outils du snowpark (casser, former, déplacer).`;
     if (!s.working) {
       const [x, y] = spot(s, 9);
-      if (n.pack.depth(x, y) > 0.5) return `Un tas : baissez la lame (${t ? 'touchez Lame' : 'Espace'}).`;
+      if (n.pack.depth(x, y) > 0.5) return `Un tas : baissez la lame (${t ? 'touchez Lame' : this.bladePanel.keypad ? '0' : 'Espace'}).`;
     }
     return '';
   }
@@ -1154,11 +1199,17 @@ export class GroomMode {
   }
 }
 
+/** Les lettres qui règlent la lame : s'en servir les affiche à la place du pavé. */
+const LETTERS = new Set([...Object.values(BLADE_KEYS), STRAIGHT_KEY].map((c) => `Key${c}`));
+
 /** Couleur de ce qui est damé, sur le petit plan. */
 const DONE = 'rgba(0, 150, 110, 0.75)';
 
 const BUMPS: Record<string, string> = {
-  post: 'Attention : un canon, un pylône ou un panneau !',
+  post: 'Attention au panneau !',
+  gun: 'Attention au canon !',
+  pylon: 'Un pylône : contournez-le.',
+  lift: 'Attention à la gare !',
   tree: 'Un sapin : contournez-le.',
   house: 'Attention au bâtiment !',
   fence: 'Un filet : contournez-le.',

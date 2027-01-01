@@ -40,6 +40,8 @@ export interface GameSource {
   forests: Position[][][];
   /** Canons à neige (perches « snow_lance » ou canons ventilateurs « snow_cannon »), hauteur en m si connue. */
   cannons?: { coord: Position; kind: string; height?: number; name?: string }[];
+  /** Ancrages de treuil du plan : leur numéro (ou leur nom) et une remarque. */
+  anchors?: { coord: Position; name: string; note?: string }[];
   /** Bâtiments de l'Éditeur : contour et hauteur (m) si connue. */
   buildings?: { ring: Position[]; height?: number; kind?: string; name?: string }[];
   /** Filets de protection (« net ») et barrières à neige (« snow_fence ») de l'Éditeur. */
@@ -135,6 +137,8 @@ export interface Cannon {
   dir?: number;
   tilt?: number;
   heaps?: { x: number; y: number; dir: number; volume: number }[];
+  /** Renversé par une machine : de quel côté il est tombé (radians). Le nivoculteur le relève. */
+  down?: number;
 }
 
 export interface World {
@@ -158,6 +162,8 @@ export interface World {
   lifts: { name: string; kind: string; pts: [number, number][]; seats?: number }[];
   /** Canons à neige (m, repère local). */
   cannons: Cannon[];
+  /** Ancrages de treuil placés sur le plan (m, repère local). */
+  anchors: { x: number; y: number; num: string; note?: string }[];
   /** Bâtiments (contour en m, hauteur en m). */
   buildings: { ring: [number, number][]; height: number; kind?: string; name?: string }[];
   /** Filets de protection et barrières à neige (lignes en m, repère local). */
@@ -193,6 +199,7 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     pistes: [],
     lifts: [],
     cannons: [],
+    anchors: [],
     buildings: [],
     fences: [],
     signs: [],
@@ -428,6 +435,10 @@ export function paintWorld(w: World, src: GameSource): void {
     return [{ x, y, kind, height, key: twin > 1 ? `${id}#${twin}` : id, ...(num !== undefined ? { num } : {}) }];
   });
   const inside = ([x, y]: [number, number]) => x >= W && x <= E && y >= S && y <= N;
+  w.anchors = (src.anchors ?? []).flatMap((a) => {
+    const p = frame.toLocal(a.coord[0], a.coord[1]);
+    return inside(p) ? [{ x: p[0], y: p[1], num: a.name.trim(), ...(a.note ? { note: a.note } : {}) }] : [];
+  });
   w.fences = (src.fences ?? []).flatMap((f) => {
     const pts = local(f.line);
     return pts.length > 1 && pts.some(inside) ? [{ kind: f.kind, pts }] : [];

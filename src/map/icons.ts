@@ -223,7 +223,7 @@ export function registerIcons(map: MlMap, missing?: string): void {
     const id = `pattern-forest-${season}`;
     if (!map.hasImage(id)) map.addImage(id, drawForestPattern(season), { pixelRatio: 2 });
   }
-  for (const kind of ['snow_cannon', 'snow_lance', 'snow_plant', 'transformer'] as const) {
+  for (const kind of ['snow_cannon', 'snow_lance', 'snow_plant', 'transformer', 'winch_anchor'] as const) {
     const def = EQUIPMENT[kind];
     if (!map.hasImage(`equip-${kind}`)) map.addImage(`equip-${kind}`, drawPoiIcon(def.color, def.icon));
   }

@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cableAt, carriersAt, type LiftLine, type LiftModel } from './lifts';
 import { meshHeight } from './scene';
+import { layFoot, mergeFeet, Solids, type Block, type Foot } from './solids';
 import { heightAt, roomTaken, type World } from './world';
 
 const GALVA = '#a3abb3';
@@ -22,7 +23,8 @@ const GLASS = '#27384a';
 const STONE = '#a89a86';
 const SNOW = '#f4f7fb';
 
-type Part = [THREE.BufferGeometry, string];
+/** Une pièce et sa couleur ; `open` : elle s'écarte devant le skieur, elle n'arrête personne. */
+type Part = [geo: THREE.BufferGeometry, hex: string, open?: 'open'];
 
 /** Ajoute des couleurs par sommet à une géométrie (pour fusionner des pièces de couleurs différentes). */
 export function painted(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
@@ -193,13 +195,18 @@ export const SEAT_DROP = 2.2;
 
 const isDrag = (l: LiftLine) => l.type === 'tbar';
 
+/** Rayon du fût d'un pylône (m). */
+const shaftOf = (l: LiftLine): number => (isDrag(l) ? 0.13 : l.model === 'cabin10' || l.model === 'six' ? 0.42 : 0.3);
+/** Rayon de ce qu'on heurte au pied d'un pylône : le fût et son matelas (m). */
+export const pylonRadius = (l: LiftLine): number => (isDrag(l) ? 0.2 : shaftOf(l) + 0.24);
+
 /** Un pylône tubulaire : fût, matelas de protection, tête en treillis, balanciers de galets, passerelles. */
 function pylonParts(h: number, l: LiftLine): Part[] {
   const p: Part[] = [];
   const small = isDrag(l);
   const big = l.model === 'cabin10' || l.model === 'six';
   const side = l.side;
-  const r = small ? 0.13 : big ? 0.42 : 0.3;
+  const r = shaftOf(l);
   p.push([rod(r * 2.2, r * 2.4, 0.5, 0, 0.05, 0, 12), CONCRETE]);
   p.push([rod(r * (big ? 0.72 : 0.85), r * 1.15, h, 0, h / 2, 0, small ? 8 : 14), small ? DARK : GALVA]);
   // Matelas : rouge sur les télésièges, bois et rouge sur le débrayable.
@@ -342,7 +349,7 @@ function stationParts(l: LiftLine, top: boolean, cabin: -1 | 0 | 1 = 1): Part[] 
     for (const x of [-0.7, 0.7]) p.push([rod(0.2, 0.26, y - 0.6, x, (y - 0.6) / 2, z - 7, 10), GALVA]);
     // Quai de neige bordé, portillons, tapis d'embarquement et cabane.
     if (cabin) p.push(...rail(cabin * (h + 1.1), z - 4, z + 9));
-    if (!top) for (let i = 0; i < 7; i++) p.push([box(0.08, 1.05, 0.5, s - 1.75 + i * 0.58, 0.6, z + 6.5), '#d23b32']);
+    if (!top) for (let i = 0; i < 7; i++) p.push([box(0.08, 1.05, 0.5, s - 1.75 + i * 0.58, 0.6, z + 6.5), '#d23b32', 'open']);
     if (cabin) p.push(...hut(cabin * (h + 3.2), top ? 1 : 4, { size: 3.6 }));
     return p;
   }
@@ -376,6 +383,56 @@ function stationParts(l: LiftLine, top: boolean, cabin: -1 | 0 | 1 = 1): Part[] 
   if (cabin) p.push(...rail(cabin * (s + 2), 0, 9));
   if (cabin) p.push(...hut(cabin * (s + 4.2), top ? 0 : 3, { base: DARK_WOOD, wall: WOOD, size: 2.9 }));
   return p;
+}
+
+const headingAt = (l: LiftLine, i: number): number => {
+  const a = l.pts[Math.max(0, i - 1)];
+  const b = l.pts[Math.min(l.pts.length - 1, i + 1)];
+  return Math.atan2(b[0] - a[0], b[1] - a[1]);
+};
+
+/** Les gares d'une remontée : où elles sont posées, vers où elles regardent, et leurs pièces. */
+function stations(w: World, l: LiftLine): { x: number; y: number; z: number; heading: number; parts: Part[] }[] {
+  return (l.cut ? [true] : [false, true]).map((top) => {
+    const i = top ? l.pts.length - 1 : 0;
+    const [x, y] = l.pts[i];
+    // La gare regarde vers la ligne : en bas vers le haut, en haut vers le bas.
+    const h = headingAt(l, i) + (top ? Math.PI : 0);
+    // La cabane se met du côté libre ; s'il y a des bâtiments des deux côtés, c'est l'un d'eux qui sert.
+    const [ux, uy] = [Math.sin(h), Math.cos(h)];
+    const taken = (s: number) => roomTaken(w, x, y, ux, uy, s > 0 ? l.side + 1.5 : -l.side - 8, s > 0 ? l.side + 8 : -l.side - 1.5, -8, 3);
+    const cabin = !taken(1) ? 1 : !taken(-1) ? -1 : 0;
+    return { x, y, z: heightAt(w, x, y) - 0.2, heading: h, parts: stationParts(l, top, cabin) };
+  });
+}
+
+/** Une pièce arrête les gens si elle est à leur hauteur : ni sous la neige, ni au-dessus des têtes (m). */
+const KNEE = 0.55;
+const HEAD = 1.7;
+
+/** Ce qui est en dur dans les gares, d'après les pièces elles-mêmes : le dessin et les chocs vont ensemble. */
+export function liftSolids(w: World, lines: LiftLine[]): Solids {
+  const blocks: Block[] = [];
+  const halls: Block[] = [];
+  for (const l of lines) {
+    if (l.type === 'carpet') continue;
+    for (const s of stations(w, l)) {
+      const feet: Foot[] = [];
+      let roof = 0;
+      for (const [g, , open] of s.parts) {
+        g.computeBoundingBox();
+        const { min, max } = g.boundingBox!;
+        roof = Math.max(roof, max.y);
+        if (!open && min.y < HEAD && max.y > KNEE) feet.push({ x0: min.x, x1: max.x, z0: min.z, z1: max.z, low: min.y, top: max.y });
+        g.dispose();
+      }
+      const solid = mergeFeet(feet);
+      const lay = (f: Foot) => layFoot(f, s.x, s.y, s.z, s.heading);
+      blocks.push(...solid.map(lay));
+      if (solid.length) halls.push(lay(solid.reduce((a, f) => ({ x0: Math.min(a.x0, f.x0), x1: Math.max(a.x1, f.x1), z0: Math.min(a.z0, f.z0), z1: Math.max(a.z1, f.z1), low: a.low, top: roof }), { ...solid[0], top: roof })));
+    }
+  }
+  return new Solids(blocks, halls);
 }
 
 /** Les remontées fixes : câbles, pylônes, gares (et le tapis des tapis roulants). */
@@ -415,27 +472,13 @@ export function buildLifts(w: World, lines: LiftLine[], step: number): THREE.Gro
       });
       group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cable));
     }
-    const heading = (i: number) => {
-      const a = l.pts[Math.max(0, i - 1)];
-      const b = l.pts[Math.min(l.pts.length - 1, i + 1)];
-      return Math.atan2(b[0] - a[0], b[1] - a[1]);
-    };
+    const heading = (i: number) => headingAt(l, i);
     for (const i of l.pylons) {
       const [x, y, cz] = l.pts[i];
       const gz = heightAt(w, x, y);
       for (const [g, hex] of pylonParts(cz - gz, l)) parts.push(planted(w, step, g, x, y, gz, heading(i), hex));
     }
-    for (const top of l.cut ? [true] : [false, true]) {
-      const i = top ? l.pts.length - 1 : 0;
-      const [x, y] = l.pts[i];
-      // La gare regarde vers la ligne : en bas vers le haut, en haut vers le bas.
-      const h = heading(i) + (top ? Math.PI : 0);
-      // La cabane se met du côté libre ; s'il y a des bâtiments des deux côtés, c'est l'un d'eux qui sert.
-      const [ux, uy] = [Math.sin(h), Math.cos(h)];
-      const taken = (s: number) => roomTaken(w, x, y, ux, uy, s > 0 ? l.side + 1.5 : -l.side - 8, s > 0 ? l.side + 8 : -l.side - 1.5, -8, 3);
-      const cabin = !taken(1) ? 1 : !taken(-1) ? -1 : 0;
-      for (const [g, hex] of stationParts(l, top, cabin)) parts.push(planted(w, step, g, x, y, heightAt(w, x, y) - 0.2, h, hex));
-    }
+    for (const s of stations(w, l)) for (const [g, hex] of s.parts) parts.push(planted(w, step, g, s.x, s.y, s.z, s.heading, hex));
   }
   if (parts.length) {
     const mesh = new THREE.Mesh(mergeGeometries(parts)!, new THREE.MeshLambertMaterial({ vertexColors: true }));

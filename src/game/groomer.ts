@@ -8,7 +8,7 @@
  */
 import { G } from './physics';
 import { GROOMED, type GroomMap, type Patch, type SnowPack } from './snowpack';
-import { cellCenter, heightAt, PISTE, type World } from './world';
+import { cellCenter, cellIndex, heightAt, PISTE, type World } from './world';
 
 /** La machine : longueurs et largeurs (m), poids (kg), puissance (W), vitesses (m/s). */
 export const MACHINE = {
@@ -26,6 +26,8 @@ export const MACHINE = {
   blade: { at: 4.35, half: 2.3, holds: 14 },
   /** La fraise : du début à la fin de ce qu'elle travaille, derrière le milieu, et demi-largeur. */
   tiller: { from: -4.5, to: -3.3, half: 2.75 },
+  /** Un flap : le volet qui prolonge la fraise de chaque côté (largeur, m). */
+  flap: 0.6,
   /** Le treuil : traction la plus forte (N), câble utile (m), distance pour l'accrocher (m). */
   rope: { pull: 45e3, length: 1000, reach: 30 },
 } as const;
@@ -65,7 +67,7 @@ export const PANEL = { mid: 1.45, ear: 0.948, fold: 1.13 };
 const DIG = 0.14;
 const GLIDE = 0.07;
 /** Vitesse des vérins : orientation (rad/s), gavage et oreilles (course par seconde). */
-const RAM = { angle: 0.42, bite: 1.1, ear: 0.9 };
+const RAM = { angle: 0.42, bite: 1.1, ear: 0.9, flap: 1.4 };
 
 export interface Groomer {
   x: number;
@@ -91,6 +93,10 @@ export interface Groomer {
   /** Fraise demandée, et vraiment au travail (baissée et en marche avant). */
   tiller: boolean;
   tilling: boolean;
+  /** Flaps demandés ; où en est chacun (gauche, droite : 0 replié, 1 sorti) ; et ce qui les empêche de sortir. */
+  flaps: boolean;
+  flap: [number, number];
+  pinched: [boolean, boolean];
   /** Chemin parcouru (m) : fait tourner les chenilles et avancer les traces. */
   odo: number;
   /** Chemin parcouru depuis le dernier coup de lame et de fraise (m). */
@@ -154,6 +160,9 @@ export function startGroomer(x: number, y: number, heading: number, g: GroomGrou
     now: straight(),
     tiller: true,
     tilling: false,
+    flaps: true,
+    flap: [0, 0],
+    pinched: [false, false],
     odo: 0,
     step: 0,
     slipping: false,
@@ -212,6 +221,10 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
   if (inp.earLeft) set.left = clamp(set.left + inp.earLeft * RAM.ear * dt, 0, 1);
   if (inp.earRight) set.right = clamp(set.right + inp.earRight * RAM.ear * dt, 0, 1);
   for (const [k, v] of [['angle', RAM.angle], ['bite', RAM.bite], ['left', RAM.ear], ['right', RAM.ear]] as const) now[k] += clamp(set[k] - now[k], -v * dt, v * dt);
+
+  // Les flaps sortent avec la fraise, et se replient quand elle se lève ou qu'un obstacle les touche.
+  const out = s.flaps && s.tiller && s.speed > -0.05;
+  for (const i of [0, 1] as const) s.flap[i] = clamp(s.flap[i] + (out && !s.pinched[i] ? RAM.flap : -RAM.flap * 2) * dt, 0, 1);
 
   // Les forces, dans l'axe de la machine et vers sa droite, par kilo.
   const n = 1 / Math.hypot(1, s.slope, s.tilt);
@@ -331,7 +344,13 @@ function leak(b: BladeSet, k: number): number {
   const ear = k < 0 ? b.left : b.right;
   return 0.02 * Math.max(0, 1 - ear / EAR) + 0.24 * Math.max(0, k * Math.sin(b.angle)) * (1 - 0.95 * ear);
 }
-export const tillerPatch = (s: Groomer): Patch => ({ x: s.x, y: s.y, dir: s.heading, a0: MACHINE.tiller.from, a1: MACHINE.tiller.to, half: MACHINE.tiller.half });
+/** Ce que la fraise travaille, un peu plus large du côté où le flap est sorti. */
+export function tillerPatch(s: Groomer): Patch {
+  const { from, to, half } = MACHINE.tiller;
+  const [l, r] = s.flap.map((v) => (v > 0.85 ? MACHINE.flap : 0));
+  const [x, y] = spot(s, 0, (r - l) / 2);
+  return { x, y, dir: s.heading, a0: from, a1: to, half: half + (l + r) / 2 };
+}
 
 /** Le tas que la lame lâche devant elle. */
 export function dump(s: Groomer, pack: SnowPack): void {
@@ -394,7 +413,8 @@ export function work(s: Groomer, pack: SnowPack, map: GroomMap): Work {
     }
     if (dir > 0 && s.tilling) {
       const p = tillerPatch(at);
-      const [low, high] = pack.till(p, s.odo);
+      const wide = p.half / MACHINE.tiller.half;
+      const [low, high] = pack.till(p, s.odo, wide > 1 ? 0.9 / wide : 1);
       out.tilled += BITE;
       // Une bosse ou un creux sous la fraise : ce n'est pas encore plat.
       map.paint(p, high - low < 0.4 && low > -0.2 && high < 0.7);
@@ -415,18 +435,38 @@ export interface Anchor {
   z: number;
   /** La piste où il est. */
   name: string;
-  /** Surface raide qu'il dessert (m²). */
+  /** Surface raide qu'il dessert (m²) ; 0 pour un ancrage du plan. */
   serves: number;
+  /** Un ancrage du plan : son numéro, et la remarque notée avec lui. */
+  num?: string;
+  note?: string;
 }
 
 /** Une pente est « forte » à partir de là (vraie pente, m par m). */
 export const STEEP = 0.36;
 
+/** Son nom : « Ancrage 12 », ou « Ancrage du treuil » quand il n'a pas de numéro. */
+export const anchorName = (a: Anchor): string => (!a.num ? 'Ancrage du treuil' : /^\d/.test(a.num) ? `Ancrage ${a.num}` : a.num);
+
+/** La piste où se trouve un point, ou la plus proche à moins de 40 m. */
+function pisteNear(w: World, x: number, y: number): string {
+  for (let d = 0; d <= 40; d += 5)
+    for (let k = 0; k < (d ? 12 : 1); k++) {
+      const i = cellIndex(w, x + Math.sin((k * Math.PI) / 6) * d, y + Math.cos((k * Math.PI) / 6) * d);
+      if (i >= 0 && w.surf[i] === PISTE && w.piste[i]) return w.pistes[w.piste[i] - 1].name;
+    }
+  return '';
+}
+
+/** Les vrais ancrages, placés sur le plan dans l'Éditeur ; à défaut, ceux que le relief suggère. */
+export const anchorsOf = (w: World): Anchor[] =>
+  w.anchors.length ? w.anchors.map(({ x, y, num, note }) => ({ x, y, z: heightAt(w, x, y) + 0.9, name: pisteNear(w, x, y), serves: 0, ...(num ? { num } : {}), ...(note ? { note } : {}) })) : likelyAnchors(w);
+
 /**
- * Les ancrages : au-dessus de chaque passage raide d'une piste, là où la pente se calme. De chaque
+ * Sans ancrage sur le plan : au-dessus de chaque passage raide d'une piste, là où la pente se calme. De chaque
  * case trop raide, on remonte la pente jusqu'au replat ; les arrivées proches font un ancrage.
  */
-export function anchorsOf(w: World): Anchor[] {
+function likelyAnchors(w: World): Anchor[] {
   const { cols, rows, cell } = w;
   const e = Math.max(1, Math.round(8 / cell));
   const slope = (c: number, r: number): [number, number, number] => {

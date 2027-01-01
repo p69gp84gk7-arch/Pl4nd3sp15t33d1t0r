@@ -11,7 +11,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BLADE, MACHINE, PANEL, reachOf, type Groomer } from './groomer';
 import { painted } from './liftModels';
-import { bar, both, box, curved, decal, hose, merged, sheet, side, wheel, type FY, type Geo } from './parts';
+import { MachineLights } from './night';
+import { bar, both, box, curved, decal, glow, hose, merged, sheet, side, wheel, type FY, type Geo } from './parts';
 
 const RED = '#d8181f';
 const DEEP_RED = '#a81016';
@@ -401,6 +402,27 @@ function tiller(): Geo[] {
   return out;
 }
 
+/** L'axe d'un flap : au bout de la fraise (m, sur le côté et en hauteur). */
+const FLAP = { x: 2.8, y: 0.33 };
+
+/** Un flap de fraise (`s` : −1 à gauche, 1 à droite), dessiné depuis son axe : volet, peigne et vérin. */
+function flap(s: number): Geo[] {
+  const p = (g: Geo, hex: string) => painted(g, hex);
+  const w = MACHINE.flap;
+  const out: Geo[] = [
+    // Le volet descend de la charnière vers la neige, et suit la pente de la bavette.
+    p(sheet([new THREE.Vector3(0, 0.03, 3.12), new THREE.Vector3(s * w, -0.1, 3.2)], [new THREE.Vector3(0, 0.0, 3.75), new THREE.Vector3(s * w, -0.13, 3.75)]), RED),
+    p(sheet([new THREE.Vector3(0, 0.0, 3.75), new THREE.Vector3(s * w, -0.13, 3.75)], [new THREE.Vector3(0, -0.24, 4.3), new THREE.Vector3(s * w, -0.26, 4.3)]), DEEP_RED),
+    p(bar([0, 0.02, -3.1], [0, 0.0, -3.8], 0.035), STEEL),
+    p(bar([s * 0.02, 0.0, -3.14], [s * w, -0.12, -3.22], 0.025), BLACK),
+    p(box(0.035, 0.22, 1.12, s * w, -0.17, -3.74), ORANGE),
+    p(bar([s * 0.06, 0.1, -3.45], [s * 0.36, -0.02, -3.45], 0.03), STEEL),
+    p(box(0.1, 0.07, 0.14, s * 0.38, -0.03, -3.45), BLACK),
+  ];
+  for (let x = 0.05; x < w; x += 0.14) out.push(p(box(0.075, 0.025, 0.42, s * x, -0.285, -4.45, 0.06), RUBBER));
+  return out;
+}
+
 /** L'arbre de fraise et ses dents : il tourne vite quand elle travaille. */
 function shaft(): Geo[] {
   const parts: Geo[] = [painted(wheel(0.09, 5.4, 0, 0, 0, 14), STEEL)];
@@ -464,6 +486,7 @@ export class GroomerModel {
   private arms: THREE.Group;
   private tillerArm: THREE.Group;
   private shaft: THREE.Mesh;
+  private flaps: THREE.Mesh[] = [];
   private turret = new THREE.Group();
   private heap: THREE.Mesh;
   private cleats: THREE.InstancedMesh;
@@ -471,6 +494,8 @@ export class GroomerModel {
   private sprockets: THREE.InstancedMesh;
   private path = trackPath();
   private lamps: THREE.MeshBasicMaterial[] = [];
+  /** Les projecteurs, allumés la nuit. */
+  readonly lights = new MachineLights();
   private beacons: THREE.MeshBasicMaterial;
   private halo: THREE.Sprite[] = [];
   private aim = 0;
@@ -538,10 +563,16 @@ export class GroomerModel {
     // La fraise.
     this.shaft = merged(shaft(), dull);
     this.shaft.position.set(0, 0.26, 3.38);
-    this.tillerArm = hinged([merged(tiller(), dull), this.shaft], -2.35, 0.8);
+    for (const s of [-1, 1]) {
+      const f = merged(flap(s), dull);
+      f.position.set(s * FLAP.x, FLAP.y, 0);
+      this.flaps.push(f);
+    }
+    this.tillerArm = hinged([merged(tiller(), dull), this.shaft, ...this.flaps], -2.35, 0.8);
     this.root.add(this.tillerArm);
 
     // Les projecteurs et les gyrophares.
+    this.root.add(this.lights.root);
     const light = (geos: Geo[], hex: string) => {
       const m = new THREE.MeshBasicMaterial({ color: hex, toneMapped: false });
       this.lamps.push(m);
@@ -630,6 +661,8 @@ export class GroomerModel {
     // La fraise descend au sol, ou se relève.
     this.tillerArm.rotation.x += ((s.tilling || (s.tiller && Math.abs(s.speed) < 0.2) ? 0 : -0.26) - this.tillerArm.rotation.x) * Math.min(1, dt * 4);
     if (s.tilling) this.shaft.rotation.x -= dt * 22;
+    // Les flaps : à plat au travail, dressés contre la fraise une fois repliés.
+    this.flaps.forEach((f, i) => (f.rotation.z = (i ? 1 : -1) * 1.72 * (1 - s.flap[i] * s.flap[i] * (3 - 2 * s.flap[i]))));
 
     // La tourelle suit l'ancrage ; sans câble, la flèche revient au repos, vers l'avant.
     let want = 0;
@@ -642,6 +675,7 @@ export class GroomerModel {
     const beat = Math.max(0, Math.sin(this.clock * 7)) ** 3;
     this.beacons.color.setRGB(0.6 + beat * 0.9, 0.26 + beat * 0.35, 0.02);
     for (const h of this.halo) h.material.opacity = beat * 0.75;
+    this.lights.pulse(beat);
   }
 
   /** Vers où pointe la flèche (radians par rapport au nez) : pour savoir quand accrocher le câble. */
@@ -650,28 +684,11 @@ export class GroomerModel {
   }
 
   dispose(): void {
+    this.lights.clear();
     this.root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       o.geometry.dispose();
       (o.material as THREE.Material).dispose();
     });
   }
-}
-
-let halo: THREE.Texture | undefined;
-/** Un halo de lumière doux. */
-export function glow(): THREE.Texture {
-  if (halo) return halo;
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const x = c.getContext('2d');
-  if (x) {
-    const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.25, 'rgba(255,255,255,0.5)');
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    x.fillStyle = g;
-    x.fillRect(0, 0, 64, 64);
-  }
-  return (halo = new THREE.CanvasTexture(c));
 }

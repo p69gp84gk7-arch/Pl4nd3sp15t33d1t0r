@@ -39,12 +39,15 @@ export function slideAlong(s: Skier, nx: number, ny: number): number {
   return Math.max(0, into);
 }
 
+/** Un rond : sa place, son rayon, sa hauteur (m ; 2,5 sans autre précision), et le numéro du canon si c'en est un. */
+export type Round = [x: number, y: number, r: number, high?: number, gun?: number];
+
 /** Des ronds (troncs, pylônes…) rangés par cases, pour trouver vite celui qu'on touche. */
 export class RoundIndex {
-  private cells = new Map<string, [number, number, number][]>();
+  private cells = new Map<string, Round[]>();
 
   constructor(
-    list: Iterable<[x: number, y: number, r: number]>,
+    list: Iterable<Round>,
     private size = 12,
   ) {
     for (const o of list) {
@@ -55,17 +58,20 @@ export class RoundIndex {
     }
   }
 
-  /** Le rond touché par un corps de rayon `body` en (x, y), le plus enfoncé s'il y en a plusieurs. */
-  hit(x: number, y: number, body: number): [number, number, number] | undefined {
+  /**
+   * Le rond touché par un corps de rayon `body` en (x, y), le plus enfoncé s'il y en a plusieurs.
+   * `above` : à quelle hauteur il passe (m) ; un saut franchit un canon, pas un pylône.
+   */
+  hit(x: number, y: number, body: number, above = 0): Round | undefined {
     const c = Math.floor(x / this.size);
     const r = Math.floor(y / this.size);
-    let best: [number, number, number] | undefined;
+    let best: Round | undefined;
     let deep = 0;
     for (let i = c - 1; i <= c + 1; i++)
       for (let j = r - 1; j <= r + 1; j++)
         for (const o of this.cells.get(`${i},${j}`) ?? []) {
           const d = o[2] + body - Math.hypot(x - o[0], y - o[1]);
-          if (d > deep) {
+          if (d > deep && above <= (o[3] ?? 2.5)) {
             deep = d;
             best = o;
           }

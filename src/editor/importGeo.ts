@@ -321,6 +321,8 @@ function technicalTarget(item: ImportedItem): Target | null {
     if (/\bsdm\s*\d*\b|salle des machines|usine a neige|pompage/.test(n)) return { layer: 'equipment', kind: 'snow_plant' };
     // « T1 », « T2 »… : dans un fichier de neige de culture, ce sont les transformateurs.
     if (/transfo|poste de transformation|^t\s?\d{1,2}$/.test(n)) return { layer: 'equipment', kind: 'transformer' };
+    // Les points où la dameuse accroche son câble, souvent de simples numéros dans un dossier « Ancrages ».
+    if (/\bancrages?\b|\bancres?\b|\btreuil\b/.test(all)) return { layer: 'equipment', kind: 'winch_anchor' };
     if (/perche|lance|tour\b/.test(n) && /canon|neige|enneig/.test(all)) return { layer: 'equipment', kind: 'snow_lance' };
     if (/canon|enneig|nivoc/.test(all)) return { layer: 'equipment', kind: 'snow_cannon' };
     if (/transfo/.test(all)) return { layer: 'equipment', kind: 'transformer' };
@@ -398,6 +400,7 @@ export const IMPORT_CHOICES: Record<Shape, { value: string; label: string }[]> =
     { value: 'guess', label: 'Deviner (nom et dossiers : canons, restaurant, WC…)' },
     { value: 'equipment:snow_cannon', label: 'Canons à neige' },
     { value: 'equipment:snow_lance', label: 'Perches à neige' },
+    { value: 'equipment:winch_anchor', label: 'Ancrages de treuil (dameuses)' },
     { value: 'pois:info', label: 'Services (à préciser ensuite)' },
     { value: 'fun:other', label: 'Pastilles d’espaces ludiques' },
     { value: 'peaks:peak', label: 'Sommets' },
@@ -445,7 +448,7 @@ export function toPlanFeatures(items: ImportedItem[], choices: Record<Shape, str
     if (equipment && item.color && item.shape === 'line') props.color = item.color;
     const sector = item.folders?.[item.folders.length - 1];
     const note =
-      item.description ?? (equipment && item.shape === 'point' && sector && !/\.km[lz]$|^canons?$/i.test(sector) ? `Secteur : ${sector}` : undefined);
+      item.description ?? (equipment && item.shape === 'point' && sector && !/\.km[lz]$|^(canons?|ancrages?)$/i.test(sector) ? `Secteur : ${sector}` : undefined);
     if (note) props.note = note;
     out.push({ type: 'Feature', geometry: item.geometry, properties: props });
   }

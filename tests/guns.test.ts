@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeProject, parseProject } from '../src/editor/project';
-import { applyGuns, editsOf, growPile, headings, heapFor, heapMax, landing, MOST_HEAPS, parseGuns, pileOfHeap, pisteOf, throwOf, TILT, tiltOf, whyNotHere } from '../src/game/guns';
+import { applyGuns, editsOf, growPile, gunRounds, headings, heapFor, heapMax, landing, MOST_HEAPS, parseGuns, pileOfHeap, pisteOf, throwOf, TILT, tiltOf, whyNotHere } from '../src/game/guns';
 import { plantDoors } from '../src/game/plantRoom';
 import { layPile, pilesOf, SnowPack } from '../src/game/snowpack';
 import { emptyWorld, Frame, groomRelief, heightAt, paintWorld, setRelief, type GameSource, type World } from '../src/game/world';
@@ -109,6 +109,33 @@ describe('nivoculteur : ce qui a changé reste pour les autres modes', () => {
     applyGuns(other, edits);
     expect(other.cannons[0]).toMatchObject({ x: -84, y: 160 });
     expect(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, undefined, {})).not.toHaveProperty('guns');
+  });
+
+  it('renversé, il le reste dans tous les modes, jusqu’à ce qu’on le relève', () => {
+    const w = domain();
+    w.cannons[0].down = -Math.PI / 2;
+    const edits = editsOf(w);
+    expect(edits).toEqual({ A: { down: 270 } });
+    const again = domain();
+    applyGuns(again, parseGuns(JSON.parse(JSON.stringify(edits))));
+    expect(away(again.cannons[0].down!, -Math.PI / 2)).toBeLessThan(0.01);
+    expect(again.cannons[1].down).toBeUndefined();
+    applyGuns(again, {});
+    expect(again.cannons[0].down).toBeUndefined();
+  });
+
+  it('debout, on ne saute pas par-dessus ; couché, si, et il barre la neige là où il est tombé', () => {
+    const w = domain();
+    for (const [n, c] of w.cannons.entries()) {
+      const [up] = gunRounds(c, n);
+      expect(up.slice(0, 2)).toEqual([c.x, c.y]);
+      expect(up[3]).toBeGreaterThan(2.5);
+      const lying = gunRounds({ ...c, down: 0 }, n);
+      expect(lying.every((o) => o[3]! < 2 && o[4] === n)).toBe(true);
+    }
+    const head = gunRounds({ ...w.cannons[0], down: 0 }, 0).at(-1)!;
+    expect(head[0]).toBeCloseTo(w.cannons[0].x, 5);
+    expect(head[1]).toBeGreaterThan(w.cannons[0].y + 3);
   });
 
   it('un enregistrement abîmé est laissé de côté', () => {

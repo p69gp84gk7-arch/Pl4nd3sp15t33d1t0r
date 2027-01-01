@@ -316,8 +316,11 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - à la **manette** : stick gauche (ou croix) pour tourner, **A** pour sauter, gâchette
     droite pour accélérer, gâchette gauche pour freiner, **stick droit** (ou
     **X**, **LB / RB**) pour les figures en l'air, **B** pour changer de caméra, **Y** pour prendre une remontée, **Select** pour rembobiner, **Start** pour la pause.
-- **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, placer le départ sur la carte, choisir un autre départ, et
-  les réglages, gardés dans l'appareil :
+- **Les remontées sont en dur** : on ne traverse ni les pylônes, ni les murs des gares, à skis comme avec
+  les machines. En les frôlant, on glisse le long ; de face et vite, on tombe.
+- **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, placer le départ sur la carte, choisir un autre départ,
+  les **touches du clavier** du mode en cours (ski libre, damage, nivoculteur ; repliées sur tablette et
+  téléphone), et les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
     caméra en haut de l'écran) ;
   - **Taille du skieur** : petite (au départ), moyenne ou grande ;
@@ -325,7 +328,8 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - **Pentes** : réelles, un peu plus raides ou très raides ;
   - **Finesse du dessin** : légère, normale (par défaut sur tablette et téléphone) ou fine (par
     défaut sur ordinateur) ; à baisser si le jeu saccade ou si l'appareil chauffe ;
-  - **Petit plan des pistes** : affiché ou caché.
+  - **Petit plan des pistes** : affiché ou caché ;
+  - **Lumière** (en damage) : nuit ou jour.
 - Plus on va vite, plus l'angle de vue de la caméra s'ouvre.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
@@ -361,12 +365,15 @@ logo, dessinée d'après les cotes de la vraie machine : lame, fraise, chenilles
 Elle part **du haut du Baby** ; on peut aussi l'emmener en haut d'une autre remontée. Le carburant
 n'est pas compté.
 
+- **De nuit** : comme en vrai, on dame la nuit, aux projecteurs de la machine, avec les lampadaires de
+  la station au loin. Le menu pause remet le jour.
 - **Les tas des canons** : chaque canon au bord d'une piste a laissé un tas de neige (un ventilateur
   plus qu'une perche). La **lame** le pousse et l'étale ; pleine (14 m³), elle déborde en cordons sur
   les côtés. La neige n'est ni créée ni perdue. Le tas est « étalé » quand il en reste moins de 45 cm.
-- **La lame se règle comme la vraie**, tout au clavier : en bas de l'écran, chaque mouvement montre ses
-  deux touches, la lettre écrite dessus, et sa valeur ; la touche tenue s'allume. Le bouton **Réglages**
-  ajoute un dessin et un curseur par mouvement (au doigt, c'est lui qui règle la lame) :
+- **La lame se règle comme la vraie**, tout au **pavé numérique** : en bas de l'écran, chaque mouvement
+  montre ses deux touches et sa valeur ; la touche tenue s'allume. Sans pavé numérique, des lettres font
+  la même chose ; s'en servir les affiche à la place des chiffres. Le bouton **Réglages** ajoute un
+  dessin et un curseur par mouvement (au doigt, c'est lui qui règle la lame) :
   - **l'orientation**, jusqu'à 25° à gauche ou à droite : la neige file en cordon du côté choisi ;
   - **le gavage**, son angle d'attaque : penchée vers l'avant, elle mord et creuse jusqu'à 14 cm sous
     la hauteur réglée, mais demande plus de force ; vers l'arrière, elle glisse sur la neige, la prend
@@ -376,9 +383,16 @@ n'est pas compté.
 - **Les creux** : les skieurs ont creusé les pistes par endroits. La neige des tas sert à les combler.
 - **La fraise** : baissée, en marche avant, elle laisse la neige damée en fines rainures. Le haut de
   l'écran dit quelle part de la piste est faite, et le petit plan la colorie.
+- **Les flaps de fraise**, un volet de chaque côté, élargissent la trace. On les sort et on les replie ;
+  contre un pylône ou un mur, ils se replient seuls, puis ressortent.
 - **Le treuil** : sans lui, la machine patine au-delà de 50 % de pente environ, bien avant si la lame
   est pleine. Machine arrêtée à moins de 30 m d'un **poteau orange**, on accroche le câble (1 000 m) :
   elle tient, descend et remonte les pistes les plus raides.
+- **Les ancrages** sont ceux du plan, avec leur numéro : dans l'Éditeur, on les pose un par un
+  (« Ancrage de treuil ») ou on **importe** le fichier KMZ ou KML de la station, et le jeu les reprend.
+  Tant qu'il n'y en a aucun, le jeu en place en haut des passages raides.
+- **Les canons ne résistent pas** : touché par la machine, un canon tombe et casse. Il reste couché dans
+  tous les modes, jusqu'à ce que le **nivoculteur** le relève.
 - **Le radar** : la neige en trop en orange puis en rouge, les creux en bleu, le plat en blanc, avec
   une ligne tous les 25 cm. Des étiquettes donnent le volume de chaque tas et de chaque creux, la
   légende la hauteur juste devant la lame et ce qui reste à faire.
@@ -394,10 +408,11 @@ n'est pas compté.
   annule tout. Le damage des pistes, lui, dure jusqu'à la fermeture de la page, ou jusqu'à
   « Nouvelle nuit ».
 - **Commandes** :
-  - clavier et souris : flèches ou **ZQSD** pour conduire (elle pivote sur place), **Espace** pour la
-    lame, **U / J** (ou Page haut / bas, ou la molette) pour sa hauteur, **B / N** pour l'orienter,
-    **I / K** pour le gavage, **Y / H** pour ouvrir et fermer l'oreille gauche, **O / L** la droite,
-    **X** pour la remettre droite, **G** pour le panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
+  - clavier et souris : flèches ou **ZQSD** pour conduire (elle pivote sur place). La lame, au
+    pavé numérique : **0** pour la poser ou la lever, **8 / 2** pour sa hauteur, **4 / 6** pour l'orienter,
+    **+ / −** pour le gavage, **7 / 1** pour ouvrir et fermer l'oreille gauche, **9 / 3** la droite, **5**
+    pour la remettre droite, **.** pour les flaps ; ou, en lettres, **Espace**, **U / J** (ou Page haut /
+    bas, ou la molette), **B / N**, **I / K**, **Y / H**, **O / L**, **X** et **E**. Puis **G** pour le panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
     **Entrée** pour poser. La souris tenue sur l'image tourne la vue ; **C** change de caméra
     (cabine comprise), **R** ramène au départ ;
   - tablette et téléphone : **Gauche / Droite** à gauche, **Avancer / Reculer** et **Lame + / −** à
@@ -423,6 +438,9 @@ le domaine, le plus vite possible.
   - **Pro** : l'alarme ne dit pas tout. On **regarde** les signes (buses, filtre, coffret, turbine…),
     puis on **choisit la réparation** ; une erreur fait perdre du temps. Certaines pannes se
     **réarment depuis l'ordinateur**, sans se déplacer.
+- **Les canons renversés** : une dameuse ou la motoneige qui touche un canon le couche et le casse. C'est
+  une mission : on va jusqu'à lui, on le **relève** (bouton ou touche **E** tenus ; lâché trop tôt, il
+  retombe), puis on répare ce que la chute a cassé. Ceux qu'on a renversés en damage attendent là.
 - **Les canons** : ceux du plan, en perches (**Rubis**) ou en ventilateurs (**TR8**), dessinés d'après
   les vrais, sans logo. Arrêté tout près, on peut :
   - l'**allumer** ou l'**arrêter** : la neige sort vraiment, et le tas grossit à vue d'œil ;
@@ -1050,6 +1068,8 @@ chacun, où le ranger. Par défaut, l'application **devine** :
 - une ligne nommée « Télésiège… », « Téléski… », « Télécabine… » devient une remontée ;
 - « Sentier… », « Chemin… » devient un chemin ;
 - un point nommé « Restaurant… », « Parking… », « WC… » devient le service correspondant ;
+- un point nommé « Ancrage… » ou « Treuil… », ou un simple numéro dans un dossier « Ancrages », devient un
+  **ancrage de treuil** (pour les dameuses, et le damage du jeu) ;
 - une zone nommée « Forêt… » devient de la forêt ;
 - **zones de pistes de Google Earth** (les vraies bordures des pistes) : une zone remplie
   d'une couleur vive **verte, bleue, rouge ou noire** devient une piste en zone de cette
@@ -1254,6 +1274,8 @@ src/
     progress.ts      pistes découvertes, défis chronométrés, médailles, figures, exploits
     terrainLoad.ts   relief et hauteur des arbres de l'IGN sur la grille du jeu
     collide.ts       les chocs : glisser le long ou tomber
+    bump.ts          ce que touchent les machines : canons, pylônes, sapins, murs
+    solids.ts        les murs des gares, qu'on ne traverse pas
     scene.ts         le décor 3D (relief, pistes, jalons, canons)
     snow.ts          la matière de la neige (damée, poudreuse, rocher)
     effects.ts       neige soulevée et traces des skis
@@ -1275,6 +1297,8 @@ src/
     groomerModel.ts  la dameuse en 3D
     bladePanel.ts    le panneau de réglage de la lame (dessin et curseurs)
     packMesh.ts      le dessin de la neige travaillée
+    night.ts         la nuit du damage : projecteurs de la machine, lampadaires
+    keys.ts          les touches de chaque mode, et leur liste dans le menu pause
     groomMode.ts     le mode damage : commandes, radar, outils du snowpark, caméra
     guns.ts          les canons : place, orientation, tas, et leur enregistrement
     gunModels.ts     les canons en 3D (perche, ventilateur, remorque)

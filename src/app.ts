@@ -1280,6 +1280,13 @@ function gameSource(): GameSource | undefined {
       const label = ref !== undefined && ref !== '' ? String(ref) : typeof name === 'string' ? name : undefined;
       return [{ coord: f.geometry.coordinates, kind, height: typeof height === 'number' ? height : undefined, name: label }];
     }),
+    // Les ancrages de treuil : là où la dameuse accroche son câble.
+    anchors: fc.features.flatMap((f) => {
+      const { layer, kind, name, ref, note } = f.properties;
+      if (layer !== 'equipment' || kind !== 'winch_anchor' || f.geometry.type !== 'Point') return [];
+      const label = ref !== undefined && ref !== '' ? String(ref) : typeof name === 'string' ? name : '';
+      return [{ coord: f.geometry.coordinates, name: label, ...(typeof note === 'string' && note ? { note } : {}) }];
+    }),
     // Les filets de protection et les barrières à neige dessinés sur le plan.
     fences: fc.features.flatMap((f) => {
       const { layer, kind } = f.properties;
