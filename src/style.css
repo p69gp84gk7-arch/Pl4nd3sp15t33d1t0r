@@ -5744,6 +5744,171 @@ body.mode-game #map {
   text-align: center;
   white-space: nowrap;
 }
+.game-keys-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 14px 12px;
+  padding: 9px 13px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.game-set .game-keys-btn {
+  margin: 0;
+}
+/* La fenêtre où l'on choisit ses touches. */
+.game-touches {
+  width: min(660px, 100%);
+}
+.game-touches .hint {
+  margin: 0;
+}
+.keys-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 8px;
+}
+.keys-tabs button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.keys-tabs button[aria-selected='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.keys-tabs button.lost::after {
+  content: '';
+  position: absolute;
+  top: -3px;
+  right: 2px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #e2571c;
+}
+.keys-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.3;
+}
+.keys-row.lost > span:first-child {
+  color: #b04a00;
+  font-weight: 600;
+}
+.keys-row .game-seg {
+  flex: none;
+  margin: 0;
+}
+.keys-row .game-seg button {
+  padding: 8px 13px;
+}
+.keys-slots {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 68%;
+}
+.keys-slots button {
+  min-width: 46px;
+  min-height: 38px;
+  padding: 5px 10px 6px;
+  border: 1px solid #aab6c6;
+  border-bottom-width: 3px;
+  border-radius: 7px;
+  background: #fff;
+  color: #14213a;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.keys-slots button:hover {
+  border-color: var(--accent);
+}
+.keys-slots button.none {
+  border: 1px dashed #aab6c6;
+  color: var(--muted);
+  font-weight: 500;
+}
+.keys-slots button.wait {
+  border-color: #c8521b;
+  background: #fff1e6;
+  color: #9a3d0c;
+}
+.game-touches .keys-rows + .hint {
+  margin: 10px 0 0;
+}
+.keys-foot {
+  position: sticky;
+  bottom: -16px;
+  margin: 14px -18px -16px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+.keys-foot .game-actions {
+  margin: 0;
+}
+.keys-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+  line-height: 1.35;
+}
+.keys-note:empty {
+  display: none;
+}
+.keys-note.bad {
+  color: #a8410d;
+}
+.keys-note button {
+  flex: none;
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (max-width: 560px) {
+  /* Le nom au-dessus de ses touches. */
+  .keys-row {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  .keys-slots {
+    max-width: 100%;
+  }
+}
 .game-settings .game-seg {
   display: inline-flex;
   flex-wrap: wrap;
@@ -6326,6 +6491,13 @@ body.mode-game #map {
   position: absolute;
   top: 4px;
   left: 5px;
+}
+.game kbd:empty {
+  display: none;
+}
+.groom-key kbd.long {
+  padding-inline: 4px;
+  font-size: 11px;
 }
 /* « Espace » est un long mot : le dessin lui laisse la place. */
 @media (min-width: 761px) and (pointer: fine) {

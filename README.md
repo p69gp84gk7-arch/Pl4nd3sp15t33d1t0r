@@ -330,7 +330,7 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Les remontées sont en dur** : on ne traverse ni les pylônes, ni les murs des gares, à skis comme avec
   les machines. En les frôlant, on glisse le long ; de face et vite, on tombe.
 - **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, placer le départ sur la carte, choisir un autre départ,
-  les **touches du clavier** du mode en cours (ski libre, damage, nivoculteur ; repliées sur tablette et
+  les **touches et la souris** du mode en cours (ski libre, damage, nivoculteur ; repliées sur tablette et
   téléphone), et les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
     caméra en haut de l'écran) ;
@@ -343,6 +343,16 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - **Petit plan des pistes** : affiché ou caché ;
   - **Lumière** (en damage) : nuit ou jour ;
   - **Conduite** (en damage) : simple ou complète (voir plus bas).
+- **Chacun règle ses touches** : « Changer les touches et la souris », dans le menu pause ou l'onglet
+  Réglages. On choisit une case, puis on appuie sur la touche, le bouton de la souris ou la molette à y
+  mettre ; chaque commande peut en avoir plusieurs.
+  - Une touche déjà prise s'**échange** avec celle de l'autre commande. Si c'est impossible, la commande
+    restée sans touche est signalée en orange.
+  - Les lettres écrites sur les boutons, la liste du menu pause et les conseils à l'écran suivent ces choix.
+  - Onglet **Souris** : le bouton qui tourne la vue, sa vitesse et son sens de haut en bas.
+  - « Annuler » revient sur le dernier changement ; « Touches d'origine » remet tout. **Échap**, et les
+    chiffres du haut (figures, listes), ne se changent pas. Les touches citées dans cette page sont celles
+    d'origine.
 - Plus on va vite, plus l'angle de vue de la caméra s'ouvre.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
@@ -1346,7 +1356,10 @@ src/
     bladePanel.ts    le panneau de réglage de la lame (dessin et curseurs)
     packMesh.ts      le dessin de la neige travaillée
     night.ts         la nuit du damage : projecteurs de la machine, lampadaires
-    keys.ts          les touches de chaque mode, et leur liste dans le menu pause
+    keys.ts          les commandes au clavier et à la souris, et leurs touches d'origine
+    bindings.ts      les touches choisies par le joueur : échanges, refus, enregistrement
+    keysCard.ts      la fenêtre où il les choisit (keyCaps.ts : celles écrites sur les boutons ;
+                     keyHelp.ts : la liste du menu pause)
     groomMode.ts     le mode damage : commandes, radar, outils du snowpark, caméra
     guns.ts          les canons : place, orientation, tas, et leur enregistrement
     gunModels.ts     les canons en 3D (perche, ventilateur, remorque)

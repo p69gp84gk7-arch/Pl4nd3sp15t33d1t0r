@@ -9,12 +9,13 @@ import * as THREE from 'three';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
 import { BladeSnow } from './bladeSnow';
-import { BLADE_KEYS, BladePanel, bladeText, PAD_BLADE, STRAIGHT_KEY } from './bladePanel';
+import { BladePanel, bladeText } from './bladePanel';
 import { touching, type Body, type Obstacles, type Push } from './bump';
 import type { SnowSpray } from './effects';
 import { anchorName, anchorsOf, assist, BLADE, covers, drive, EAR, flatUnder, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
 import { GroomerModel } from './groomerModel';
-import { EASY_TOOLS, GROOM_KEYS, GROOM_TAPS } from './keys';
+import { key, keyCap, refreshCaps } from './keyCaps';
+import { ACTS, BLADE_ACTS, EASY_TOOLS, GROOM_KEYS, GROOM_TAPS, type ActId, type Press } from './keys';
 import { Labels, type Label } from './labels';
 import type { Beams } from './night';
 import { painted } from './liftModels';
@@ -203,13 +204,11 @@ export class GroomMode {
   readonly pads = el('div', { class: 'game-pads groom-pads' });
   /** Ce qui est damé, sur le petit plan. */
   private mapLayer?: HTMLCanvasElement;
-  /** La touche écrite sur le bouton Lame : celle du pavé, ou Espace. */
-  private bladeKey = 'Espace';
 
   constructor(private host: GroomHost) {
-    const tool = (key: string, glyph: IconName, label: string, run: () => void) => {
+    const tool = (act: ActId, glyph: IconName, label: string, run: () => void) => {
       const sub = el('small', {}, '');
-      const b = el('button', { type: 'button', class: `groom-tool${key.length > 1 ? ' long' : ''}`, title: `${label} (${key})` }, icon(glyph, 22), el('span', {}, label), sub, el('kbd', {}, key)) as HTMLButtonElement;
+      const b = el('button', { type: 'button', class: 'groom-tool', 'data-tip': label }, icon(glyph, 22), el('span', {}, label), sub, keyCap(act)) as HTMLButtonElement;
       b.addEventListener('click', () => {
         // Le bouton ne garde pas le clavier : Espace doit rester la lame.
         b.blur();
@@ -219,13 +218,13 @@ export class GroomMode {
       return { b, sub };
     };
     this.buttons = {
-      work: tool('Espace', 'tractor', 'Damer', () => this.toggleBlade()),
-      blade: tool(this.bladeKey, 'shovel', 'Lame', () => this.toggleBlade()),
-      set: tool('G', 'sliders', 'Réglages', () => this.toggleSet()),
-      tiller: tool('F', 'fan', 'Fraise', () => this.toggleTiller()),
-      rope: tool('T', 'cable', 'Treuil', () => this.toggleRope()),
-      radar: tool('V', 'radar', 'Radar', () => this.toggleRadar()),
-      park: tool('P', 'hammer', 'Snowpark', () => this.toggleTools()),
+      work: tool('blade', 'tractor', 'Damer', () => this.toggleBlade()),
+      blade: tool('blade', 'shovel', 'Lame', () => this.toggleBlade()),
+      set: tool('set', 'sliders', 'Réglages', () => this.toggleSet()),
+      tiller: tool('tiller', 'fan', 'Fraise', () => this.toggleTiller()),
+      rope: tool('rope', 'cable', 'Treuil', () => this.toggleRope()),
+      radar: tool('radar', 'radar', 'Radar', () => this.toggleRadar()),
+      park: tool('park', 'hammer', 'Snowpark', () => this.toggleTools()),
     };
     this.buttons.blade.b.append(el('i', { class: 'groom-load' }, this.gauge));
     this.buttons.work.b.hidden = true;
@@ -523,7 +522,7 @@ export class GroomMode {
   // ---------- Les commandes ----------
 
   /** Une touche du clavier ; renvoie `true` si elle sert à la dameuse. */
-  key(e: KeyboardEvent, down: boolean): boolean {
+  key(e: Press, down: boolean): boolean {
     // Majuscule tenue, les flèches poussent le curseur de vitesse.
     const way = e.shiftKey && down ? (GROOM_KEYS.go.includes(e.code) ? 1 : GROOM_KEYS.back.includes(e.code) ? -1 : 0) : 0;
     if (way) {
@@ -532,9 +531,10 @@ export class GroomMode {
       return true;
     }
     const known = Object.values(GROOM_KEYS).some((k) => k.includes(e.code));
-    // L'écran montre les touches dont on se sert : le pavé, ou les lettres.
-    if (e.code.startsWith('Numpad')) this.bladePanel.keypad = true;
-    else if (LETTERS.has(e.code)) this.bladePanel.keypad = false;
+    // L'écran montre les touches dont on se sert : le pavé, ou les autres.
+    const raw = e.raw ?? e.code;
+    if (raw.startsWith('Numpad')) this.bladePanel.keypad = true;
+    else if (HAND.has(e.code) && !/^(Mouse|Wheel|Page)/.test(raw)) this.bladePanel.keypad = false;
     if (known) {
       if (down && this.easy && !DRIVING.has(e.code)) this.itself();
       else if (down) this.keys.add(e.code);
@@ -553,11 +553,13 @@ export class GroomMode {
       radar: () => this.toggleRadar(),
       park: () => this.toggleTools(),
       confirm: () => this.confirm(),
+      faster: () => this.throttle.nudge(1),
+      slower: () => this.throttle.nudge(-1),
     };
     const digit = /^Digit([1-5])$/.exec(e.code);
-    const tap = (GROOM_TAPS as Record<string, keyof typeof does | undefined>)[e.code];
+    const tap = GROOM_TAPS[e.code];
     if (!digit && !tap) return false;
-    if (e.repeat) return true;
+    if (e.repeat && tap !== 'faster' && tap !== 'slower') return true;
     if (this.easy && (digit || !EASY_TAPS.has(tap!))) this.itself();
     else if (digit) this.panelAct(Number(digit[1]) - 1);
     else does[tap!]();
@@ -574,10 +576,11 @@ export class GroomMode {
     this.held = {};
   }
 
-  /** La molette de la souris règle la lame. */
-  turnWheel(dy: number): void {
-    if (this.easy) return;
-    this.wheel = Math.max(-0.4, Math.min(0.4, this.wheel - Math.sign(dy) * 0.12));
+  /** Un cran de molette règle la hauteur de la lame (1 : vers le bas). Renvoie `true` s'il a servi. */
+  turnWheel(way: number): boolean {
+    if (this.easy) return false;
+    this.wheel = Math.max(-0.4, Math.min(0.4, this.wheel - way * 0.12));
+    return true;
   }
 
   drag(dx: number, dy: number): void {
@@ -1215,15 +1218,14 @@ export class GroomMode {
     const full = s.load / holdsOf(s.now, s.easy);
     this.gauge.style.width = `${Math.min(100, full * 100).toFixed(0)}%`;
     set(turn, this.bladePanel.open, bladeText(s.set));
-    const key0 = this.bladePanel.keypad ? PAD_BLADE : 'Espace';
-    if (this.bladeKey !== key0) {
-      this.bladeKey = key0;
-      blade.b.querySelector('kbd')!.textContent = key0;
-      blade.b.classList.toggle('long', key0.length > 1);
+    const cap = blade.b.querySelector('kbd')!;
+    if (cap.hasAttribute('data-pad') !== this.bladePanel.keypad) {
+      cap.toggleAttribute('data-pad', this.bladePanel.keypad);
+      refreshCaps(blade.b);
     }
     this.bladePanel.update(s.set, s.now, full, s.keep, s.working);
     this.bladePanel.light((k) => this.on(k));
-    this.bladePanel.flaps(s.flaps, !s.flaps ? 'repliés' : !s.tiller ? 'attendent la fraise' : s.pinched.some(Boolean) ? 'obstacle' : 'sortis');
+    this.bladePanel.flaps(s.flaps, !s.flaps ? 'repliés' : !s.tiller ? 'en attente' : s.pinched.some(Boolean) ? 'obstacle' : 'sortis');
     this.bladePanel.tiller(s.free);
     set(tiller, s.tiller, !s.tiller ? 'levée' : s.free ? 'libre' : 'fixe');
     const near = s.rope ? undefined : nearestAnchor(this.anchors, s.x, s.y);
@@ -1267,18 +1269,18 @@ export class GroomMode {
     if (this.build && this.park && !this.build.t) return this.build.have >= this.build.p.need ? 'Reculez : la bosse va se former.' : `Préforme : encore ${num(Math.max(1, this.build.p.need - this.build.have))} m³ à pousser.`;
     if (s.rope) return s.rope.out > MACHINE.rope.length * 0.9 ? 'Bientôt au bout du câble.' : '';
     if (this.easy) return this.guide(s, n);
-    if (anchor) return Math.abs(s.speed) < 1 ? `Ancrage à portée : ${t ? 'touchez Treuil' : 'T'} pour accrocher le câble.` : 'Ancrage à portée : arrêtez-vous pour accrocher.';
-    if (this.park && !this.tools) return `${t ? 'Touchez Snowpark' : 'P'} : outils du snowpark (casser, former, déplacer).`;
+    if (anchor) return Math.abs(s.speed) < 1 ? `Ancrage à portée : ${t ? 'touchez Treuil' : key('rope')} pour accrocher le câble.` : 'Ancrage à portée : arrêtez-vous pour accrocher.';
+    if (this.park && !this.tools) return `${t ? 'Touchez Snowpark' : key('park')} : outils du snowpark (casser, former, déplacer).`;
     if (!s.working) {
       const [x, y] = spot(s, 9);
-      if (n.pack.depth(x, y) > 0.5) return `Un tas : baissez la lame (${t ? 'touchez Lame' : this.bladePanel.keypad ? '0' : 'Espace'}).`;
+      if (n.pack.depth(x, y) > 0.5) return `Un tas : baissez la lame (${t ? 'touchez Lame' : key('blade', this.bladePanel.keypad)}).`;
     }
     return '';
   }
 
   /** Mode simple : où aller, et quoi faire. */
   private guide(s: Groomer, n: Night): string {
-    if (!this.atWork) return `On roule. ${this.host.touch() ? 'Touchez Damer' : 'Espace'} pour se remettre au travail.`;
+    if (!this.atWork) return `On roule. ${this.host.touch() ? 'Touchez Damer' : key('blade')} pour se remettre au travail.`;
     const next = this.nextPile(s, n);
     if (!next) return 'Tous les tas sont étalés : passez sur les pistes pour les damer.';
     if (next.d < next.p.long + 9) return 'Passez et repassez sur le tas pour l’étaler.';
@@ -1350,10 +1352,10 @@ export class GroomMode {
 
 /** Mode simple : les touches qui conduisent, et les outils qui restent. */
 const DRIVING = new Set([...GROOM_KEYS.left, ...GROOM_KEYS.right, ...GROOM_KEYS.go, ...GROOM_KEYS.back]);
-const EASY_TAPS = new Set<string>(EASY_TOOLS);
+const EASY_TAPS = new Set<ActId>(EASY_TOOLS);
 
-/** Les lettres qui règlent la lame : s'en servir les affiche à la place du pavé. */
-const LETTERS = new Set([...Object.values(BLADE_KEYS), STRAIGHT_KEY].map((c) => `Key${c}`));
+/** Ce qui règle la lame : s'en servir sans le pavé numérique affiche les autres touches. */
+const HAND = new Set([...BLADE_ACTS.flatMap((k) => GROOM_KEYS[k]), ...ACTS.straight.keys.flat()]);
 
 /** Couleur de ce qui est damé, sur le petit plan. */
 const DONE = 'rgba(0, 150, 110, 0.75)';

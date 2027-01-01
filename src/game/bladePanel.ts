@@ -1,6 +1,6 @@
 /**
  * Le panneau de réglage de la lame. Une ligne par mouvement, avec ses deux touches : celle du pavé
- * numérique (ou la lettre, sur un clavier sans pavé) est écrite dessus, et on peut aussi les tenir à
+ * numérique (ou l'autre, sur un clavier sans pavé) est écrite dessus, et on peut aussi les tenir à
  * la souris. Replié, c'est une simple barre ;
  * ouvert, il montre en plus un curseur par réglage et un dessin de la lame, vue de dessus
  * (l'orientation et les oreilles) et de côté (le gavage).
@@ -8,6 +8,8 @@
 import { el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
 import { ANGLE, BLADE, PANEL, type BladeSet } from './groomer';
+import { keyCap, refreshCaps } from './keyCaps';
+import type { BladeKey } from './keys';
 
 const num = (v: number) => String(Math.round(Math.abs(v)));
 const degrees = (a: number) => Math.round((a * 180) / Math.PI);
@@ -24,53 +26,6 @@ export function bladeText(b: BladeSet): string {
   const both = (b.left + b.right) / 2;
   return both < 0.1 ? 'ouverte' : both > 0.9 ? 'fermée' : 'droite';
 }
-
-/**
- * Les mouvements de la lame que l'on tient, et la touche de chacun sur le pavé numérique : 8 et 2 pour
- * la hauteur, 4 et 6 pour l'orientation, + et − pour le gavage ; à gauche l'oreille gauche, à droite la
- * droite (en haut ouvrir, en bas fermer).
- */
-export const BLADE_PAD = {
-  up: '8',
-  down: '2',
-  angleLeft: '4',
-  angleRight: '6',
-  bite: '+',
-  glide: '−',
-  leftOpen: '7',
-  leftShut: '1',
-  rightOpen: '9',
-  rightShut: '3',
-} as const;
-/** Sur le pavé aussi : remettre la lame droite, la baisser ou la lever, sortir ou replier les flaps, fraise libre ou fixe. */
-export const PAD_STRAIGHT = '5';
-export const PAD_BLADE = '0';
-export const PAD_FLAPS = '.';
-export const PAD_FREE = '*';
-
-const PAD_CODES: Record<string, string> = { '+': 'NumpadAdd', '−': 'NumpadSubtract', '.': 'NumpadDecimal', '*': 'NumpadMultiply' };
-/** Le code clavier d'une touche du pavé numérique (le même, que « Verr Num » soit allumé ou non). */
-export const padCode = (key: string): string => PAD_CODES[key] ?? `Numpad${key}`;
-
-/** Les mêmes, en lettres, pour un clavier sans pavé (au même endroit en AZERTY et en QWERTY). */
-export const BLADE_KEYS = {
-  up: 'U',
-  down: 'J',
-  angleLeft: 'B',
-  angleRight: 'N',
-  bite: 'I',
-  glide: 'K',
-  leftOpen: 'Y',
-  leftShut: 'H',
-  rightOpen: 'O',
-  rightShut: 'L',
-} as const;
-export type BladeKey = keyof typeof BLADE_KEYS;
-/** La touche qui remet la lame droite. */
-export const STRAIGHT_KEY = 'X';
-/** Les lettres des outils qui ont aussi une touche sur le pavé. */
-export const FLAPS_KEY = 'E';
-export const FREE_KEY = 'M';
 
 /** Ce que règle chaque ligne : la hauteur de travail, ou un mouvement de la lame. */
 export type BladeDial = 'keep' | keyof BladeSet;
@@ -95,19 +50,16 @@ export class BladePanel {
   private flow = shape('path', { class: 'groom-flow', fill: 'none' });
   private side = shape('path', { class: 'groom-plate', fill: 'none' });
   private drawn = '';
-  private straightCap = el('kbd', {}, PAD_STRAIGHT);
-  private flapsCap = el('kbd', {}, PAD_FLAPS);
   private flapsOut = el('output', {}, '');
-  private flapsBtn = el('button', { type: 'button', class: 'groom-key', title: `Sortir ou replier les flaps (${PAD_FLAPS} ou ${FLAPS_KEY})`, 'aria-label': 'Flaps de fraise' }, this.flapsCap, el('small', {}, 'replier')) as HTMLButtonElement;
+  private flapsBtn = el('button', { type: 'button', class: 'groom-key', 'data-tip': 'Sortir ou replier les flaps', 'aria-label': 'Flaps de fraise' }, keyCap('flaps', true), el('small', {}, 'replier')) as HTMLButtonElement;
 
-  private freeCap = el('kbd', {}, PAD_FREE);
   private freeOut = el('output', {}, '');
-  private freeBtn = el('button', { type: 'button', class: 'groom-key', title: `Fraise libre ou fixe (${PAD_FREE} ou ${FREE_KEY})`, 'aria-label': 'Fraise libre' }, this.freeCap, el('small', {}, 'libérer')) as HTMLButtonElement;
+  private freeBtn = el('button', { type: 'button', class: 'groom-key', 'data-tip': 'Fraise libre ou fixe', 'aria-label': 'Fraise libre' }, keyCap('free', true), el('small', {}, 'libérer')) as HTMLButtonElement;
 
   /** `change` : un curseur a bougé ; `hold` : une touche dessinée est tenue ; `reset` : tout remettre au neutre ; `flaps` : les sortir ou les replier ; `free` : fraise libre ou fixe. */
   constructor(change: (key: BladeDial, value: number) => void, hold: (key: BladeKey, on: boolean) => void, reset: () => void, flaps: () => void, free: () => void) {
     const cap = (key: BladeKey, what: string, label: string) => {
-      const b = el('button', { type: 'button', class: 'groom-key', title: `${label} : ${what} (${BLADE_PAD[key]} du pavé, ou ${BLADE_KEYS[key]})`, 'aria-label': `${label} : ${what}` }, el('kbd', {}, BLADE_PAD[key]), el('small', {}, what));
+      const b = el('button', { type: 'button', class: 'groom-key', 'data-tip': `${label} : ${what}`, 'aria-label': `${label} : ${what}` }, keyCap(key, true), el('small', {}, what));
       const set = (on: boolean) => (e: Event) => {
         e.preventDefault();
         hold(key, on);
@@ -140,7 +92,7 @@ export class BladePanel {
     machine.append(shape('rect', { x: CX - 0.7 * M, y: CY + 18, width: 1.4 * M, height: 34, rx: 4 }));
     // De côté : la neige, et la lame qui se penche.
     svg.append(machine, this.flow, this.top, this.tips, shape('path', { d: 'M124 66H164', class: 'groom-snow' }), this.side);
-    const back = el('button', { type: 'button', class: 'groom-act', 'aria-label': 'Remettre la lame droite', title: `Remettre la lame droite (${PAD_STRAIGHT} du pavé, ou ${STRAIGHT_KEY})` }, icon('rotate-ccw', 18), el('span', {}, 'Remettre droite'), this.straightCap);
+    const back = el('button', { type: 'button', class: 'groom-act', 'aria-label': 'Remettre la lame droite', 'data-tip': 'Remettre la lame droite' }, icon('rotate-ccw', 18), el('span', {}, 'Remettre droite'), keyCap('straight', true));
     back.addEventListener('click', () => {
       back.blur();
       reset();
@@ -181,17 +133,15 @@ export class BladePanel {
   }
 
   private digits = true;
-  /** Les touches écrites : celles du pavé numérique, ou les lettres. */
+  /** Les touches écrites : celles du pavé numérique, ou les autres. */
   get keypad(): boolean {
     return this.digits;
   }
   set keypad(on: boolean) {
     if (on === this.digits) return;
     this.digits = on;
-    for (const [key, b] of this.caps) b.firstElementChild!.textContent = on ? BLADE_PAD[key] : BLADE_KEYS[key];
-    this.straightCap.textContent = on ? PAD_STRAIGHT : STRAIGHT_KEY;
-    this.flapsCap.textContent = on ? PAD_FLAPS : FLAPS_KEY;
-    this.freeCap.textContent = on ? PAD_FREE : FREE_KEY;
+    this.root.querySelectorAll('kbd').forEach((k) => k.toggleAttribute('data-pad', on));
+    refreshCaps(this.root);
   }
 
   /** Allume les touches tenues, au clavier comme à la souris. */

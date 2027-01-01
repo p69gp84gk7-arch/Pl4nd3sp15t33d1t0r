@@ -20,6 +20,7 @@ export interface News {
 
 /** De la plus récente à la plus ancienne. */
 export const NEWS: News[] = [
+  { n: 18, day: '2027-01-01', mode: 'tous', title: 'Vos touches, votre souris', text: 'Chaque commande peut aller sur la touche, le bouton de souris ou la molette de votre choix : menu pause, « Touches et souris ».' },
   { n: 17, day: '2027-01-01', mode: 'damage', title: 'Fraise libre ou fixe', text: 'Libre, elle pivote et suit la machine dans les virages. Fixe, elle reste dans l’axe. À choisir dans les réglages de la lame.' },
   { n: 16, day: '2027-01-01', mode: 'damage', title: 'La machine passe sur les tas', text: 'Elle grimpe sur le tas, bascule au sommet et redescend de l’autre côté.' },
   { n: 15, day: '2027-01-01', mode: 'damage', title: 'La neige bouge dans la lame', text: 'Elle roule devant, glisse du côté où la lame est tournée, et se dépose peu à peu quand on la lève.' },

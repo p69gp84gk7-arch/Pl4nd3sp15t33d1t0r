@@ -66,6 +66,14 @@ export const TILLERS = {
 } as const;
 export type TillerId = keyof typeof TILLERS;
 
+/** À la souris, de combien la vue tourne (dameuse, motoneige). */
+export const MICE = {
+  slow: { label: 'Lente', rate: 0.5 },
+  normal: { label: 'Normale', rate: 1 },
+  fast: { label: 'Rapide', rate: 1.8 },
+} as const;
+export type MouseId = keyof typeof MICE;
+
 export interface GameSettings {
   camera: CameraId;
   size: SizeId;
@@ -80,13 +88,16 @@ export interface GameSettings {
   /** La conduite de la dameuse. */
   drive: DriveId;
   tiller: TillerId;
+  mouse: MouseId;
+  /** La souris lève la vue au lieu de la baisser. */
+  flip: boolean;
 }
 
 const KEY = 'plan-des-pistes:jeu-reglages';
 
 /** Relit des réglages enregistrés ; ce qui manque ou n'existe plus reprend sa valeur de départ. */
 export function parseSettings(raw: string | null, touch: boolean): GameSettings {
-  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', clients: 'many', map: true, night: true, drive: 'full', tiller: 'fixed' };
+  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', clients: 'many', map: true, night: true, drive: 'full', tiller: 'fixed', mouse: 'normal', flip: false };
   try {
     const o = JSON.parse(raw ?? '{}') as Record<string, unknown>;
     const pick = <T extends string>(v: unknown, list: Record<T, unknown>, d: T): T => (typeof v === 'string' && Object.hasOwn(list, v) ? (v as T) : d);
@@ -98,8 +109,10 @@ export function parseSettings(raw: string | null, touch: boolean): GameSettings 
     out.clients = pick(o.clients, CROWDS, out.clients);
     out.drive = pick(o.drive, DRIVES, out.drive);
     out.tiller = pick(o.tiller, TILLERS, out.tiller);
+    out.mouse = pick(o.mouse, MICE, out.mouse);
     if (typeof o.map === 'boolean') out.map = o.map;
     if (typeof o.night === 'boolean') out.night = o.night;
+    if (typeof o.flip === 'boolean') out.flip = o.flip;
   } catch {
     /* réglages illisibles : ceux de départ */
   }

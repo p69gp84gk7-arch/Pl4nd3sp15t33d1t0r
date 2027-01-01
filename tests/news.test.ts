@@ -59,7 +59,7 @@ describe('jeu : les nouveautés', () => {
   it('elles sont rangées par jeu, la plus récente en tête et ce qui vaut pour tous à la fin', () => {
     const groups = byMode(NEWS);
     expect(groups.flatMap((g) => g.items)).toHaveLength(NEWS.length);
-    expect(groups[0].mode).toBe(NEWS[0].mode);
+    expect(groups[0].mode).toBe(NEWS.find((x) => x.mode !== 'tous')!.mode);
     expect(groups.at(-1)!.mode).toBe('tous');
     expect(byMode(NEWS.filter((x) => x.mode === 'ski')).map((g) => g.mode)).toEqual(['ski']);
     expect([newsCount(1), newsCount(3)]).toEqual(['1 nouveauté', '3 nouveautés']);
