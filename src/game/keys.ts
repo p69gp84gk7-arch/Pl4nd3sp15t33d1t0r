@@ -48,6 +48,9 @@ export const GROOM_TAPS = {
   NumpadEnter: 'confirm',
 } as const;
 
+/** Mode simple : les seuls outils qui restent à la main. */
+export const EASY_TOOLS: (typeof GROOM_TAPS)[keyof typeof GROOM_TAPS][] = ['blade', 'rope', 'radar'];
+
 /** Le nivoculteur : ce qu'on tient (les quatre premières conduisent la motoneige, ou font marcher dans une salle). */
 export const SNOW_KEYS = {
   left: ['ArrowLeft', 'KeyA', 'KeyQ'],
@@ -64,7 +67,7 @@ export const SNOW_TAPS = { KeyP: 'pc', KeyV: 'next', KeyT: 'tow', KeyO: 'aim', K
 
 // ---------- La liste du menu pause ----------
 
-export type KeyMode = 'ski' | 'groom' | 'sled' | 'snowski';
+export type KeyMode = 'ski' | 'groom' | 'groomEasy' | 'sled' | 'snowski';
 
 /** Une touche telle qu'on la lit sur le clavier, et ses codes (« Q » : la même touche est un A en QWERTY). */
 export interface Cap {
@@ -112,6 +115,9 @@ const GLIDE: KeyGroup[] = [
   },
 ];
 const ENTER = cap('Entrée', 'Enter', 'NumpadEnter');
+const MAJ = cap('Maj', 'ShiftLeft', 'ShiftRight');
+const DRIVE = [row('Avancer', [UP, Z]), row('Reculer', [DOWN, S]), TURN, row('Curseur de vitesse', [[MAJ, ...UP, ...DOWN]], 'Maj tenue ; il reste où on le met')];
+const SPACE_OR_0 = [[cap(PAD_BLADE, padCode(PAD_BLADE))], [SPACE]];
 
 const guns = (sled: boolean): KeyGroup => ({
   title: 'Canons et pannes',
@@ -134,11 +140,12 @@ export function keyHelp(mode: KeyMode): KeyGroup[] {
   if (mode === 'ski') return [...GLIDE, screen(row('Carte et point de départ', [[letter('M')]]))];
   if (mode === 'snowski') return [...GLIDE, guns(false), screen()];
   if (mode === 'sled') return [{ title: 'Motoneige', rows: [TURN, row('Gaz', [UP, Z]), row('Freiner, reculer', [DOWN, S, [SPACE]])] }, screen(), guns(true)];
+  if (mode === 'groomEasy') return [{ title: 'Dameuse, mode simple', rows: [...DRIVE, row('Damer, ou rouler sans toucher la neige', SPACE_OR_0), row('Treuil', [[letter('T')]], 'près d’un poteau orange'), row('Radar', [[letter('V')]])] }, screen()];
   return [
     {
       title: 'Lame : pavé numérique, ou lettres',
       rows: [
-        row('Poser, relever', [[cap(PAD_BLADE, padCode(PAD_BLADE))], [SPACE]]),
+        row('Poser, relever', SPACE_OR_0),
         { ...blade('Monter, baisser', 'up', 'down', 'ou la molette'), caps: [...blade('', 'up', 'down').caps, [cap('Page ↑', 'PageUp'), cap('Page ↓', 'PageDown')]] },
         blade('Tourner à gauche, à droite', 'angleLeft', 'angleRight'),
         blade('Gavage : mordre, glisser', 'bite', 'glide'),
@@ -151,9 +158,7 @@ export function keyHelp(mode: KeyMode): KeyGroup[] {
     {
       title: 'Dameuse',
       rows: [
-        row('Avancer', [UP, Z]),
-        row('Reculer', [DOWN, S]),
-        TURN,
+        ...DRIVE,
         row('Fraise', [[letter('F')]]),
         row('Flaps de fraise', [[cap(PAD_FLAPS, padCode(PAD_FLAPS))], [letter(FLAPS_KEY)]]),
         row('Treuil', [[letter('T')]]),

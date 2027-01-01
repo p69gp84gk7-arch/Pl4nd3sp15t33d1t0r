@@ -11,9 +11,9 @@ import { icon, type IconName } from '../ui/glyphs';
 import { BLADE_KEYS, BladePanel, bladeText, PAD_BLADE, STRAIGHT_KEY } from './bladePanel';
 import { touching, type Body, type Obstacles, type Push } from './bump';
 import type { SnowSpray } from './effects';
-import { anchorName, anchorsOf, drive, EAR, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
+import { anchorName, anchorsOf, assist, BLADE, drive, EAR, flatUnder, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
 import { GroomerModel } from './groomerModel';
-import { GROOM_KEYS, GROOM_TAPS } from './keys';
+import { EASY_TOOLS, GROOM_KEYS, GROOM_TAPS } from './keys';
 import { Labels, type Label } from './labels';
 import type { Beams } from './night';
 import { painted } from './liftModels';
@@ -25,7 +25,8 @@ import { meshHeight, pisteColor, pisteLabel } from './scene';
 import type { CameraId } from './settings';
 import { reflect } from './sky';
 import { RADAR, radarColor, type WorkUniforms } from './snow';
-import { FILLED, GroomMap, hollowsOf, layHollow, layPile, pilesOf, SnowPack, SPREAD, type Hollow, type Pile } from './snowpack';
+import { Throttle } from './throttle';
+import { FILLED, GroomMap, hollowsOf, layHollow, layPile, pilesOf, SnowPack, type Hollow, type Pile } from './snowpack';
 import { buildingAt, cellIndex, FOREST, heightAt, PISTE, pisteAt, trueAltitude, type World } from './world';
 
 /** Ce que l'onglet Jeu prête au mode damage. */
@@ -67,6 +68,11 @@ const ends = (along: number, half: number) => [-1, 1].map((k) => [along, k * (ha
 const BODY: Body = { round: 1.95, rounds: [3.1, 1, -1, -2.9], brush: 0.3, sides: [...ends(4.4, MACHINE.blade.half), ...ends(-3.9, MACHINE.tiller.half)] };
 /** Un flap déplié, du côté `k` : le petit rond qui dit s'il touche quelque chose. */
 const FLAP: Body[] = [-1, 1].map((k) => ({ round: 0, rounds: [], brush: 0, sides: [[-3.9, k * (MACHINE.tiller.half + 0.35), 0.35]] }));
+/**
+ * Le bout de la lame : là où il n'entre pas (au pied d'un canon, contre un mur), la neige peut rester.
+ * En mode simple (le second), pas besoin de s'approcher autant.
+ */
+const TIP: Body[] = [1.6, 3].map((r) => ({ round: 0, rounds: [], brush: 0, sides: [[0, 0, r]] }));
 /** Vitesse (m/s) à partir de laquelle la dameuse renverse un canon. */
 const KNOCK = 0.5;
 
@@ -103,7 +109,7 @@ export class GroomMode {
   active = false;
   s?: Groomer;
   /** Au volant : la barre d'outils, les étiquettes, et les boutons tactiles. */
-  readonly root = el('div', { class: 'groom', hidden: '' });
+  readonly root = el('div', { class: 'groom basher', hidden: '' });
   private w?: World;
   private night?: Night;
   private anchors: Anchor[] = [];
@@ -120,6 +126,15 @@ export class GroomMode {
   private keys = new Set<string>();
   private held: Partial<Record<Hold, boolean>> = {};
   private wheel = 0;
+  /** Le curseur de vitesse ; une touche ou une gâchette passe devant tant qu'on la tient. */
+  private throttle = new Throttle();
+  /** Mode simple : la lame et la fraise se règlent seules ; `atWork` : on dame, ou l'on roule. */
+  private easy = false;
+  private atWork = true;
+  /** Le treuil demandé en roulant : il s'accroche, ou se décroche, dès l'arrêt (temps qui reste, s). */
+  private ropeSoon = 0;
+  /** Depuis combien de temps un obstacle arrête la machine (s). */
+  private stuck = 0;
   private radar = false;
   private glowing = 0;
   private clock = 0;
@@ -146,7 +161,7 @@ export class GroomMode {
   private look = { yaw: 0, lift: 0, held: false, rest: 0 };
 
   private bar = el('div', { class: 'groom-bar', role: 'toolbar', 'aria-label': 'Outils de la dameuse' });
-  private buttons: Record<'blade' | 'set' | 'tiller' | 'rope' | 'radar' | 'park', { b: HTMLButtonElement; sub: HTMLElement }>;
+  private buttons: Record<'work' | 'blade' | 'set' | 'tiller' | 'rope' | 'radar' | 'park', { b: HTMLButtonElement; sub: HTMLElement }>;
   private bladePanel = new BladePanel(
     (key, v) => {
       if (!this.s) return;
@@ -184,6 +199,7 @@ export class GroomMode {
       return { b, sub };
     };
     this.buttons = {
+      work: tool('Espace', 'tractor', 'Damer', () => this.toggleBlade()),
       blade: tool(this.bladeKey, 'shovel', 'Lame', () => this.toggleBlade()),
       set: tool('G', 'sliders', 'Réglages', () => this.toggleSet()),
       tiller: tool('F', 'fan', 'Fraise', () => this.toggleTiller()),
@@ -192,9 +208,31 @@ export class GroomMode {
       park: tool('P', 'hammer', 'Snowpark', () => this.toggleTools()),
     };
     this.buttons.blade.b.append(el('i', { class: 'groom-load' }, this.gauge));
+    this.buttons.work.b.hidden = true;
     this.legend.append(...legendOf(), el('p', {}, el('span', {}, 'Devant la lame '), this.ahead), el('p', {}, this.left));
     this.buildPads();
-    this.root.append(this.labels.root, this.legend, this.hint, el('div', { class: 'groom-low' }, this.panel, this.bladePanel.root, this.bar), this.pads);
+    this.root.append(this.labels.root, this.legend, this.hint, el('div', { class: 'groom-low' }, this.panel, this.bladePanel.root, this.bar), this.pads, this.throttle.root);
+  }
+
+  /** Mode simple, ou complet. On peut en changer en pleine nuit : la neige ne bouge pas. */
+  get simple(): boolean {
+    return this.easy;
+  }
+  set simple(on: boolean) {
+    if (on === this.easy) return;
+    this.easy = on;
+    this.root.classList.toggle('easy', on);
+    const { work, blade, set, tiller, rope, park } = this.buttons;
+    work.b.hidden = !on;
+    for (const t of [blade, set, tiller, park]) t.b.hidden = on;
+    rope.b.hidden = false;
+    this.bladePanel.open = false;
+    this.bladePanel.root.hidden = on;
+    if (on && this.tools) this.toggleTools();
+    this.atWork = true;
+    const s = this.s;
+    if (!s || on) return;
+    Object.assign(s, { easy: false, set: straight(), keep: BLADE.usual, working: false });
   }
 
   // ---------- Début et fin ----------
@@ -343,6 +381,8 @@ export class GroomMode {
     const had = this.s;
     this.layAround(x, y);
     this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller, flaps: had.flaps, set: had.set, now: had.now });
+    this.throttle.set(0);
+    this.ropeSoon = this.stuck = 0;
     this.camHeading = heading;
     this.look = { yaw: 0, lift: 0, held: false, rest: 0 };
     this.model?.update(this.s, 0);
@@ -450,12 +490,20 @@ export class GroomMode {
 
   /** Une touche du clavier ; renvoie `true` si elle sert à la dameuse. */
   key(e: KeyboardEvent, down: boolean): boolean {
+    // Majuscule tenue, les flèches poussent le curseur de vitesse.
+    const way = e.shiftKey && down ? (GROOM_KEYS.go.includes(e.code) ? 1 : GROOM_KEYS.back.includes(e.code) ? -1 : 0) : 0;
+    if (way) {
+      this.keys.delete(e.code);
+      this.throttle.nudge(way);
+      return true;
+    }
     const known = Object.values(GROOM_KEYS).some((k) => k.includes(e.code));
     // L'écran montre les touches dont on se sert : le pavé, ou les lettres.
     if (e.code.startsWith('Numpad')) this.bladePanel.keypad = true;
     else if (LETTERS.has(e.code)) this.bladePanel.keypad = false;
     if (known) {
-      if (down) this.keys.add(e.code);
+      if (down && this.easy && !DRIVING.has(e.code)) this.itself();
+      else if (down) this.keys.add(e.code);
       else this.keys.delete(e.code);
       return true;
     }
@@ -475,9 +523,15 @@ export class GroomMode {
     const tap = (GROOM_TAPS as Record<string, keyof typeof does | undefined>)[e.code];
     if (!digit && !tap) return false;
     if (e.repeat) return true;
-    if (digit) this.panelAct(Number(digit[1]) - 1);
+    if (this.easy && (digit || !EASY_TAPS.has(tap!))) this.itself();
+    else if (digit) this.panelAct(Number(digit[1]) - 1);
     else does[tap!]();
     return true;
+  }
+
+  /** Une commande du mode complet, demandée en mode simple. */
+  private itself(): void {
+    this.warn('Mode simple : la machine s’occupe de la lame et de la fraise. Pour tout régler vous-même : menu pause, Conduite, Complet.');
   }
 
   release(): void {
@@ -487,6 +541,7 @@ export class GroomMode {
 
   /** La molette de la souris règle la lame. */
   turnWheel(dy: number): void {
+    if (this.easy) return;
     this.wheel = Math.max(-0.4, Math.min(0.4, this.wheel - Math.sign(dy) * 0.12));
   }
 
@@ -533,7 +588,7 @@ export class GroomMode {
       ];
       for (const [i, run] of once) {
         const p = v(i) > 0.5;
-        if (p && !this.padWas[i]) run();
+        if (p && !this.padWas[i]) this.easy && ![0, 3, 4].includes(i) ? this.itself() : run();
         this.padWas[i] = p;
       }
       // Le stick droit fait le tour de la machine.
@@ -541,13 +596,23 @@ export class GroomMode {
       if (Math.hypot(lx, ly) > 0.2) this.drag(lx * dt * 320, ly * dt * 260);
       else if (this.look.held && !this.pointer) this.drop();
     }
+    if (this.easy) Object.assign(out, { lift: 0, angle: 0, bite: 0, earLeft: 0, earRight: 0 });
+    // Le curseur tient la vitesse ; freiner (ou repartir dans l'autre sens) le ramène à l'arrêt.
+    const { kmh } = this.throttle;
+    if (out.go * kmh < 0) this.throttle.set(0);
+    else if (!out.go && kmh) out.speed = kmh / 3.6;
     return out;
   }
   /** Un doigt ou la souris tient la vue. */
   pointer = false;
+  /** Le sens demandé au dernier instant (positif : en avant). */
+  private want = 0;
 
   private toggleBlade(): void {
-    if (this.s) this.s.working = !this.s.working;
+    if (this.easy) {
+      this.atWork = !this.atWork;
+      this.host.toast(this.atWork ? 'Au travail : lame et fraise baissées.' : 'Lame et fraise relevées : on roule sans toucher la neige.');
+    } else if (this.s) this.s.working = !this.s.working;
   }
 
   /** La lame droite, sans gavage, ses oreilles à peine refermées. */
@@ -597,6 +662,14 @@ export class GroomMode {
   private toggleRope(): void {
     const s = this.s;
     if (!s) return;
+    const at = s.rope ? undefined : nearestAnchor(this.anchors, s.x, s.y);
+    // En roulant au curseur : la machine s'arrête d'abord.
+    if (Math.abs(s.speed) > 1 && this.throttle.kmh && (s.rope || (at && at.d <= MACHINE.rope.reach))) {
+      this.throttle.set(0);
+      this.ropeSoon = 4;
+      return;
+    }
+    this.ropeSoon = 0;
     if (s.rope) {
       if (Math.abs(s.speed) > 1) return this.host.toast('Arrêtez la machine pour décrocher le treuil.');
       if (!holds(s, this.ground)) return this.host.toast('Trop raide pour décrocher ici : la machine partirait. Remontez là où la pente se calme.');
@@ -628,12 +701,7 @@ export class GroomMode {
     };
     this.pads.append(
       el('div', { class: 'game-pad-group' }, pad('left', 'Gauche', 'chevron-left', 'left'), pad('right', 'Droite', 'chevron-right', 'right')),
-      el(
-        'div',
-        { class: 'game-pad-group' },
-        el('div', { class: 'game-pad-mid' }, pad('up', 'Lame +', 'chevron-up', 'lift'), pad('down', 'Lame −', 'chevron-down', 'lift')),
-        el('div', { class: 'game-pad-mid' }, pad('go', 'Avancer', 'chevrons-up', 'push'), pad('back', 'Reculer', 'chevron-down', 'brake')),
-      ),
+      el('div', { class: 'game-pad-mid' }, pad('up', 'Lame +', 'chevron-up', 'lift'), pad('down', 'Lame −', 'chevron-down', 'lift')),
     );
   }
 
@@ -849,8 +917,15 @@ export class GroomMode {
     if (!paused) {
       this.clock += dt;
       const load = s.load;
-      drive(s, this.input(dt), dt, this.ground);
+      if (this.easy) assist(s, this.atWork);
+      const inp = this.input(dt);
+      this.want = inp.speed ?? inp.go;
+      drive(s, inp, dt, this.ground);
       this.bump(s);
+      // Arrêtée par un obstacle, elle ne pousse pas dessus sans fin.
+      this.stuck = s.blocked && this.throttle.kmh ? this.stuck + dt : 0;
+      if (this.stuck > 0.5) this.throttle.set(0);
+      if (this.ropeSoon > 0 && (this.ropeSoon -= dt) > 0 && Math.abs(s.speed) < 0.9) this.toggleRope();
       const done = work(s, n.pack, n.map);
       this.powder(s, done, load, dt);
       this.slipped = s.slipping && Math.abs(s.speed) < 1.5 ? this.slipped + dt : 0;
@@ -914,7 +989,7 @@ export class GroomMode {
     if (s.tilling && v > 0.4 && Math.random() < dt * 26) at(-4.4, (Math.random() - 0.5) * 5.2, 1, -s.speed * 0.4, 0.35);
     if (pushing(s) && s.load > 0.4 && v > 0.3 && Math.random() < dt * (10 + s.load * 2)) at(5 + s.load * 0.08, (Math.random() - 0.5) * 4.2, 1, s.speed * 0.8, 0.3);
     if (done.pushed > 0.6 || before - s.load > 1) for (let i = 0; i < 3; i++) at(5.2, (Math.random() - 0.5) * 4.4, 3, s.speed * 0.6, 0.7);
-    if (s.slipping && this.on('go') && Math.random() < dt * 24) at(-2.2, (Math.random() < 0.5 ? -1 : 1) * MACHINE.gauge, 3, -3.5, 0.9);
+    if (s.slipping && this.want > 0 && Math.random() < dt * 24) at(-2.2, (Math.random() < 0.5 ? -1 : 1) * MACHINE.gauge, 3, -3.5, 0.9);
   }
 
   /** De temps en temps : tas étalés, creux comblés, pistes finies. */
@@ -924,9 +999,10 @@ export class GroomMode {
     if (Math.abs(s.speed) > 0.1) n.pack.settle({ x: s.x, y: s.y, dir: s.heading, a0: -7, a1: 8, half: 6.5 }, 2);
     for (const p of n.piles) {
       if (p.flat || !p.laid || Math.hypot(p.x - s.x, p.y - s.y) > 40) continue;
-      const r = n.pack.survey(p.x, p.y, p.wide);
+      const r = n.pack.survey(p.x, p.y, p.wide, (x, y) => !!touching(this.w!, this.host, TIP[this.easy ? 1 : 0], { x, y, heading: 0 }));
       p.left = Math.min(p.volume, r.over);
-      if (r.high >= SPREAD) continue;
+      // En mode simple, un tas aux deux tiers étalé suffit, même s'il en reste une bosse.
+      if (r.high >= flatUnder(s) && !(this.easy && r.over < p.volume * 0.35)) continue;
       p.flat = true;
       const left = n.piles.filter((o) => !o.flat && o.cannon >= 0).length;
       this.host.toast(p.cannon < 0 ? 'Réserve de neige étalée.' : `Tas étalé ! ${left ? `Il en reste ${left}.` : 'C’était le dernier : bravo !'}`);
@@ -1040,6 +1116,8 @@ export class GroomMode {
         for (const p of n.piles) if (!p.flat) add(p.x, p.y, 0.7, 'over', `${signed(Math.round(p.left ?? p.volume))} m³`, p.cannon < 0 ? 'réserve' : 'à étaler');
         for (const h of n.hollows) if (!h.filled) add(h.x, h.y, 0.6, 'under', `${num(-h.volume, 1)} m³`, `creux de ${num(h.deep * 100)} cm`, 90);
       }
+      const next = this.easy && !this.radar && this.atWork && this.nextPile(s, n);
+      if (next) add(next.p.x, next.p.y, 1.6, 'over', 'Tas à étaler', `${Math.round(next.d)} m`, 320);
       if (!s.rope) {
         const near = nearestAnchor(this.anchors, s.x, s.y);
         for (const a of this.anchors) {
@@ -1083,14 +1161,15 @@ export class GroomMode {
   }
 
   private drawHud(s: Groomer, n: Night): void {
-    const { blade, set: turn, tiller, rope, radar, park } = this.buttons;
+    const { work, blade, set: turn, tiller, rope, radar, park } = this.buttons;
     const set = (t: { b: HTMLElement; sub: HTMLElement }, on: boolean, sub: string) => {
       t.b.classList.toggle('on', on);
       t.b.setAttribute('aria-pressed', String(on));
       if (t.sub.textContent !== sub) t.sub.textContent = sub;
     };
+    if (this.easy) set(work, this.atWork, this.atWork ? (s.load > 0.5 ? `${num(s.load)} m³` : 'en marche') : 'à l’arrêt');
     set(blade, s.working, s.working ? (s.load > 0.5 ? `${num(s.load)} m³` : `à ${num(s.keep * 100)} cm`) : 'levée');
-    const full = s.load / holdsOf(s.now);
+    const full = s.load / holdsOf(s.now, s.easy);
     this.gauge.style.width = `${Math.min(100, full * 100).toFixed(0)}%`;
     set(turn, this.bladePanel.open, bladeText(s.set));
     const key0 = this.bladePanel.keypad ? PAD_BLADE : 'Espace';
@@ -1107,6 +1186,8 @@ export class GroomMode {
     const close = !!near && near.d <= MACHINE.rope.reach;
     set(rope, !!s.rope, s.rope ? `${num(s.rope.out)} m · ${num(s.rope.pull / 9810, 1)} t` : close ? 'accrocher' : near ? `à ${near.d < 1000 ? `${Math.round(near.d)} m` : `${num(near.d / 1000, 1)} km`}` : '—');
     rope.b.classList.toggle('ready', close && Math.abs(s.speed) < 1);
+    // Mode simple : le treuil ne se montre que là où il sert.
+    if (this.easy && rope.b.hidden === (close || !!s.rope)) rope.b.hidden = !rope.b.hidden;
     set(radar, this.radar, this.radar ? 'allumé' : 'éteint');
     set(park, this.tools, this.park ? (this.tools ? 'ouvert' : 'outils') : 'hors zone');
     park.b.classList.toggle('dim', !this.park);
@@ -1141,6 +1222,7 @@ export class GroomMode {
     if (this.ghost?.why) return `Impossible ici : ${this.ghost.why}.`;
     if (this.build && this.park && !this.build.t) return this.build.have >= this.build.p.need ? 'Reculez : la bosse va se former.' : `Préforme : encore ${num(Math.max(1, this.build.p.need - this.build.have))} m³ à pousser.`;
     if (s.rope) return s.rope.out > MACHINE.rope.length * 0.9 ? 'Bientôt au bout du câble.' : '';
+    if (this.easy) return this.guide(s, n);
     if (anchor) return Math.abs(s.speed) < 1 ? `Ancrage à portée : ${t ? 'touchez Treuil' : 'T'} pour accrocher le câble.` : 'Ancrage à portée : arrêtez-vous pour accrocher.';
     if (this.park && !this.tools) return `${t ? 'Touchez Snowpark' : 'P'} : outils du snowpark (casser, former, déplacer).`;
     if (!s.working) {
@@ -1148,6 +1230,29 @@ export class GroomMode {
       if (n.pack.depth(x, y) > 0.5) return `Un tas : baissez la lame (${t ? 'touchez Lame' : this.bladePanel.keypad ? '0' : 'Espace'}).`;
     }
     return '';
+  }
+
+  /** Mode simple : où aller, et quoi faire. */
+  private guide(s: Groomer, n: Night): string {
+    if (!this.atWork) return `On roule. ${this.host.touch() ? 'Touchez Damer' : 'Espace'} pour se remettre au travail.`;
+    const next = this.nextPile(s, n);
+    if (!next) return 'Tous les tas sont étalés : passez sur les pistes pour les damer.';
+    if (next.d < next.p.long + 9) return 'Passez et repassez sur le tas pour l’étaler.';
+    const a = Math.atan2(next.p.x - s.x, next.p.y - s.y) - s.heading;
+    const turn = Math.atan2(Math.sin(a), Math.cos(a));
+    const where = Math.abs(turn) < 0.45 ? 'droit devant' : Math.abs(turn) > 2.35 ? 'derrière vous' : turn > 0 ? 'à droite' : 'à gauche';
+    return `Prochain tas : ${Math.round(next.d / 10) * 10} m, ${where}.`;
+  }
+
+  /** Le tas de canon le plus proche encore à étaler. */
+  private nextPile(s: Groomer, n: Night): { p: Pile; d: number } | undefined {
+    let best: { p: Pile; d: number } | undefined;
+    for (const p of n.piles) {
+      if (p.flat || p.cannon < 0) continue;
+      const d = Math.hypot(p.x - s.x, p.y - s.y);
+      if (!best || d < best.d) best = { p, d };
+    }
+    return best;
   }
 
   /** Les tas, les creux, les ancrages et ce qui est damé, sur le petit plan. */
@@ -1198,6 +1303,10 @@ export class GroomMode {
     return { s: this.s, night: this.night, anchors: this.anchors, park: this.park?.name, tools: this.tools, plan: this.plan, taken: this.taken, ghost: this.ghost && { why: this.ghost.why, m: this.ghost.m }, build: this.build && { t: this.build.t, have: this.build.have, need: this.build.p.need, zone: this.build.p.zone }, radar: this.radar };
   }
 }
+
+/** Mode simple : les touches qui conduisent, et les outils qui restent. */
+const DRIVING = new Set([...GROOM_KEYS.left, ...GROOM_KEYS.right, ...GROOM_KEYS.go, ...GROOM_KEYS.back]);
+const EASY_TAPS = new Set<string>(EASY_TOOLS);
 
 /** Les lettres qui règlent la lame : s'en servir les affiche à la place du pavé. */
 const LETTERS = new Set([...Object.values(BLADE_KEYS), STRAIGHT_KEY].map((c) => `Key${c}`));

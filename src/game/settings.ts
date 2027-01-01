@@ -52,6 +52,13 @@ export const CROWDS = {
 } as const;
 export type CrowdId = keyof typeof CROWDS;
 
+/** Conduire la dameuse : en mode simple, la lame et la fraise se règlent seules. */
+export const DRIVES = {
+  simple: { label: 'Simple', what: 'Vous conduisez : direction et vitesse. La lame et la fraise se règlent toutes seules, et la machine patine beaucoup moins.' },
+  full: { label: 'Complet', what: 'Comme en vrai : lame, gavage, oreilles, fraise, flaps et treuil se règlent un par un. Les snowparks se refont aussi.' },
+} as const;
+export type DriveId = keyof typeof DRIVES;
+
 export interface GameSettings {
   camera: CameraId;
   size: SizeId;
@@ -63,13 +70,15 @@ export interface GameSettings {
   map: boolean;
   /** Le damage se fait de nuit, phares allumés. */
   night: boolean;
+  /** La conduite de la dameuse. */
+  drive: DriveId;
 }
 
 const KEY = 'plan-des-pistes:jeu-reglages';
 
 /** Relit des réglages enregistrés ; ce qui manque ou n'existe plus reprend sa valeur de départ. */
 export function parseSettings(raw: string | null, touch: boolean): GameSettings {
-  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', clients: 'many', map: true, night: true };
+  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', clients: 'many', map: true, night: true, drive: 'full' };
   try {
     const o = JSON.parse(raw ?? '{}') as Record<string, unknown>;
     const pick = <T extends string>(v: unknown, list: Record<T, unknown>, d: T): T => (typeof v === 'string' && Object.hasOwn(list, v) ? (v as T) : d);
@@ -79,6 +88,7 @@ export function parseSettings(raw: string | null, touch: boolean): GameSettings 
     out.slopes = pick(o.slopes, SLOPES, out.slopes);
     out.turns = pick(o.turns, TURNS, out.turns);
     out.clients = pick(o.clients, CROWDS, out.clients);
+    out.drive = pick(o.drive, DRIVES, out.drive);
     if (typeof o.map === 'boolean') out.map = o.map;
     if (typeof o.night === 'boolean') out.night = o.night;
   } catch {

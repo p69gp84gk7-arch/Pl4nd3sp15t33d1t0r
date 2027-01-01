@@ -53,7 +53,7 @@ import { buildTrees, treeSpots, trunkRadius, type Tree } from './trees';
 import { DEFAULT_LOOK, SkierModel, type SkierLook } from './skierModel';
 import { buildBuildings } from './buildings';
 import { buildFences, buildSigns, crosses, fenceSegments, type FenceSegment } from './planDetails';
-import { CAMERAS, CROWDS, loadSettings, QUALITIES, saveSettings, SIZES, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
+import { CAMERAS, CROWDS, DRIVES, loadSettings, QUALITIES, saveSettings, SIZES, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
 import { SkiTracks, SnowSpray } from './effects';
 import { CLIENT_POINTS, Crowd, Ways } from './clients';
 import { CrowdView } from './clientModel';
@@ -170,6 +170,18 @@ interface Score {
 const formatPoints = (n: number): string => `${n.toLocaleString('fr-FR')} point${n > 1 ? 's' : ''}`;
 
 /** Appareil tactile (tablette, téléphone) : boutons à l'écran et dessin plus léger. */
+/** Un choix entre quelques boutons accolés. */
+const seg = <T extends string>(list: Record<T, { label: string }>, value: T, pick: (id: T) => void): HTMLElement =>
+  el(
+    'div',
+    { class: 'game-seg' },
+    ...(Object.keys(list) as T[]).map((id) => {
+      const b = el('button', { type: 'button', class: id === value ? 'on' : '', 'aria-pressed': String(id === value) }, list[id].label);
+      b.addEventListener('click', () => id !== value && pick(id));
+      return b;
+    }),
+  );
+
 const coarse = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 /** Pendant un saut, la caméra tourne d'autant autour du skieur (radians). */
@@ -844,7 +856,7 @@ export class GameView {
   /** Les touches du clavier du mode en cours ; repliées sur un écran tactile sans clavier. */
   private keysOpen?: boolean;
   private keysPanel(): HTMLElement {
-    const mode: KeyMode = this.grooming ? 'groom' : this.crew !== this.snow ? 'ski' : this.snow.glides ? 'snowski' : 'sled';
+    const mode: KeyMode = this.grooming ? (this.groom.simple ? 'groomEasy' : 'groom') : this.crew !== this.snow ? 'ski' : this.snow.glides ? 'snowski' : 'sled';
     const group = (g: ReturnType<typeof keyHelp>[number]) =>
       el(
         'div',
@@ -862,16 +874,6 @@ export class GameView {
 
   /** Caméra et réglages (menu pause et onglet Réglages). `redraw` : rouvre le même écran. */
   private settingsPanel(redraw: () => void): HTMLElement {
-    const seg = <T extends string>(list: Record<T, { label: string }>, value: T, pick: (id: T) => void) =>
-      el(
-        'div',
-        { class: 'game-seg' },
-        ...(Object.keys(list) as T[]).map((id) => {
-          const b = el('button', { type: 'button', class: id === value ? 'on' : '', 'aria-pressed': String(id === value) }, list[id].label);
-          b.addEventListener('click', () => id !== value && pick(id));
-          return b;
-        }),
-      );
     const s = this.settings;
     const set = (change: Partial<GameSettings>, rebuild = false) => {
       this.settings = { ...this.settings, ...change };
@@ -894,6 +896,7 @@ export class GameView {
       this.wheel ? '' : row('Virages', seg(TURNS, s.turns, (turns) => set({ turns }))),
       row('Pentes', seg(SLOPES, s.slopes, (slopes) => set({ slopes }, true)), 'Les altitudes affichées restent les vraies.'),
       row('Finesse du dessin', seg(QUALITIES, s.quality, (quality) => set({ quality }, true)), 'Si le jeu saccade ou si l’appareil chauffe, choisissez une finesse plus basse.'),
+      this.grooming ? row('Conduite', seg(DRIVES, s.drive, (drive) => ((this.groom.simple = drive === 'simple'), set({ drive }))), DRIVES[s.drive].what) : '',
       this.grooming ? row('Lumière', seg({ night: { label: 'Nuit' }, day: { label: 'Jour' } }, s.night ? 'night' : 'day', (v) => (set({ night: v === 'night' }), this.setLight())), 'La nuit, la dameuse allume ses projecteurs et son gyrophare.') : '',
       row('Petit plan des pistes', seg(yesNo, s.map ? 'on' : 'off', (v) => set({ map: v === 'on' }))),
     );
@@ -986,8 +989,14 @@ export class GameView {
   }
 
   private startGroom(at: { x: number; y: number; heading?: number; label: string }): void {
+    const simple = (this.groom.simple = this.settings.drive === 'simple');
     this.drive(this.groom, at);
-    this.toast(`Dameuse en haut de ${at.label}. ${coarse() ? 'Touchez Lame pour pousser la neige.' : '0 du pavé (ou Espace) : lame. F : fraise. T : treuil. Échap : toutes les touches.'}`);
+    const how = coarse()
+      ? `Poussez le curseur de droite pour avancer : il tient la vitesse.${simple ? '' : ' Touchez Lame pour pousser la neige.'}`
+      : simple
+        ? 'Flèches pour conduire, ou le curseur de droite, qui tient la vitesse. La lame et la fraise se règlent seules.'
+        : '0 du pavé (ou Espace) : lame. F : fraise. T : treuil. À droite, le curseur tient la vitesse. Échap : toutes les touches.';
+    this.toast(`Dameuse en haut de ${at.label}. ${how}`);
   }
 
   /** Rend la dameuse ou la motoneige (on repart à ski) : le travail attend son retour. */
@@ -1030,9 +1039,28 @@ export class GameView {
       this.invalidate();
     });
     const others = this.deps.filter((d) => d !== start && d.type !== 'piste');
+    const { drive } = this.settings;
+    const ways = seg(DRIVES, drive, (id) => {
+      this.settings = { ...this.settings, drive: id };
+      saveSettings(this.settings);
+      if (this.grooming) this.groom.simple = id === 'simple';
+      this.openMenu();
+    });
     const row = (what: string, how: string) => el('li', {}, el('b', {}, what), el('span', {}, how));
-    const steps = [
-      row('Conduire', t ? 'à gauche : tourner (elle pivote sur place) ; à droite : avancer, reculer. Un doigt sur l’image tourne la vue.' : 'flèches ou ZQSD ; elle pivote sur place. Souris tenue sur l’image : tourner la vue.'),
+    const common = [
+      row('Conduire', t ? 'à gauche, tourner : la machine pivote sur place. Un doigt sur l’image tourne la vue.' : 'flèches ou ZQSD ; elle pivote sur place. Souris tenue sur l’image : tourner la vue.'),
+      row('Vitesse', `le curseur de droite reste où on le met, et la machine tient cette vitesse : vers le haut elle avance, vers le bas elle recule, Stop l’arrête.${t ? '' : ' Au clavier : Maj avec ↑ ou ↓ ; freiner l’arrête.'}`),
+    ];
+    const easy = [
+      ...common,
+      row('Damer', `passez sur les tas, puis sur toute la piste. ${t ? 'Le bouton Damer' : 'Espace'} relève tout, pour rouler sans toucher la neige.`),
+      row('Tas', 'le message en haut de l’écran dit où est le prochain ; les points orange du petit plan les montrent tous.'),
+      row('Radar', `${t ? 'touchez Radar' : 'V'} : la neige en trop en orange et rouge, les creux en bleu.`),
+      row('Treuil', 'le bouton apparaît près d’un poteau orange. Il aide dans les murs les plus raides.'),
+      row('Canons', 'un canon heurté tombe et casse, dans tous les modes ; le nivoculteur devra le relever.'),
+    ];
+    const full = [
+      ...common,
       row('Lame', t ? 'touchez Lame pour la baisser ou la lever ; Lame + et Lame − règlent sa hauteur.' : 'au pavé numérique : 0 la pose ou la relève, 8 et 2 (ou la molette) règlent sa hauteur. Sans pavé : Espace, U et J.'),
       row('Réglages', t ? 'touchez Réglages : des curseurs pour orienter la lame, la gaver (penchée devant, elle mord ; derrière, elle glisse) et ouvrir ou fermer ses oreilles.' : '4 et 6 orientent la lame ; + et − règlent son gavage (penchée devant, elle mord ; derrière, elle glisse) ; 7 et 1 ouvrent et ferment l’oreille gauche, 9 et 3 la droite ; 5 remet la lame droite. Les touches sont écrites en bas de l’écran (les lettres, si vous vous servez des lettres) ; G ajoute un dessin et des curseurs.'),
       row('Fraise', `${t ? 'touchez Fraise' : 'F'} : baissée, elle lisse et couche la neige en marche avant.`),
@@ -1047,6 +1075,7 @@ export class GameView {
       'div',
       {},
       el('p', { class: 'hint' }, 'La nuit, les canons ont laissé des tas de neige et les skieurs ont creusé les pistes. Au volant d’une dameuse de 520 ch à treuil, étalez les tas, comblez les creux et fraisez les pistes. À ski, les tas disparaissent ; vos changements dans les snowparks, eux, restent.'),
+      el('div', { class: 'game-set' }, el('h3', {}, 'Conduite'), ways, el('p', { class: 'hint' }, DRIVES[drive].what)),
       el('div', { class: 'game-actions' }, go, did ? again : '', Object.keys(this.parkEdits).length ? undo : ''),
       did
         ? el(
@@ -1056,7 +1085,7 @@ export class GameView {
             did.done.length ? el('p', { class: 'hint' }, `Pistes prêtes : ${did.done.join(', ')}.`) : '',
           )
         : '',
-      el('ul', { class: 'groom-help' }, ...steps),
+      el('ul', { class: 'groom-help' }, ...(drive === 'simple' ? easy : full)),
       others.length ? el('h3', {}, 'Emmener la dameuse en haut de…') : '',
       others.length
         ? el(

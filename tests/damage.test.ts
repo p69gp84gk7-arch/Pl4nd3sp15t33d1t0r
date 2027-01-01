@@ -68,6 +68,26 @@ describe('damage : la neige des canons', () => {
     expect(groundOf(w).height(-77, 100)).toBe(before);
   });
 
+  it('pas de tas contre un bâtiment : la dameuse doit pouvoir passer dessus', () => {
+    const at = (walls: [number, number, number, number][]) => {
+      const w = domain(wide, undefined, [[0, 0, 'snow_gun']]);
+      w.buildings = walls.map(([x0, y0, x1, y1]) => ({ ring: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], height: 6 })) as World['buildings'];
+      return pilesOf(w);
+    };
+    // Sans rien autour, la neige tombe vers le bas de la pente ; un bâtiment là, et elle va à côté.
+    const [free] = at([]);
+    expect(free.y).toBeLessThan(-7);
+    const [p] = at([[-6, -16, 6, -7]]);
+    const gap = Math.hypot(Math.max(0, Math.abs(p.x) - 6), Math.max(0, p.y + 7, -16 - p.y));
+    expect(gap).toBeGreaterThanOrEqual(7);
+    // Pas non plus sur une gare de remontée.
+    const w = domain(wide, undefined, [[0, 0, 'snow_gun']]);
+    w.lifts = [{ name: 'Baby', kind: 'chair_lift', pts: [[0, -12], [0, -300]] }];
+    expect(Math.hypot(pilesOf(w)[0].x, pilesOf(w)[0].y + 12)).toBeGreaterThanOrEqual(15);
+    // Entouré de murs, pas de tas du tout.
+    expect(at([[-16, -16, 16, -6], [-16, 6, 16, 16], [-16, -6, -6, 6], [6, -6, 16, 6]])).toEqual([]);
+  });
+
   it('la lame étale le tas en quelques passages, sans perdre ni créer de neige', () => {
     const w = domain(wide, undefined, [[-20, 40, 'snow_gun']]);
     const [p] = pilesOf(w);
