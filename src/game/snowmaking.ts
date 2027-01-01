@@ -7,6 +7,9 @@
  * deux puis trois couronnes de buses selon le froid, et prend l'air comprimé des compresseurs ; un
  * ventilateur (type TR8) a son propre compresseur, et règle son débit en continu.
  *
+ * Trop ouvert pour le froid qu'il fait, un canon crache de l'eau qui ne gèle pas : la neige est
+ * humide, puis c'est de la glace. Et seule compte la neige qui tombe sur une piste, vent compris.
+ *
  * Les débits et les pressions suivent les ordres de grandeur des constructeurs ; ceux de la station
  * (nombre de canons, réseau) viennent du plan ouvert dans l'Éditeur.
  */
@@ -34,10 +37,10 @@ export function weatherAt(seed: number, min: number): Weather {
   const t = min / DAY.minutes;
   const mild = Math.sin((Math.min(1.1, t) / 1.75) * Math.PI) ** 2;
   return {
-    temp: -8.2 + 0.9 * Math.sin(seed * 5.1) + 3.4 * mild + 0.9 * wave(seed, t * 5),
+    temp: -8.6 + 0.9 * Math.sin(seed * 5.1) + 4.4 * mild + 0.9 * wave(seed, t * 5),
     rh: Math.min(96, Math.max(45, 72 + 14 * wave(seed + 4, t * 3))),
-    wind: Math.max(0, 1.6 + 1.6 * wave(seed + 9, t * 6)),
-    from: seed * 1.3 + 0.5 * wave(seed + 2, t * 2),
+    wind: Math.max(0.3, 2.3 + 2.3 * wave(seed + 9, t * 4)),
+    from: seed * 1.3 + 1.1 * wave(seed + 2, t * 1.6),
   };
 }
 
@@ -61,11 +64,16 @@ export const SPEC = {
   tr8: { label: 'TR8', what: 'Ventilateur', start: -2.5, water: 12, air: 0, power: 24 },
 } as const;
 const FAN = { from: -2.5, to: -11, low: 4, high: 24 };
+/** Le ventilateur, réglé à la main : trois débits, pour les mêmes froids que les couronnes (m³/h). */
+const FAN_STEPS = [5, 10, 17];
+/** De combien il peut faire plus doux que prévu avant que tout ne soit plus que de l'eau (°C). */
+const MELT = 2.5;
 /** Pression d'air qu'il faut aux perches (bars). */
 export const AIR_MIN = 6;
 /** Neige faite avec 1 m³ d'eau (m³). */
 export const YIELD = 2.2;
 
+export type Opening = 0 | 1 | 2 | 3;
 export type GunState = 'off' | 'start' | 'run' | 'wait' | 'fault';
 
 export interface Gun {
@@ -78,6 +86,8 @@ export interface Gun {
   /** 2 : alimenté par les pompes de la deuxième salle. */
   zone: 1 | 2;
   on: boolean;
+  /** Son ouverture : 1, 2 ou 3 (couronnes, ou débit) ; 0 : l'automate suit le froid. */
+  open: Opening;
   state: GunState;
   /** Ce qu'il attend. */
   why: string;
@@ -90,8 +100,11 @@ export interface Gun {
   /** Neige faite depuis le matin (m³), et ce qu'il fait en ce moment (m³/h). */
   snow: number;
   rate: number;
-  /** Sa neige tombe sur une piste. */
-  good: boolean;
+  /** Eau qui ne gèle pas : 0, neige sèche ; 1, que de l'eau. */
+  slush: number;
+  /** Part de sa neige qui tombe sur une piste (0 à 1), et laquelle. */
+  hit: number;
+  over: string;
   fault?: Fault;
 }
 
@@ -136,15 +149,17 @@ export interface Net {
   water: number;
   snow: number;
   useful: number;
+  /** Bonne neige tombée sur chaque piste (m³). */
+  fell: Record<string, number>;
 }
 
 const machines = (kind: Machine['kind'], letter: string, count: number, on: number): Machine[] =>
   Array.from({ length: count }, (_, i) => ({ id: `${letter}${i + 1}`, kind, num: i + 1, on: i < on, speed: i < on ? 1 : 0 }));
 
 /** Un canon tel qu'on le pose : le reste vient en marchant. */
-export type NewGun = Omit<Gun, 'zone' | 'state' | 'why' | 't' | 'crowns' | 'flow' | 'press' | 'wet' | 'snow' | 'rate'>;
+export type NewGun = Omit<Gun, 'zone' | 'state' | 'why' | 't' | 'crowns' | 'flow' | 'press' | 'wet' | 'snow' | 'rate' | 'slush' | 'open'>;
 
-const gunOf = (g: NewGun, alt: [number, number]): Gun => ({ ...g, zone: g.alt > alt[1] - 40 ? 2 : 1, state: 'off', why: '', t: 0, crowns: 0, flow: 0, press: 0, wet: 0, snow: 0, rate: 0 });
+const gunOf = (g: NewGun, alt: [number, number]): Gun => ({ ...g, zone: g.alt > alt[1] - 40 ? 2 : 1, open: 0, state: 'off', why: '', t: 0, crowns: 0, flow: 0, press: 0, wet: 0, snow: 0, rate: 0, slush: 0 });
 
 /**
  * La liste des canons a changé en pleine journée (`was`, puis `now` : ce qui reconnaît chacun) : ceux
@@ -184,12 +199,26 @@ export function makeNet(guns: NewGun[], alt: [number, number]): Net {
     water: 0,
     snow: 0,
     useful: 0,
+    fell: {},
   };
 }
 
-/** L'eau qu'un canon prendrait par ce froid (m³/h), à cette pression. */
-export function flowOf(kind: GunKind, wet: number, press: number): { flow: number; crowns: number } {
+/** La plus grande ouverture que ce froid supporte (0 : trop doux). */
+export const bestOpening = (wet: number): Opening => CROWNS.filter((c) => wet <= c.wet).length as Opening;
+
+/** À cette ouverture, par ce froid : la part d'eau qui ne gèle pas (0 à 1). */
+export const slushOf = (open: Opening, wet: number): number => (open ? Math.min(1, Math.max(0, (wet - CROWNS[open - 1].wet) / MELT)) : 0);
+
+/** La neige qui sort, en un mot : sèche, humide, ou de la glace. */
+export const quality = (slush: number): 'good' | 'damp' | 'ice' => (slush < 0.15 ? 'good' : slush < 0.6 ? 'damp' : 'ice');
+
+/** L'eau qu'un canon prendrait par ce froid (m³/h), à cette pression ; `open` : son ouverture (0 : selon le froid). */
+export function flowOf(kind: GunKind, wet: number, press: number, open: Opening = 0): { flow: number; crowns: number } {
   const k = Math.sqrt(Math.max(0, press) / 40);
+  if (open) {
+    if (wet > SPEC[kind].start + 0.3) return { flow: 0, crowns: 0 };
+    return kind === 'rubis' ? { flow: CROWNS[open - 1].flow * k, crowns: open } : { flow: FAN_STEPS[open - 1] * Math.min(1.15, Math.max(0.6, k)), crowns: 0 };
+  }
   if (kind === 'rubis') {
     const crowns = CROWNS.filter((c) => wet <= c.wet).length;
     return { flow: crowns ? CROWNS[crowns - 1].flow * k : 0, crowns };
@@ -229,7 +258,7 @@ export function runNet(n: Net, weather: Weather, dt: number): void {
   for (const g of n.guns) {
     g.wet = wetBulb(tempAt(weather, g.alt), weather.rh);
     if (!g.on || g.fault?.cause.effect === 'stop') continue;
-    const f = flowOf(g.kind, g.wet, 40).flow;
+    const f = flowOf(g.kind, g.wet, 40, g.open).flow;
     if (!f) continue;
     want += f;
     if (g.zone === 2) want2 += f;
@@ -265,17 +294,21 @@ export function runNet(n: Net, weather: Weather, dt: number): void {
     g.why = next !== 'wait' ? '' : warm ? 'pas assez froid' : g.press < s.water ? 'pression d’eau trop basse' : 'pression d’air trop basse';
     if (next !== g.state) [g.state, g.t] = [next, 0];
     const flows = g.state === 'run' || (g.state === 'fault' && g.on && effect !== 'stop' && !warm && g.press >= s.water);
-    const now = flowOf(g.kind, g.wet, g.press);
+    const now = flowOf(g.kind, g.wet, g.press, g.open);
+    g.slush = flows ? slushOf(g.open, g.wet) : 0;
     g.crowns = flows ? now.crowns : 0;
     g.flow += ((flows ? now.flow : 0) - g.flow) * Math.min(1, dt * 2.5);
     if (g.flow < 0.05 && !flows) g.flow = 0;
     // Plus il fait froid, moins il s'en perd. En panne, l'eau ne fait plus de neige (ou moitié moins).
     const part = g.state !== 'fault' ? 1 : effect === 'half' ? 0.5 : 0;
-    g.rate = g.flow * YIELD * part * Math.min(1, 0.8 + (s.start - g.wet) * 0.04);
+    g.rate = g.flow * YIELD * part * (1 - 0.9 * g.slush) * Math.min(1, 0.8 + (s.start - g.wet) * 0.04);
     const made = g.rate * hours;
     g.snow += made;
     n.snow += made;
-    if (g.good) n.useful += made;
+    // La neige humide fait une plaque dure : elle compte à moitié, la glace pas du tout.
+    const fit = made * g.hit * { good: 1, damp: 0.5, ice: 0 }[quality(g.slush)];
+    n.useful += fit;
+    if (fit) n.fell[g.over] = (n.fell[g.over] ?? 0) + fit;
     flow += g.flow;
     if (g.kind === 'tr8' && (g.state === 'run' || g.state === 'start')) fans += SPEC.tr8.power;
   }
@@ -301,6 +334,46 @@ export function firstGuns(n: Net, seed: number, weather: Weather, share = 0.8): 
     for (const g of list) g.on = true;
   }
 }
+
+// ---------- Les pistes à enneiger ----------
+
+/** Une commande du jour : tant de neige sur cette piste (m³). */
+export interface Goal {
+  piste: string;
+  target: number;
+}
+
+/**
+ * Les pistes à enneiger aujourd'hui : trois au plus, qui ont assez de canons, et de préférence pas
+ * celles qui ont soufflé toute la nuit. `ask` : la part demandée de ce que leurs canons pourraient
+ * faire de mieux dans la journée.
+ */
+export function dayGoals(n: Net, seed: number, ask = 0.34): Goal[] {
+  const water = n.pumps.length * PLANT.pump;
+  const lists = new Map<string, Gun[]>();
+  for (const g of n.guns) if (g.piste && !NOWHERE.includes(g.piste)) lists.set(g.piste, [...(lists.get(g.piste) ?? []), g]);
+  const all = [...lists].map(([piste, guns], i) => {
+    const lit = guns.filter((g) => g.on).length / guns.length;
+    return { piste, guns, key: (guns.length >= 5 ? 1 : 0) + Math.min(1, guns.length / 25) * 0.5 - lit + Math.abs(Math.sin((i + 1) * 45.16 + seed * 12.9)) };
+  });
+  all.sort((a, b) => b.key - a.key);
+  const hours = DAY.minutes / 60;
+  let left = water * 0.8;
+  const out: Goal[] = [];
+  for (const { piste, guns } of all) {
+    const flow = guns.reduce((a, g) => a + flowOf(g.kind, -6.5, 40).flow, 0);
+    if (flow > left && out.length) continue;
+    left -= flow;
+    out.push({ piste, target: Math.max(50, Math.round((Math.min(flow, water * 0.8) * YIELD * hours * ask) / 50) * 50) });
+    if (out.length === 3) break;
+  }
+  return out;
+}
+/** Ce qui n'est pas une piste qu'on peut demander. */
+const NOWHERE = ['Hors piste', 'Sans nom'];
+
+/** Où en est chaque piste demandée (0 à 1). */
+export const progress = (n: Net, g: Goal): number => Math.min(1, (n.fell[g.piste] ?? 0) / g.target);
 
 /** L'heure qu'il est (« 08:40 ») après `min` minutes de travail. */
 export function clockText(min: number): string {

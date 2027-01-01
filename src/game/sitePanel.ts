@@ -37,6 +37,12 @@ export interface SiteView {
 const POINTS = ['nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest'];
 export const compass = (deg: number): string => POINTS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 
+/** D'où vient le vent : « du nord », « de l’est ». */
+export const windFrom = (rad: number): string => {
+  const p = compass((rad * 180) / Math.PI);
+  return /^[eo]/.test(p) ? `de l’${p}` : `du ${p}`;
+};
+
 export class SitePanel {
   readonly root = el('div', { class: 'site', hidden: '' });
   private title = el('b', {});

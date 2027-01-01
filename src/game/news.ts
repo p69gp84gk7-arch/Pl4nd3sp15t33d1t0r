@@ -24,6 +24,11 @@ export interface News {
 
 /** De la plus récente à la plus ancienne. */
 export const NEWS: News[] = [
+  { n: 24, day: '2027-01-01', mode: 'nivoculteur', title: 'Le froid et le vent décident', text: 'Le vent pousse la neige à côté ? Tournez le canon. Il fait moins froid ? Réduisez son ouverture, sinon il fait de la glace.' },
+  { n: 23, day: '2027-01-01', mode: 'nivoculteur', title: 'Les pistes du jour', text: 'Chaque journée demande de la neige sur quelques pistes. Seule compte celle qui tombe vraiment dessus.' },
+  { n: 22, day: '2027-01-01', mode: 'ski', title: 'Changez de tenue', text: 'Course, freestyle, années 80, doudoune, pisteur… Huit personnages, ou le vôtre, pièce par pièce : onglet « Équipement ».' },
+  { n: 21, day: '2027-01-01', mode: 'ski', title: 'Freiner droit', text: 'Le skieur ne part plus en travers : il ralentit sur sa trajectoire.' },
+  { n: 20, day: '2027-01-01', mode: 'damage', title: 'Un vrai câble de treuil', text: 'Il pend, se tend sous l’effort, et contourne les arbres, les pylônes et les canons au lieu de passer au travers.' },
   { n: 19, day: '2027-01-01', mode: 'tous', full: true, title: 'Refaites la carte du jeu', text: 'Plats, largeur des pistes, canons, ancrages : onglet « Carte ». Les autres joueurs ont votre carte, sans pouvoir y toucher.' },
   { n: 18, day: '2027-01-01', mode: 'tous', title: 'Vos touches, votre souris', text: 'Chaque commande peut aller sur la touche, le bouton de souris ou la molette de votre choix : menu pause, « Touches et souris ».' },
   { n: 17, day: '2027-01-01', mode: 'damage', title: 'Fraise libre ou fixe', text: 'Libre, elle pivote et suit la machine dans les virages. Fixe, elle reste dans l’axe. À choisir dans les réglages de la lame.' },

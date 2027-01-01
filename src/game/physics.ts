@@ -25,7 +25,7 @@ export interface Gear {
   drag: Record<Surface, number>;
   /** Vitesse de virage (radians par seconde) à faible allure. */
   turn: number;
-  /** Frottement en plus quand on freine (chasse-neige, dérapage). */
+  /** Frottement en plus quand on freine, sur le plat. */
   brake: number;
   /**
    * Tenue des carres (m/s²) : la force de côté que les skis peuvent tenir sans déraper. Elle sert
@@ -42,7 +42,7 @@ export const SKI: Gear = {
   mu: { piste: 0.045, snow: 0.08, forest: 0.13 },
   drag: { piste: 0.0042, snow: 0.009, forest: 0.03 },
   turn: 2.5,
-  brake: 0.42,
+  brake: 0.55,
   edge: { piste: 11, snow: 7, forest: 6 },
   skid: 0.6,
   pop: 5,
@@ -53,7 +53,7 @@ export const SNOWBOARD: Gear = {
   mu: { piste: 0.05, snow: 0.064, forest: 0.14 },
   drag: { piste: 0.0047, snow: 0.0072, forest: 0.03 },
   turn: 2.1,
-  brake: 0.38,
+  brake: 0.5,
   edge: { piste: 9.5, snow: 7.5, forest: 6 },
   skid: 0.55,
   pop: 5.2,
@@ -77,6 +77,9 @@ const CLIMB = 0.9;
 
 /** Sur une bosse (saut non voulu), les commandes ne font tourner qu'après ce temps en l'air (s). */
 const HOP = 0.35;
+
+/** Dans une pente, freiner retient toujours plus qu'elle ne tire, de cette part du poids. */
+const HOLD = 0.32;
 
 /** Commandes tenues depuis le décollage (sens du virage, accélérer, freiner). */
 export interface Held {
@@ -386,13 +389,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
     const carve = (CARVE * gear.edge[surface]) / Math.max(v, 1);
     const pivot = Math.min(carve, Math.abs(steer) * gear.turn * Math.max(0.45, Math.min(1, 1.15 - v / 40)) * (surface === 'piste' ? 1 : surface === 'snow' ? 0.85 : 0.7));
     let want = 0;
-    if (brake && v > 4) {
-      // Dérapage pour s'arrêter : skis presque en travers de la trace, du côté choisi, sinon vers l'amont.
-      const fall = Math.atan2(-gx, -gy);
-      const away = steer ? Math.sign(steer) : Math.sign(wrap(track - fall)) || 1;
-      const turn = wrap(track + away * 1.45 - heading);
-      want = Math.max(-5, Math.min(5, turn * 7));
-    } else if (rail && Math.abs(steer) < 0.6 && Math.abs(wrap(track - rail.dir)) < 0.5) {
+    if (rail && Math.abs(steer) < 0.6 && Math.abs(wrap(track - rail.dir)) < 0.5) {
       // En abordant un box, on vise son milieu (le joueur garde la main : tourner franchement en sort).
       want = Math.max(-1.6, Math.min(1.6, wrap(rail.dir - Math.max(-0.4, Math.min(0.4, rail.off * 0.5)) - heading) * 6));
     } else if (steer) want = Math.sign(steer) * pivot;
@@ -405,7 +402,7 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
       const back = wrap(track - heading);
       if (Math.abs(back) < Math.PI / 2) want = Math.max(-2.5, Math.min(2.5, back * 6));
     }
-    yaw += (want - yaw) * (1 - Math.exp(-YAW_EASE * (brake ? 1.6 : 1) * dt));
+    yaw += (want - yaw) * (1 - Math.exp(-YAW_EASE * dt));
     heading += yaw * dt;
     dirX = Math.sin(heading);
     dirY = Math.cos(heading);
@@ -437,8 +434,10 @@ function substep(s: Skier, input: Input, dt: number, ground: Ground, gear: Gear)
       vh += rot;
       turnG = (v * rot) / dt / G;
       skidding = Math.abs(Math.sin(gap - rot));
-      const wedge = brake && v <= 4;
-      const mu = gear.mu[surface] + (wedge ? gear.brake : 0) + skidding * gear.skid + (down ? 0.6 : 0);
+      // Freiner : les talons poussent la neige, les skis restent dans la trace. On ralentit sans
+      // quitter sa ligne ; plus c'est raide, plus on appuie.
+      const fall = -(gx * Math.sin(vh) + gy * Math.cos(vh));
+      const mu = gear.mu[surface] + (brake ? Math.max(gear.brake, fall + HOLD) : 0) + skidding * gear.skid + (down ? 0.6 : 0);
       let drag = gear.drag[surface] + (ground.slow?.(s.x, s.y) ?? 0);
       if (push && v > 7 && !brake) drag *= 0.6;
       if (jump) drag *= 1.1;

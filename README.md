@@ -171,8 +171,8 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
     neige gicle et l'on ralentit. Enchaîner les virages sert donc à garder sa vitesse en main ;
   - en **traversée**, les carres tiennent : on ne glisse pas vers le bas, sauf dans une pente très
     raide ou en poudreuse ;
-  - **freiner** : lentement, c'est le **chasse-neige** ; plus vite, les skis se mettent en
-    **travers** et l'on dérape jusqu'à l'arrêt ;
+  - **freiner** : on ralentit **droit devant soi**, en gardant sa trajectoire. À skis, c'est le
+    **chasse-neige**, à toutes les vitesses ; en snowboard, la planche se met en travers et la glisse reste droite ;
   - le skieur **s'incline** dans le virage selon sa force, **plie les genoux** (plus en virage et
     en vitesse), et garde le **haut du corps tourné vers la pente** ;
   - la caméra suit la trace, et non les skis.
@@ -375,8 +375,11 @@ Le menu du jeu a huit onglets (le dernier, **Réglages**, est celui du menu paus
   points, 10 km skiés, 20 clients touchés, 2 000 points sans chuter, une médaille d'or…). Un bouton efface tout.
 - **Carte** : refaire le domaine du jeu (voir juste après). Visible seulement par qui a accès à toute l'application.
 - **Équipement** : **skis** ou **snowboard** (le snowboard va un peu moins vite sur piste
-  damée mais mieux dans la poudreuse, et tourne plus large), et les couleurs de la **veste**,
-  du **pantalon**, du **casque** et des **skis** (ou de la planche).
+  damée mais mieux dans la poudreuse, et tourne plus large), et la tenue. Huit **personnages** tout
+  prêts (Classique, Freestyle, Course, Années 80, Doudoune, Hors-piste, Tout noir, Pisteur), ou **à sa
+  façon** : six **coupes** de tenue, casque, bonnet ou bandeau, masque ou lunettes de soleil, sac à dos,
+  teinte de peau, et la couleur de la veste, des motifs, du pantalon, du casque et des skis (ou de la
+  planche). Le personnage s'affiche en grand : on le fait tourner en glissant dessus.
 
 À la fin d'une descente (quand on prend une remontée), un petit bilan s'affiche : distance,
 temps, vitesse maximale, points de figures. La tenue et la progression sont gardées dans l'appareil (une
@@ -459,6 +462,8 @@ n'est pas compté.
 - **Le treuil** : sans lui, la machine patine au-delà de 50 % de pente environ, bien avant si la lame
   est pleine. Machine arrêtée à moins de 30 m d'un **poteau orange**, on accroche le câble (1 000 m) :
   elle tient, descend et remonte les pistes les plus raides.
+  Le câble **pend**, se tend sous l'effort et se pose sur la neige ; il **contourne** les arbres, les
+  pylônes, les canons et les bâtiments qu'il touche (un message le dit), et s'en dégage quand on revient.
 - **Les ancrages** sont ceux du plan, avec leur numéro : dans l'Éditeur, on les pose un par un
   (« Ancrage de treuil ») ou on **importe** le fichier KMZ ou KML de la station, et le jeu les reprend.
   Tant qu'il n'y en a aucun, le jeu en place en haut des passages raides.
@@ -500,8 +505,18 @@ n'est pas compté.
 ### Nivoculteur : la neige de culture
 
 L'onglet **Nivoculteur** du menu ouvre la journée du nivoculteur, de 7 h à 15 h (une douzaine de
-minutes de jeu), en motoneige, à skis ou en snowboard. Le but : **faire de la neige**, et **réparer les pannes** qui s'enchaînent sur tout
-le domaine, le plus vite possible.
+minutes de jeu), en motoneige, à skis ou en snowboard. Le but : **enneiger les pistes demandées** en
+gérant les canons selon le froid et le vent, et **réparer les pannes** qui surviennent.
+
+- **Les pistes du jour** : chaque journée demande de la neige sur quelques pistes (en m³). Seule compte
+  la bonne neige **tombée sur la piste**. L'avancement s'affiche en haut de l'écran et sur l'ordinateur.
+- **Le froid et l'ouverture** : chaque canon a trois ouvertures (couronnes d'une perche, débit d'un
+  ventilateur), ou un réglage **automatique**. Plus il fait froid, plus on peut ouvrir ; trop ouvert pour le
+  froid qu'il fait, le canon fait de la **neige humide**, puis de la **glace**, qui ne compte pas. Il fait meilleur à
+  midi qu'au matin : ce qui allait à 8 h ne va plus à 13 h.
+- **Le vent et l'orientation** : le vent pousse la neige, et il tourne dans la journée. Le jeu montre la
+  part qui tombe sur la piste ; quand elle passe à côté, le canon est à **tourner**. Un repère orange et
+  le bouton **À faire** mènent au prochain canon à régler ou à réparer.
 
 - **Se déplacer**, au choix dans le menu, dans la pause, ou en jouant (à l'arrêt, bouton aux deux
   flèches ou touche **X**) :
@@ -519,8 +534,9 @@ le domaine, le plus vite possible.
 - **Les canons** : ceux du plan, en perches (**Rubis**) ou en ventilateurs (**TR8**), dessinés d'après
   les vrais, sans logo. Arrêté tout près, on peut :
   - l'**allumer** ou l'**arrêter** : la neige sort vraiment, et le tas grossit à vue d'œil ;
-  - l'**orienter** (direction et inclinaison) : un rond au sol montre où tombe la neige, vert sur
-    une piste, orange à côté ;
+  - l'**orienter** (direction et inclinaison) : un rond au sol montre où tombe la neige **avec le vent
+    du moment**, vert sur une piste, orange à côté ;
+  - régler son **ouverture** (**0** automatique, **1** à **3**) ;
   - le **déplacer** : on l'accroche derrière la motoneige et on le pose au bord de n'importe quelle
     piste (pas en forêt, ni contre un bâtiment, un autre canon ou un module de snowpark).
 - **L'installation** : l'eau part du lac, les pompes la mettent en pression, les compresseurs font
@@ -533,13 +549,14 @@ le domaine, le plus vite possible.
   machines ») : la porte se met sur le bâtiment le plus proche. Sans repère, pas de salle, et les
   machines ne tombent pas en panne.
 - **L'ordinateur** (dans la salle 1, ou emporté partout) :
-  - **Vue d'ensemble** : froid, canons en marche, eau, neige, électricité, schéma de l'installation et
-    courbes de la journée ;
+  - **Vue d'ensemble** : pistes du jour, prévision du froid et du vent pour les heures à venir, canons en marche, eau, neige,
+    électricité, schéma de l'installation et courbes de la journée ;
   - **Carte** : tous les canons, à toucher pour les allumer ou les arrêter ;
-  - **Enneigeurs** : la liste par piste, avec « tout allumer » et « tout arrêter » ;
+  - **Enneigeurs** : la liste par piste, avec « tout allumer », « tout arrêter », et l'ouverture de toute la piste ou
+    de chaque canon ; « Y aller » mène à un canon mal tourné ;
   - **Machines** : les pompes et compresseurs, à la main ou en **automatique**, et la pression ;
   - **Alarmes** : les pannes en cours, « J'y vais », et le réarmement à distance en Pro.
-- **Le bilan** : de zéro à trois étoiles selon la part des pannes réparées, le temps moyen et les
+- **Le bilan** : de zéro à trois étoiles selon la neige faite sur les pistes du jour (pour les deux tiers), puis la part des pannes réparées, le temps moyen et les
   erreurs, avec la neige produite et la part tombée sur les pistes. La meilleure journée est gardée.
 - **Dans les autres modes** : les canons restent **où on les a mis et tournés**, à ski comme à la
   dameuse, et la dameuse trouve **leurs tas** à étaler. C'est enregistré **avec le plan**, donc aussi
@@ -1383,10 +1400,12 @@ src/
     mapEditor.ts     l'éditeur de carte : plats, largeur des pistes, canons, ancrages
     mapEdit.ts       ses retouches : limites, enregistrement, et ce qu'elles changent
     rings.ts         calcul des contours : largeur d'une piste, élargir, rétrécir
+    outfits.ts       les tenues : coupes, personnages tout prêts (portrait.ts : leur photo dans le menu)
     park.ts          les snowparks : kicks et box (parkModels.ts : leur dessin)
     parkEdit.ts      refaire un snowpark : préformes, place libre, enregistrement
     snowpack.ts      la neige à travailler : tas, creux, volumes, part damée
     groomer.ts       la dameuse : conduite, adhérence, lame, fraise, treuil et ancrages
+    winchRope.ts     le câble du treuil : il contourne ce qu'il touche et pend entre deux appuis
     stance.ts        comment la machine se pose sur la neige, et bascule sur un tas
     bladeLoad.ts     la neige dans la lame (bladeSnow.ts : son dessin)
     groomerModel.ts  la dameuse en 3D

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { alarmOf, CAUSES, CHECKS, fixesFor, nameOf, Shift, TIMES, type Fault } from '../src/game/faults';
-import { clockText, firstGuns, flowOf, makeNet, DAY, replaceGuns, runNet, tempAt, weatherAt, wetBulb, type GunKind, type Net, type Weather } from '../src/game/snowmaking';
+import { bestOpening, clockText, dayGoals, firstGuns, flowOf, progress, quality, slushOf, makeNet, DAY, replaceGuns, runNet, tempAt, weatherAt, wetBulb, type GunKind, type Net, type Weather } from '../src/game/snowmaking';
 
 /** Une petite station : 60 perches et 6 ventilateurs sous la salle 2, 12 perches au-dessus. */
 function station(): Net {
   const guns = Array.from({ length: 78 }, (_, n) => {
     const kind: GunKind = n % 13 === 5 ? 'tr8' : 'rubis';
-    return { n, kind, name: `${kind} ${n}`, piste: n < 66 ? `bas ${Math.floor(n / 11)}` : 'haut', alt: n < 66 ? 1470 + n * 5 : 1950 + (n - 66) * 14, on: false, good: true };
+    return { n, kind, name: `${kind} ${n}`, piste: n < 66 ? `bas ${Math.floor(n / 11)}` : 'haut', alt: n < 66 ? 1470 + n * 5 : 1950 + (n - 66) * 14, on: false, hit: 1, over: n < 66 ? `bas ${Math.floor(n / 11)}` : 'haut' };
   });
   return Object.assign(makeNet(guns, [1436, 1880]), { auto: false });
 }
@@ -60,7 +60,7 @@ describe('nivoculteur : l’installation', () => {
   it('un canon allumé démarre puis fait de la neige ; elle compte si elle tombe sur la piste', () => {
     const n = station();
     n.guns[3].on = n.guns[5].on = true;
-    n.guns[5].good = false;
+    n.guns[5].hit = 0;
     run(n, cold, 1);
     expect(n.guns[3].state).toBe('start');
     run(n, cold, 60);
@@ -145,6 +145,70 @@ describe('nivoculteur : l’installation', () => {
   });
 });
 
+describe('nivoculteur : régler les canons selon le froid, et où tombe la neige', () => {
+  it('trop ouvert pour ce froid, un canon fait de la neige humide puis de la glace ; pas assez, il en fait moins', () => {
+    expect([-2, -3.5, -6, -9].map(bestOpening)).toEqual([0, 1, 2, 3]);
+    expect(slushOf(2, -6)).toBe(0);
+    expect([slushOf(3, -7.9), slushOf(3, -7), slushOf(3, -5)].map(quality)).toEqual(['good', 'damp', 'ice']);
+    expect(slushOf(0, -3)).toBe(0);
+    for (const kind of ['rubis', 'tr8'] as const) {
+      const flows = ([1, 2, 3] as const).map((o) => flowOf(kind, -9, 40, o).flow);
+      expect(flows[0]).toBeLessThan(flows[1]);
+      expect(flows[1]).toBeLessThan(flows[2]);
+      expect(flowOf(kind, -1, 40, 1).flow).toBe(0);
+    }
+    // Au même froid (−6 °C humide), la bonne ouverture est celle qui met le plus de bonne neige sur la piste.
+    const mild = { ...cold, temp: -3.6, rh: 70 };
+    const made = ([1, 2, 3] as const).map((open) => {
+      const n = station();
+      Object.assign(n.guns[60], { on: true, open });
+      run(n, mild, 60);
+      expect(n.guns[60].wet).toBeLessThan(-5);
+      expect(n.guns[60].wet).toBeGreaterThan(-8);
+      return n.useful;
+    });
+    expect(made[1]).toBeGreaterThan(made[0]);
+    expect(made[1]).toBeGreaterThan(made[2] * 1.3);
+  });
+
+  it('seule compte la neige qui tombe sur une piste, comptée piste par piste', () => {
+    const n = station();
+    for (const g of n.guns.slice(0, 22)) g.on = true;
+    for (const g of n.guns.slice(0, 11)) g.hit = 0.5;
+    run(n, cold, 60);
+    expect(n.fell['bas 0']).toBeLessThan(n.fell['bas 1'] * 0.7);
+    expect(n.fell['bas 0'] + n.fell['bas 1']).toBeCloseTo(n.useful);
+    expect(n.useful).toBeLessThan(n.snow * 0.85);
+  });
+
+  it('les pistes du jour : trois au plus, que l’installation peut enneiger en moins d’une journée', () => {
+    for (let seed = 0; seed < 20; seed++) {
+      const n = station();
+      firstGuns(n, seed, weatherAt(seed, 0), 0.45);
+      const goals = dayGoals(n, seed, 0.8);
+      expect(goals.length).toBeGreaterThan(0);
+      expect(goals.length).toBeLessThanOrEqual(3);
+      expect(new Set(goals.map((g) => g.piste)).size).toBe(goals.length);
+      // Seulement les canons de ces pistes, l'automate pour le reste : c'est fait avant la relève.
+      for (const g of n.guns) g.on = goals.some((q) => q.piste === g.piste);
+      n.auto = true;
+      for (let t = 0; t < (DAY.minutes * 60) / DAY.speed; t += 0.25) runNet(n, weatherAt(seed, (t * DAY.speed) / 60), 0.25);
+      for (const g of goals) expect(progress(n, g)).toBe(1);
+    }
+  });
+
+  it('le bilan : la neige des pistes demandées compte plus que les pannes', () => {
+    const n = station();
+    const s = new Shift('debutant');
+    s.goals = [{ piste: 'bas 0', target: 100 }, { piste: 'haut', target: 200 }];
+    expect(s.report(n).stars).toBe(0);
+    n.fell = { 'bas 0': 150, haut: 100 };
+    expect(s.report(n)).toMatchObject({ stars: 2, goals: [{ made: 150 }, { made: 100 }] });
+    n.fell.haut = 200;
+    expect(s.report(n).stars).toBe(3);
+  });
+});
+
 describe('nivoculteur : la liste des canons change en pleine journée', () => {
   it('les canons gardés continuent, celui qu’on enlève part avec sa panne, le nouveau arrive éteint', () => {
     const n = station();
@@ -156,7 +220,7 @@ describe('nivoculteur : la liste des canons change en pleine journée', () => {
     const faults = [s.topple(lost), s.topple(kept)];
     const snow = kept.snow;
     expect(snow).toBeGreaterThan(0);
-    const gone = replaceGuns(n, was, [...was.filter((k) => k !== 'c3'), 'jeu-1'], (i) => ({ n: i, kind: 'tr8', name: 'ajouté', piste: 'bas 0', alt: 1900, on: false, good: true }));
+    const gone = replaceGuns(n, was, [...was.filter((k) => k !== 'c3'), 'jeu-1'], (i) => ({ n: i, kind: 'tr8', name: 'ajouté', piste: 'bas 0', alt: 1900, on: false, hit: 1, over: 'bas 0' }));
     for (const g of gone) s.forget(g);
     expect(gone).toEqual([lost]);
     expect(n.guns).toHaveLength(78);
@@ -197,8 +261,8 @@ describe('nivoculteur : les pannes', () => {
       if (s.tick(0.5, n, () => 300)) seen++;
       runNet(n, cold, 0.5);
     }
-    expect(seen).toBe(3);
-    expect(s.open.length).toBe(3);
+    expect(seen).toBe(2);
+    expect(s.open.length).toBe(2);
     expect(s.open.every((f) => !f.cause.remote)).toBe(true);
     expect(s.open.filter((f) => f.gun).every((f) => f.gun!.state === 'fault' && f.gun!.fault === f)).toBe(true);
   });

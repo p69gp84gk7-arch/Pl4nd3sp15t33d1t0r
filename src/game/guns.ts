@@ -47,11 +47,52 @@ export function headings(w: World): number[] {
   });
 }
 
+/** Le vent : sa force (m/s), et d'où il vient (radians). */
+export interface Wind {
+  wind: number;
+  from: number;
+}
+
+/** De combien le vent déplace la neige d'un canon (m) : plus elle part haut, plus il l'emporte. */
+export function driftOf(c: Cannon, wind: number): number {
+  return wind * (isFan(c) ? 1.2 + 2.6 * Math.sin(tiltOf(c)) : 1 + 0.17 * Math.min(12, c.height) * Math.cos(tiltOf(c)));
+}
+
 /** Où tombe la neige d'un canon tourné vers `dir`, et la piste qui la reçoit (0 : aucune). */
-export function landing(w: World, c: Cannon, dir: number): { x: number; y: number; piste: number } {
+export function landing(w: World, c: Cannon, dir: number, air?: Wind): { x: number; y: number; piste: number } {
   const d = throwOf(c);
-  const [x, y] = [c.x + Math.sin(dir) * d, c.y + Math.cos(dir) * d];
+  const blown = air ? driftOf(c, air.wind) : 0;
+  const [x, y] = [c.x + Math.sin(dir) * d - Math.sin(air?.from ?? 0) * blown, c.y + Math.cos(dir) * d - Math.cos(air?.from ?? 0) * blown];
   return { x, y, piste: pisteOn(w, x, y) };
+}
+
+/** La part de la neige d'un canon qui tombe sur une piste (0 à 1), et laquelle en reçoit le plus. */
+export function snowfall(w: World, c: Cannon, dir: number, air?: Wind): { x: number; y: number; hit: number; piste: number } {
+  const at = landing(w, c, dir, air);
+  const wide = isFan(c) ? 5 : 3;
+  const on = new Map<number, number>();
+  for (let k = 0; k < 9; k++) {
+    const a = (k * Math.PI) / 4;
+    const r = k === 8 ? 0 : wide;
+    const p = pisteOn(w, at.x + Math.sin(a) * r, at.y + Math.cos(a) * r);
+    if (p) on.set(p, (on.get(p) ?? 0) + (k === 8 ? 2 : 1));
+  }
+  const most = [...on].sort((a, b) => b[1] - a[1])[0];
+  return { ...at, hit: most ? [...on.values()].reduce((a, b) => a + b, 0) / 10 : 0, piste: most?.[0] ?? 0 };
+}
+
+/** Comment tourner ce canon pour que sa neige tombe le mieux sur une piste, par ce vent (radians). */
+export function bestAim(w: World, c: Cannon, dir: number, air: Wind): number {
+  let [best, most] = [dir, -1];
+  for (let k = 0; k < 48; k++) {
+    const a = dir + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 24;
+    const at = landing(w, c, a, air);
+    // Au plus loin des bords : la neige qui tombe tout autour compte aussi.
+    let score = 0;
+    for (const r of [0, 4, 8]) for (let j = 0; j < 8; j++) if (pisteOn(w, at.x + Math.sin((j * Math.PI) / 4) * r, at.y + Math.cos((j * Math.PI) / 4) * r)) score++;
+    if (score > most) [best, most] = [a, score];
+  }
+  return best;
 }
 
 export function pisteOn(w: World, x: number, y: number): number {
