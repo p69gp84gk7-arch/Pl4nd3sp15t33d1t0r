@@ -6,10 +6,12 @@
  * Google Earth) en priorité, sinon une bande autour du tracé de la piste.
  */
 import type { Position } from 'geojson';
-import { editSpots, flatOf, liftKey, NO_EDITS, widening, widthsOf, type Flat, type MapEdits } from './mapEdit';
+import { bankRelief, type Bank } from './bank';
+import { axisOf, bendPiece, courseLine, pieces } from './course';
+import { courseOf, editSpots, flatOf, liftKey, NO_EDITS, touching, widening, type CourseEdit, type Flat, type MapEdits } from './mapEdit';
 import { ParkGround, type Park } from './park';
 import type { Ground, Surface } from './physics';
-import { ovalDistance, ovalRing, reshape, type Ring } from './rings';
+import { crossAt, ovalDistance, ovalRing, reshape, type Point, type Ring } from './rings';
 
 export type Bbox = [number, number, number, number];
 
@@ -135,6 +137,9 @@ export interface Cannon {
   key?: string;
   /** Sa place sur le plan (longitude, latitude), s'il en vient. */
   plan?: Position;
+  /** Orientation et inclinaison données par la carte du jeu (radians). */
+  aim?: number;
+  lean?: number;
   /** Changé par le nivoculteur (voir guns.ts) : sa place d'avant, son orientation, ses tas. */
   home?: [number, number];
   moved?: boolean;
@@ -181,6 +186,10 @@ export interface World {
   guessAnchors: boolean;
   /** Là où la neige est mise à plat : au bout de chaque remontée, et les plats de la carte du jeu. */
   flats: Flat[];
+  /** Les dévers réglés sur la carte du jeu. */
+  banks: Bank[];
+  /** Les pistes que la carte du jeu a changées : leurs contours d'aujourd'hui (m). */
+  redrawn: Map<GamePiste, Ring[]>;
   /** Bâtiments (contour en m, hauteur en m). */
   buildings: { ring: [number, number][]; height: number; kind?: string; name?: string }[];
   /** Filets de protection et barrières à neige (lignes en m, repère local). */
@@ -219,6 +228,8 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     anchors: [],
     guessAnchors: true,
     flats: [],
+    banks: [],
+    redrawn: new Map(),
     buildings: [],
     fences: [],
     signs: [],
@@ -394,17 +405,64 @@ const YARD_RADIUS = 36;
 const YARD_WAY = 11;
 const YARD_REACH = 110;
 
-/** Les contours d'une piste (en mètres), avec les retouches de largeur de la carte du jeu. */
+/** Une piste sur le plan (m) : ses zones, ou ses tracés seuls ; et ses morceaux, chacun avec son bord puis ses trous. */
+interface PlanRings {
+  frame: Frame;
+  polys: Ring[][];
+  lines: Ring[];
+  parts?: Ring[][];
+}
+const plans = new WeakMap<GamePiste, PlanRings>();
+function planRings(w: Pick<World, 'frame'>, p: GamePiste): PlanRings {
+  let plan = plans.get(p);
+  if (plan?.frame !== w.frame) {
+    const local = (ring: Position[]) => ring.map((q) => w.frame.toLocal(q[0], q[1]));
+    plan = { frame: w.frame, polys: p.areas.map((poly) => poly.filter((ring) => ring.length > 2).map(local)), lines: p.areas.length ? [] : p.lines.filter((l) => l.length > 1).map(local) };
+    plans.set(p, plan);
+  }
+  return plan;
+}
+const planParts = (plan: PlanRings): Ring[][] => (plan.parts ??= plan.lines.length ? pieces(reshape({ ...plan, half: LINE_PISTE_HALF }, () => 0, 0)) : plan.polys.filter((r) => r.length));
+
+/** Un morceau de piste : ses contours du plan, ce qu'ils deviennent, et son tracé s'il a changé. */
+export interface PistePart {
+  plan: Ring[];
+  now: Ring[][];
+  course?: CourseEdit;
+}
+
+/** Changer un tracé est long : le résultat est gardé tant que la retouche et la piste sont les mêmes. */
+const bent = new WeakMap<CourseEdit, { plan: Ring[]; now: Ring[][] }>();
+
+/** Les morceaux d'une piste dont le tracé a changé ; rien si elle suit le plan. */
+export function pisteParts(w: Pick<World, 'frame'>, p: GamePiste, edits: MapEdits, always = false): PistePart[] | undefined {
+  const list = edits.courses.filter((e) => e.name === p.name && e.kind === p.kind);
+  if (!list.length && !always) return undefined;
+  const parts: PistePart[] = planParts(planRings(w, p)).map((plan) => ({ plan, now: [plan] }));
+  for (const e of list) {
+    const c = courseOf(w.frame, e);
+    // Le morceau qui porte cet axe.
+    const on = parts.map(({ plan }) => c.was.filter(([x, y]) => inRing(plan[0], x, y)).length);
+    const n = on.indexOf(Math.max(...on));
+    if (!(on[n] > c.was.length / 2) || parts[n].course) continue;
+    const { plan } = parts[n];
+    let made = bent.get(e);
+    if (made?.plan !== plan) bent.set(e, (made = { plan, now: bendPiece(plan, c) }));
+    parts[n] = { plan, now: made.now, course: e };
+  }
+  return always || parts.some((o) => o.course) ? parts : undefined;
+}
+
+/** Les contours d'une piste (en mètres), avec les retouches de tracé et de largeur de la carte du jeu. */
 export function pisteRings(w: Pick<World, 'frame'>, p: GamePiste, edits: MapEdits): { polys: Ring[][]; lines: Ring[]; reshaped: boolean } {
-  const local = (ring: Position[]) => ring.map((q) => w.frame.toLocal(q[0], q[1]));
-  const polys = p.areas.map((poly) => poly.filter((ring) => ring.length > 2).map(local));
-  const lines = p.areas.length ? [] : p.lines.filter((l) => l.length > 1).map(local);
-  const list = widthsOf(edits.widths, p, (at) => {
+  const parts = pisteParts(w, p, edits);
+  const { polys, lines } = parts ? { polys: parts.flatMap((o) => o.now), lines: [] } : planRings(w, p);
+  const list = touching(edits.widths, p, (at) => {
     const [x, y] = w.frame.toLocal(at[0], at[1]);
     return polys.some(([outer]) => outer && inRing(outer, x, y)) || lines.some((l) => l.some((q, i) => i > 0 && distanceTo(l[i - 1], q, x, y) < LINE_PISTE_HALF));
   });
   const { delta, most } = widening(w.frame, list);
-  if (!most) return { polys, lines, reshaped: false };
+  if (!most) return { polys, lines, reshaped: !!parts };
   return { polys: [reshape({ polys, lines, half: LINE_PISTE_HALF }, delta, most)], lines: [], reshaped: true };
 }
 
@@ -441,6 +499,8 @@ export function paintWorld(w: World, src: GameSource, edits: MapEdits = NO_EDITS
   w.pistes = src.pistes.map((p) => ({ name: p.name, kind: p.kind }));
   w.borders = [];
   w.parks = [];
+  w.banks = banksOf(w, src, edits);
+  w.redrawn = new Map();
   // Forêt : arbres mesurés par l'IGN, puis forêts dessinées sur le plan.
   if (w.canopy) for (let i = 0; i < w.canopy.length; i++) if (w.canopy[i] > TREE_MIN && trueAltitude(w, w.h[i]) < TREE_LINE) w.surf[i] = FOREST;
   for (const poly of src.forests) fillPolygon(w, poly.map(local), (i) => (w.surf[i] = FOREST));
@@ -448,7 +508,8 @@ export function paintWorld(w: World, src: GameSource, edits: MapEdits = NO_EDITS
   src.pistes.forEach((p, n) => {
     // Un itinéraire hors-piste n'est pas damé.
     if (UNGROOMED.has(p.kind) || !p.areas.length) return;
-    const { polys } = pisteRings(w, p, edits);
+    const { polys, reshaped } = pisteRings(w, p, edits);
+    if (reshaped) w.redrawn.set(p, polys.flat());
     for (const poly of polys) for (const ring of poly) w.borders.push({ piste: n + 1, ring });
     for (const poly of polys)
       fillPolygon(w, poly, (i) => {
@@ -463,7 +524,8 @@ export function paintWorld(w: World, src: GameSource, edits: MapEdits = NO_EDITS
   const anyZone = hasPisteZones(src);
   src.pistes.forEach((p, n) => {
     if (p.areas.length || anyZone || UNGROOMED.has(p.kind)) return;
-    const { polys, lines } = pisteRings(w, p, edits);
+    const { polys, lines, reshaped } = pisteRings(w, p, edits);
+    if (reshaped) w.redrawn.set(p, polys.flat());
     const paint = (i: number) => {
       if (zoned[i]) return;
       w.surf[i] = PISTE;
@@ -627,6 +689,37 @@ function flatsOf(w: World, edits: MapEdits): Flat[] {
     }),
   );
   return [...added, ...ends].filter((f) => cellIndex(w, f.x, f.y) >= 0);
+}
+
+/** L'axe d'un morceau de piste ; gardé tant que ses contours sont les mêmes. */
+const axes = new WeakMap<Ring[], Ring>();
+export function axisAt(rings: Ring[]): Ring {
+  let axis = axes.get(rings);
+  if (!axis) axes.set(rings, (axis = axisOf(rings)));
+  return axis;
+}
+
+/** Le milieu d'une piste là où l'on regarde : son tracé refait, sinon l'axe de ses contours. */
+function middleAt(w: Pick<World, 'frame'>, p: GamePiste, edits: MapEdits, x: number, y: number): Ring {
+  const parts = pisteParts(w, p, edits, true)!;
+  const part = parts.find((o) => o.now.some(([r]) => inRing(r, x, y))) ?? parts[0];
+  if (!part) return [];
+  return part.course ? courseLine(courseOf(w.frame, part.course)) : axisAt(part.plan);
+}
+
+/** Les dévers de la carte du jeu, prêts à être posés sur le relief. */
+function banksOf(w: World, src: GameSource, edits: MapEdits): Bank[] {
+  if (!edits.tilts.length) return [];
+  return src.pistes.flatMap((p) => {
+    if (!edits.tilts.some((e) => e.name === p.name && e.kind === p.kind)) return [];
+    const rings = pisteOutline(w, p, edits);
+    const list = touching(edits.tilts, p, () => true).filter(({ at }) => !!crossAt(rings, ...w.frame.toLocal(at[0], at[1])));
+    // D'abord toute la piste, puis les endroits réglés à part.
+    return [...list.filter((e) => e.reach === undefined), ...list.filter((e) => e.reach !== undefined)].map((e): Bank => {
+      const [x, y] = w.frame.toLocal(e.at[0], e.at[1]);
+      return { rings, line: middleAt(w, p, edits, x, y), x, y, dir: (e.dir * Math.PI) / 180, slope: e.tilt / 100, ...(e.reach === undefined ? {} : { reach: e.reach }) };
+    });
+  });
 }
 
 /** Les plats de la carte du jeu où la neige est damée : on y roule et on y glisse comme sur une piste. */
@@ -969,10 +1062,12 @@ export function snowCover(w: World): void {
 /**
  * Le travail de la dameuse sur le relief : une couche de neige efface les petits mouvements du
  * terrain sur les pistes, et la neige est aplanie au pied et en haut des remontées, pour que les
- * gares soient posées à plat, et sur les plats de la carte du jeu.
+ * gares soient posées à plat, et sur les plats de la carte du jeu. Les dévers réglés passent avant.
  */
 export function groomRelief(w: World): void {
   levelPaths(w);
+  const lean = () => w.banks.forEach((b) => bankRelief(w, (x, y) => heightAt(w, x, y), b));
+  lean();
   // Les plats ajoutés d'abord : une gare posée dessus est à leur hauteur.
   const planes: Plane[] = [];
   const added = w.flats.filter((f) => !f.lift);
@@ -982,6 +1077,8 @@ export function groomRelief(w: World): void {
   // La neige arrondit le bord de ces terrasses ; le plat lui-même le reste.
   const before = planes.map(({ f }) => heightAt(w, f.x, f.y));
   snowCover(w);
+  // Elle rabote aussi les dévers : la machine les reprend.
+  lean();
   const after = planes.map(({ f }, i) => heightAt(w, f.x, f.y) - before[i]);
   planes.forEach((p, i) => level(w, { ...p, z: p.z + after[i] }, Math.min(p.f.edge, 9)));
 }
@@ -1199,6 +1296,13 @@ export function usedPistes(src: GameSource): GamePiste[] {
   return hasPisteZones(src) ? src.pistes.filter((p) => p.areas.length) : src.pistes;
 }
 
+/** Les points connus d'une piste (m) : ses bords tels que la carte du jeu les a refaits, ou ceux du plan. */
+export function pisteDots(w: World, p: GamePiste): Point[] {
+  const now = w.redrawn.get(p);
+  if (now) return now.flat();
+  return (p.areas.length ? p.areas.flatMap((a) => a[0] ?? []) : p.lines.flat()).map((q) => w.frame.toLocal(q[0], q[1]));
+}
+
 export function departures(w: World, src: GameSource): Departure[] {
   const out: Departure[] = [];
   const [W, S, E, N] = worldBbox(w);
@@ -1229,9 +1333,7 @@ export function departures(w: World, src: GameSource): Departure[] {
     let best: [number, number] | undefined;
     let alt = -Infinity;
     // Avec des bordures, le haut de la zone (le tracé peut la dépasser).
-    const pts = p.areas.length ? p.areas.flatMap((a) => a[0] ?? []) : p.lines.flat();
-    for (const q of pts) {
-      const [x, y] = w.frame.toLocal(q[0], q[1]);
+    for (const [x, y] of pisteDots(w, p)) {
       if (!ok(x, y)) continue;
       const z = heightAt(w, x, y);
       if (z > alt) {

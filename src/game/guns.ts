@@ -154,6 +154,9 @@ export interface GunEdit {
   from?: Position;
   dir?: number;
   tilt?: number;
+  /** L'orientation de la carte du jeu quand le nivoculteur l'a réglé : si la carte change, elle l'emporte. */
+  aim?: number;
+  lean?: number;
   /** Renversé, tombé de ce côté (degrés). */
   down?: number;
   heaps?: [lng: number, lat: number, dir: number, volume: number][];
@@ -175,6 +178,7 @@ export function parseGuns(data: unknown): GunEdits {
     if (at && from) Object.assign(e, { at, from });
     if (num(v.dir)) e.dir = v.dir;
     if (num(v.tilt)) e.tilt = Math.max(0, Math.min(45, v.tilt));
+    for (const k of ['aim', 'lean'] as const) if (num(v[k])) e[k] = v[k];
     if (num(v.down)) e.down = v.down;
     if (Array.isArray(v.heaps)) e.heaps = v.heaps.filter((h) => place(h) && num(h[2]) && num(h[3]) && h[3] > 0).slice(-MOST_HEAPS).map((h) => [h[0], h[1], h[2], Math.min(HEAP_MAX, h[3])]);
     if (Object.keys(e).length) out[key] = e;
@@ -189,22 +193,26 @@ export const MOST_HEAPS = 4;
 /** Déplacé dans l'Éditeur de plus que cela (m), un canon oublie sa place du jeu. */
 const DRIFT = 4;
 
+const deg = (r: number): number => Math.round((((r / RAD) % 360) + 360) % 360);
+const asDeg = (r: number | undefined) => (r === undefined ? undefined : deg(r));
+
 /** Applique au domaine les canons déplacés, orientés, et leurs tas. */
 export function applyGuns(w: World, edits: GunEdits): void {
   for (const c of w.cannons) {
     c.home ??= [c.x, c.y];
     [c.x, c.y] = c.home;
-    c.moved = c.dir = c.tilt = c.down = c.heaps = undefined;
+    c.moved = c.down = c.heaps = undefined;
+    [c.dir, c.tilt] = [c.aim, c.lean];
     const e = c.key === undefined ? undefined : edits[c.key];
     if (!e) continue;
     if (e.at && e.from) {
       const [fx, fy] = w.frame.toLocal(e.from[0], e.from[1]);
       const [x, y] = w.frame.toLocal(e.at[0], e.at[1]);
-      if (Math.hypot(fx - c.home[0], fy - c.home[1]) < DRIFT && cellIndex(w, x, y) >= 0) [c.x, c.y, c.moved] = [x, y, true];
+      if (Math.hypot(fx - c.home[0], fy - c.home[1]) < DRIFT && cellIndex(w, x, y) >= 0) [c.x, c.y, c.moved, c.dir] = [x, y, true, undefined];
       else continue;
     }
-    if (e.dir !== undefined) c.dir = e.dir * RAD;
-    if (e.tilt !== undefined) c.tilt = e.tilt * RAD;
+    if (e.dir !== undefined && e.aim === asDeg(c.aim)) c.dir = e.dir * RAD;
+    if (e.tilt !== undefined && e.lean === asDeg(c.lean)) c.tilt = e.tilt * RAD;
     if (e.down !== undefined) c.down = e.down * RAD;
     if (e.heaps) c.heaps = e.heaps.map(([lng, lat, dir, volume]) => {
       const [x, y] = w.frame.toLocal(lng, lat);
@@ -217,13 +225,12 @@ export function applyGuns(w: World, edits: GunEdits): void {
 export function editsOf(w: World): GunEdits {
   const out: GunEdits = {};
   const at = (x: number, y: number): Position => w.frame.toLngLat(x, y).map((v) => +v.toFixed(7)) as Position;
-  const deg = (r: number) => Math.round((((r / RAD) % 360) + 360) % 360);
   for (const c of w.cannons) {
     if (c.key === undefined) continue;
     const e: GunEdit = {};
     if (c.moved && c.home) Object.assign(e, { at: at(c.x, c.y), from: at(...c.home) });
-    if (c.dir !== undefined) e.dir = deg(c.dir);
-    if (c.tilt !== undefined) e.tilt = Math.round(c.tilt / RAD);
+    if (c.dir !== undefined && (c.moved || asDeg(c.dir) !== asDeg(c.aim))) Object.assign(e, { dir: deg(c.dir) }, c.aim === undefined ? {} : { aim: deg(c.aim) });
+    if (c.tilt !== undefined && asDeg(c.tilt) !== asDeg(c.lean)) Object.assign(e, { tilt: deg(c.tilt) }, c.lean === undefined ? {} : { lean: deg(c.lean) });
     if (c.down !== undefined) e.down = deg(c.down);
     const heaps = c.heaps?.filter((h) => h.volume >= 1);
     if (heaps?.length) e.heaps = heaps.map((h) => [...at(h.x, h.y), deg(h.dir), Math.round(h.volume)] as [number, number, number, number]);

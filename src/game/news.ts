@@ -24,6 +24,8 @@ export interface News {
 
 /** De la plus récente à la plus ancienne. */
 export const NEWS: News[] = [
+  { n: 26, day: '2027-01-01', mode: 'tous', full: true, title: 'Tournez les canons sur la carte', text: 'Une flèche montre où tombe leur neige : verte sur la piste, orange à côté. Un bouton les tourne tous vers leur piste.' },
+  { n: 25, day: '2027-01-01', mode: 'tous', full: true, title: 'Redessinez les pistes', text: 'Changez leur tracé, allongez-les ou raccourcissez-les, et réglez leur dévers : onglet « Carte », outil « Pistes ».' },
   { n: 24, day: '2027-01-01', mode: 'nivoculteur', title: 'Le froid et le vent décident', text: 'Le vent pousse la neige à côté ? Tournez le canon. Il fait moins froid ? Réduisez son ouverture, sinon il fait de la glace.' },
   { n: 23, day: '2027-01-01', mode: 'nivoculteur', title: 'Les pistes du jour', text: 'Chaque journée demande de la neige sur quelques pistes. Seule compte celle qui tombe vraiment dessus.' },
   { n: 22, day: '2027-01-01', mode: 'ski', title: 'Changez de tenue', text: 'Course, freestyle, années 80, doudoune, pisteur… Huit personnages, ou le vôtre, pièce par pièce : onglet « Équipement ».' },

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { makeProject, parseProject } from '../src/editor/project';
 import { anchorsOf } from '../src/game/groomer';
-import { applyGuns, editsOf } from '../src/game/guns';
-import { isEdited, keptMap, newId, NO_EDITS, parseMap, toldMap, type FlatEdit, type MapEdits, type WidthEdit } from '../src/game/mapEdit';
+import { applyGuns, editsOf, headings, parseGuns, type GunEdits } from '../src/game/guns';
+import { isEdited, keptMap, newId, NO_EDITS, parseMap, toldMap, type CourseEdit, type FlatEdit, type MapEdits, type TiltEdit, type WidthEdit } from '../src/game/mapEdit';
+import { challenges } from '../src/game/progress';
 import { areaOf, crossAt, edgesAt, ovalDistance, ovalRing, reshape, type Ring } from '../src/game/rings';
-import { buildingAt, cellIndex, emptyWorld, Frame, groomRelief, heightAt, paintWorld, pisteAt, pisteOutline, pisteRings, setRelief, YARD_KIND, type GameSource, type World } from '../src/game/world';
+import { buildingAt, cellIndex, emptyWorld, Frame, groomRelief, heightAt, paintWorld, pisteAt, pisteDots, pisteOutline, pisteRings, setRelief, YARD_KIND, type GameSource, type World } from '../src/game/world';
 
 const frame = new Frame(0.56, 42.77);
 const ll = (x: number, y: number) => frame.toLngLat(x, y);
@@ -30,6 +31,18 @@ const on = (w: World, x: number, y: number) => pisteAt(w, x, y)?.name === 'baby'
 const widthAt = (w: World, src: GameSource, edits: MapEdits, x: number, y: number) => (crossAt(pisteRings(w, src.pistes[0], edits).polys.flat(), x, y)?.half ?? 0) * 2;
 const flat = (x: number, y: number, over: Partial<FlatEdit> = {}): FlatEdit => ({ at: ll(x, y), long: 60, wide: 40, dir: 90, slope: 0, rise: 0, edge: 20, groomed: true, ...over });
 const here = (y: number, left: number, right: number, reach = 60): WidthEdit => ({ name: 'baby', kind: 'bleue', at: ll(0, y), dir: 90, half: 20, left, right, reach });
+
+/** Le milieu de la piste (y = 0) tiré de `dx` mètres vers l'est. */
+const bend = (dx: number, over: Partial<CourseEdit> = {}): CourseEdit => ({
+  name: 'baby',
+  kind: 'bleue',
+  was: [ll(0, 280), ll(0, 100), ll(0, 0), ll(0, -100), ll(0, -280)],
+  now: [ll(0, 280), ll(0, 100), ll(dx, 0), ll(0, -100), ll(0, -280)],
+  before: 0,
+  cut: [0, 0],
+  ...over,
+});
+const lean = (y: number, tilt: number, reach: number): TiltEdit => ({ name: 'baby', kind: 'bleue', at: ll(0, y), dir: 90, tilt, reach });
 
 describe('contours : mesurer et élargir', () => {
   it('les deux bords dans une direction : derrière, puis devant', () => {
@@ -137,6 +150,66 @@ describe('carte du jeu : largeur des pistes', () => {
   });
 });
 
+describe('carte du jeu : tracé, longueur et dévers', () => {
+  it('le milieu tiré de 60 m : la neige damée et les jalons suivent, les bouts restent', () => {
+    const w = domain({ courses: [bend(60)] });
+    expect([on(w, 60, 0), on(w, -10, 0), on(w, 0, 270), on(w, 0, -270)]).toEqual([true, false, true, true]);
+    expect(Math.max(...w.borders[0].ring.map(([x]) => x))).toBeGreaterThan(74);
+    expect(w.redrawn.get(BABY)).toBeDefined();
+  });
+
+  it('une largeur réglée s’ajoute au nouveau tracé', () => {
+    const edits: MapEdits = { ...NO_EDITS, courses: [bend(60)], widths: [{ name: 'baby', kind: 'bleue', at: ll(60, 0), all: 10 }] };
+    const w = domain(edits);
+    expect(widthAt(w, source(), edits, 60, 0)).toBeGreaterThan(56);
+    expect([on(w, 84, 0), on(domain({ courses: [bend(60)] }), 84, 0)]).toEqual([true, false]);
+  });
+
+  it('allongée en bas et coupée en haut : le départ et l’arrivée des défis suivent', () => {
+    const now = [...bend(0).now, ll(0, -370)];
+    const src = source();
+    const edits = { courses: [bend(0, { now, cut: [100, 0] })] };
+    const w = domain(edits, src);
+    expect([on(w, 0, 250), on(w, 0, 150), on(w, 0, -380)]).toEqual([false, true, true]);
+    const ys = pisteDots(w, BABY).map(([, y]) => y);
+    expect(Math.max(...ys)).toBeCloseTo(180, -1);
+    expect(Math.min(...ys)).toBeCloseTo(-390, -1);
+    const [c] = challenges(w, src);
+    expect(c.start[1]).toBeCloseTo(180, -1);
+    expect(c.finish[1]).toBeCloseTo(-390, -1);
+  });
+
+  it('un tracé qui ne répond plus à aucune piste est ignoré', () => {
+    const far = bend(0, { was: bend(0).was.map(([a, b]) => [a + 0.004, b]) });
+    const w = domain({ courses: [far] });
+    expect(w.redrawn.size).toBe(0);
+    expect(on(w, 0, 0)).toBe(true);
+  });
+
+  it('deux morceaux du même nom : seul celui qu’on a tiré bouge', () => {
+    const two: Piste = { name: 'baby', kind: 'bleue', areas: [...BABY.areas, [box(300, -300, 340, 300).map(([x, y]) => ll(x, y))]], lines: [] };
+    const w = domain({ courses: [bend(60)] }, source({ pistes: [two] }));
+    expect([on(w, 60, 0), on(w, 320, 0), on(w, 380, 0)]).toEqual([true, true, false]);
+  });
+
+  it('le dévers penche la neige damée, et la pente en long reste', () => {
+    const across = (w: World, y: number) => (heightAt(w, -12, y) - heightAt(w, 12, y)) / 24;
+    const plain = groomed();
+    expect(across(plain, 0)).toBeCloseTo(0, 2);
+    const w = groomed({ tilts: [lean(0, 10, 100)] });
+    expect(across(w, 0)).toBeCloseTo(0.1, 2);
+    expect(across(w, 200)).toBeCloseTo(0, 2);
+    expect(heightAt(w, 0, 40) - heightAt(w, 0, -40)).toBeCloseTo(24, 0);
+    const whole = groomed({ tilts: [{ name: 'baby', kind: 'bleue', at: ll(0, 0), dir: 90, tilt: -10 }] });
+    for (const y of [-200, 0, 200]) expect(across(whole, y)).toBeCloseTo(-0.1, 2);
+  });
+
+  it('sur le nouveau tracé aussi', () => {
+    const w = groomed({ courses: [bend(60)], tilts: [{ ...lean(0, 10, 60), at: ll(60, 0) }] });
+    expect((heightAt(w, 50, 0) - heightAt(w, 70, 0)) / 20).toBeGreaterThan(0.07);
+  });
+});
+
 describe('carte du jeu : les plats', () => {
   const range = (w: World, x: number, y: number, rx: number, ry: number) => {
     const z: number[] = [];
@@ -238,11 +311,52 @@ describe('carte du jeu : canons et ancrages', () => {
   });
 });
 
+describe('carte du jeu : orientation des canons', () => {
+  const RAD = Math.PI / 180;
+  const src = source({ cannons: [{ coord: ll(30, 0), kind: 'snow_lance', name: '12' }] });
+  const turned = { guns: [{ id: '12', from: ll(30, 0), at: ll(30, 0), dir: 90, tilt: 25 }] };
+  const ready = (edits: Partial<MapEdits>, made: GunEdits = {}) => {
+    const w = domain(edits, src);
+    applyGuns(w, made);
+    return w;
+  };
+
+  it('le canon souffle là où la carte le dit, sinon vers la piste', () => {
+    const plain = ready({});
+    expect(Math.sin(headings(plain)[0])).toBeLessThan(-0.3);
+    const w = ready(turned);
+    expect(headings(w)[0]).toBeCloseTo(90 * RAD, 5);
+    expect(w.cannons[0].tilt).toBeCloseTo(25 * RAD, 5);
+    expect(w.cannons[0].moved).toBeFalsy();
+    // Ce n'est pas le nivoculteur qui l'a changé.
+    expect(editsOf(w)).toEqual({});
+  });
+
+  it('le nivoculteur le tourne ensuite à sa façon ; une nouvelle orientation de la carte l’emporte', () => {
+    const w = ready(turned);
+    w.cannons[0].dir = 200 * RAD;
+    const made = editsOf(w);
+    expect(made).toEqual({ 12: { dir: 200, aim: 90 } });
+    expect(headings(ready(turned, parseGuns(JSON.parse(JSON.stringify(made)))))[0]).toBeCloseTo(200 * RAD, 5);
+    expect(headings(ready({ guns: [{ ...turned.guns[0], dir: 45 }] }, made))[0]).toBeCloseTo(45 * RAD, 5);
+    // Réglé avant que la carte ne le tourne : même chose.
+    expect(headings(ready(turned, { 12: { dir: 10 } }))[0]).toBeCloseTo(90 * RAD, 5);
+    expect(headings(ready({}, { 12: { dir: 10 } }))[0]).toBeCloseTo(10 * RAD, 5);
+  });
+
+  it('un canon ajouté peut être tourné lui aussi', () => {
+    const w = ready({ guns: [{ id: 'jeu-1', at: ll(-30, 50), kind: 'snow_cannon', dir: 90 }] });
+    expect(headings(w)[1]).toBeCloseTo(90 * RAD, 5);
+  });
+});
+
 describe('carte du jeu : enregistrement', () => {
   const edits: MapEdits = {
     flats: [flat(300, 0), flat(0, 0, { lift: 'Record:1' })],
+    courses: [bend(40)],
     widths: [here(0, 0, 20), { name: 'baby', kind: 'bleue', at: ll(0, 0), all: 5 }],
-    guns: [{ id: '12', from: ll(30, 0), at: ll(28, -90) }, { id: '57', from: ll(-30, 50), gone: true }, { id: 'jeu-1', at: ll(40, 10), kind: 'snow_cannon', name: '300' }],
+    tilts: [lean(0, 8, 90), { name: 'baby', kind: 'bleue', at: ll(0, 0), dir: 90, tilt: -4 }],
+    guns: [{ id: '12', from: ll(30, 0), at: ll(28, -90), dir: 270, tilt: 20 }, { id: '57', from: ll(-30, 50), gone: true }, { id: 'jeu-1', at: ll(40, 10), kind: 'snow_cannon', name: '300' }],
     anchors: [{ id: 'jeu-1', at: ll(0, 280), guess: true }, { id: 'jeu-2', at: ll(0, 290), guess: true, gone: true }],
   };
 
@@ -260,7 +374,7 @@ describe('carte du jeu : enregistrement', () => {
   });
 
   it('dit en clair ce qui est retouché', () => {
-    expect(toldMap(edits)).toBe('2 plats, 2 largeurs de piste, 3 canons et 1 ancrage');
+    expect(toldMap(edits)).toBe('2 plats, 1 tracé de piste, 2 largeurs de piste, 2 dévers, 3 canons et 1 ancrage');
     expect([toldMap(NO_EDITS), isEdited(NO_EDITS), isEdited(edits)]).toEqual(['', false, true]);
     expect(newId(edits.guns)).toBe('jeu-2');
   });

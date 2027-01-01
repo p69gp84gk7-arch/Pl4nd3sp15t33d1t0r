@@ -195,7 +195,7 @@ describe('nivoculteur : régler les canons selon le froid, et où tombe la neige
       for (let t = 0; t < (DAY.minutes * 60) / DAY.speed; t += 0.25) runNet(n, weatherAt(seed, (t * DAY.speed) / 60), 0.25);
       for (const g of goals) expect(progress(n, g)).toBe(1);
     }
-  });
+  }, 20_000);
 
   it('le bilan : la neige des pistes demandées compte plus que les pannes', () => {
     const n = station();

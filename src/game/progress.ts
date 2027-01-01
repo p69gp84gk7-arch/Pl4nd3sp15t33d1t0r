@@ -125,7 +125,8 @@ export function challenges(w: World, src: GameSource): Challenge[] {
   for (const p of usedPistes(src)) {
     const key = pisteKey(p);
     if (!key || p.kind.startsWith('fun:') || p.kind === 'horspiste') continue;
-    const pts = [...p.lines.flat(), ...p.areas.flatMap((a) => a[0] ?? [])].map((q) => w.frame.toLocal(q[0], q[1]));
+    const redrawn = w.redrawn.get(p);
+    const pts = redrawn ? redrawn.flat() : [...p.lines.flat(), ...p.areas.flatMap((a) => a[0] ?? [])].map((q) => w.frame.toLocal(q[0], q[1]));
     let hi: [number, number] | undefined;
     let lo: [number, number] | undefined;
     let zHi = -Infinity;

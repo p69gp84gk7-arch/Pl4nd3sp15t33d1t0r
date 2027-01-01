@@ -7889,6 +7889,13 @@ body.mode-game #map {
   color: #6522b5;
 }
 @media (max-width: 640px) {
+  .map-choice {
+    align-self: stretch;
+  }
+  .map-editor .map-choice button {
+    flex: 1;
+    padding: 0 6px;
+  }
   .map-tabs {
     right: 118px;
     height: 50px;

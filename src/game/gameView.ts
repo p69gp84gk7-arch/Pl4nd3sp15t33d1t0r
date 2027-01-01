@@ -1494,7 +1494,7 @@ export class GameView {
       this.snow.freshDay();
       this.startSnow(home);
     });
-    const changed = w?.cannons.some((c) => c.moved || c.dir !== undefined || c.tilt !== undefined || c.down !== undefined || c.heaps?.length);
+    const changed = !!w && Object.keys(editsOf(w)).length > 0;
     const undo = el('button', { type: 'button' }, icon('undo'), 'Remettre les canons d’origine');
     undo.addEventListener('click', () => {
       if (!confirm('Remettre tous les canons debout, à leur place et dans leur sens d’origine, et effacer leurs tas de neige ?')) return;
@@ -1799,7 +1799,7 @@ export class GameView {
     open.addEventListener('click', () => this.openEditor(toMenu));
     const undo = el('button', { type: 'button' }, icon('undo'), 'Remettre la carte d’origine');
     undo.addEventListener('click', () => {
-      if (!confirm('Effacer toutes vos retouches de la carte (plats, largeurs, canons et ancrages) et revenir au plan ?')) return;
+      if (!confirm('Effacer toutes vos retouches de la carte (plats, pistes, canons et ancrages) et revenir au plan ?')) return;
       this.opts.map.write?.({});
       this.showLoading('Le domaine se refait…');
       this.invalidate();
@@ -1817,8 +1817,8 @@ export class GameView {
         'ul',
         { class: 'groom-help' },
         row('Plats', 'mettre une zone à plat, ou régler celui d’une gare : taille, pente gardée, hauteur, talus.'),
-        row('Pistes', 'élargir ou rétrécir, à un endroit ou partout. Les jalons et la neige damée suivent.'),
-        row('Canons', 'les déplacer, en ajouter (perche ou ventilateur), en enlever.'),
+        row('Pistes', 'changer le tracé, allonger ou raccourcir, élargir ou rétrécir, régler le dévers. Les jalons et la neige damée suivent.'),
+        row('Canons', 'les déplacer, les tourner, en ajouter (perche ou ventilateur), en enlever. Une flèche montre où tombe leur neige.'),
         row('Ancrages', 'déplacer, ajouter ou enlever les points où la dameuse accroche son treuil.'),
       ),
       el('p', { class: 'hint' }, 'Tout s’enregistre au fur et à mesure, pour le ski, le damage et le nivoculteur. Les autres joueurs jouent sur cette carte ; seuls les comptes qui ont accès à toute l’application peuvent la modifier.'),

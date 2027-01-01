@@ -395,16 +395,25 @@ Quatre outils :
   **pente gardée** (0 à 15 %), sa **hauteur** (en déblai ou en remblai, ± 4 m) et la longueur du **talus** qui
   rejoint le terrain. On le glisse pour le déplacer, et ses deux flèches règlent sa taille. Les plats que le jeu fait
   seul au pied et en haut des **remontées** se règlent aussi. En vert : ce qui est déjà presque plat (moins de 5 %) ;
-- **Pistes** : toucher une piste montre sa **largeur à cet endroit**. On l'élargit ou on la rétrécit **là**, sur la
-  longueur voulue, ou **partout**. Tirer une seule flèche ne change qu'un bord. Jalons, neige damée et forêt suivent ;
-- **Canons** et **Ancrages** : glisser pour déplacer, toucher un endroit libre pour en ajouter (perche ou
-  ventilateur, numéro), « Enlever » ; ce qu'on a enlevé reste marqué d'une croix et se remet.
+- **Pistes** : toucher une piste, puis choisir ce qu'on règle. Jalons, neige damée et forêt suivent toujours :
+  - **Tracé** : des points violets le long de la piste ; en tirer un déplace la piste là, avec ses canons, sans changer
+    sa largeur. Le plan d'origine reste en pointillé ;
+  - **Longueur** : tirer la flèche d'un bout (ou son curseur) allonge la piste, même en tournant, ou la raccourcit ;
+  - **Largeur** : élargir ou rétrécir **à cet endroit**, sur la longueur voulue, ou **toute la piste**. Tirer une seule
+    flèche ne change qu'un bord ;
+  - **Dévers** : de combien la neige penche d'un bord à l'autre (± 25 %), à cet endroit ou partout. Le milieu de la
+    piste garde son altitude, un talus rejoint le terrain, et une flèche montre le côté bas ;
+- **Canons** : glisser pour déplacer, tirer la flèche pour **tourner**, curseur pour l'**inclinaison**. La flèche est
+  verte si la neige tombe sur une piste, orange sinon ; « Tourner vers la piste » la remet dessus, pour un canon ou
+  pour tous. Toucher un endroit libre en ajoute un (perche ou ventilateur, numéro), « Enlever » l'enlève ;
+- **Ancrages** : glisser, ajouter, enlever. Ce qu'on a enlevé reste marqué d'une croix et se remet.
 
 Chaque changement **s'annule** (bouton ou Ctrl+Z) et s'enregistre aussitôt avec le plan, donc aussi dans le tableur,
 d'où les autres joueurs la reçoivent. « Aller voir » rejoint l'endroit à
 skis, « D'origine » défait une retouche, « Remettre la carte d'origine » les défait toutes. Au clavier : les flèches
 déplacent d'un mètre (cinq avec Maj), Suppr enlève, Échap lâche puis ferme. Les retouches valent pour le ski, le
-damage et le nivoculteur ; changer la largeur des pistes ou la place des canons recommence la nuit de damage.
+damage et le nivoculteur ; changer une piste ou la place des canons recommence la nuit de damage. Un canon tourné sur
+la carte reste réglable par le nivoculteur ; si la carte le tourne de nouveau, elle l'emporte.
 Une retouche dont la piste, le canon ou l'ancrage n'est plus sur le plan est simplement laissée de côté.
 
 **Les nouveautés** sont annoncées aux joueurs. Tant qu'il y en a à lire, l'onglet **Jeu** porte un point
@@ -1397,9 +1406,11 @@ src/
     plan.ts          le plan vu de dessus (petit plan et carte des départs)
     bigMap.ts        la carte en plein écran : zoom, doigts, souris
     startMap.ts      celle où l'on place le départ
-    mapEditor.ts     l'éditeur de carte : plats, largeur des pistes, canons, ancrages
+    mapEditor.ts     l'éditeur de carte : plats, pistes, canons, ancrages (mapDraw.ts : son dessin)
     mapEdit.ts       ses retouches : limites, enregistrement, et ce qu'elles changent
     rings.ts         calcul des contours : largeur d'une piste, élargir, rétrécir
+    course.ts        le tracé d'une piste : trouver son axe, le déplacer, l'allonger, le raccourcir
+    bank.ts          le dévers : le mesurer, et pencher la neige d'un bord à l'autre
     outfits.ts       les tenues : coupes, personnages tout prêts (portrait.ts : leur photo dans le menu)
     park.ts          les snowparks : kicks et box (parkModels.ts : leur dessin)
     parkEdit.ts      refaire un snowpark : préformes, place libre, enregistrement
