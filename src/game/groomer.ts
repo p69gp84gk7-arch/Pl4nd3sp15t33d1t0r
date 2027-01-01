@@ -631,7 +631,7 @@ function pisteNear(w: World, x: number, y: number): string {
 
 /** Les vrais ancrages, placés sur le plan dans l'Éditeur ; à défaut, ceux que le relief suggère. */
 export const anchorsOf = (w: World): Anchor[] =>
-  w.anchors.length ? w.anchors.map(({ x, y, num, note }) => ({ x, y, z: heightAt(w, x, y) + 0.9, name: pisteNear(w, x, y), serves: 0, ...(num ? { num } : {}), ...(note ? { note } : {}) })) : likelyAnchors(w);
+  !w.guessAnchors ? w.anchors.map(({ x, y, num, note }) => ({ x, y, z: heightAt(w, x, y) + 0.9, name: pisteNear(w, x, y), serves: 0, ...(num ? { num } : {}), ...(note ? { note } : {}) })) : likelyAnchors(w);
 
 /**
  * Sans ancrage sur le plan : au-dessus de chaque passage raide d'une piste, là où la pente se calme. De chaque

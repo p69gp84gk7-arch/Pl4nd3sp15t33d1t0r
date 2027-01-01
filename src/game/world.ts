@@ -6,8 +6,10 @@
  * Google Earth) en priorité, sinon une bande autour du tracé de la piste.
  */
 import type { Position } from 'geojson';
+import { editSpots, flatOf, liftKey, NO_EDITS, widening, widthsOf, type Flat, type MapEdits } from './mapEdit';
 import { ParkGround, type Park } from './park';
 import type { Ground, Surface } from './physics';
+import { ovalDistance, ovalRing, reshape, type Ring } from './rings';
 
 export type Bbox = [number, number, number, number];
 
@@ -131,6 +133,8 @@ export interface Cannon {
   num?: number;
   /** Ce qui le reconnaît d'une fois à l'autre : son nom, ou sa place. */
   key?: string;
+  /** Sa place sur le plan (longitude, latitude), s'il en vient. */
+  plan?: Position;
   /** Changé par le nivoculteur (voir guns.ts) : sa place d'avant, son orientation, ses tas. */
   home?: [number, number];
   moved?: boolean;
@@ -139,6 +143,16 @@ export interface Cannon {
   heaps?: { x: number; y: number; dir: number; volume: number }[];
   /** Renversé par une machine : de quel côté il est tombé (radians). Le nivoculteur le relève. */
   down?: number;
+}
+
+/** Un ancrage de treuil du plan, et ce qui le reconnaît d'une fois à l'autre. */
+export interface PlanAnchor {
+  x: number;
+  y: number;
+  num: string;
+  note?: string;
+  key?: string;
+  plan?: Position;
 }
 
 export interface World {
@@ -162,8 +176,11 @@ export interface World {
   lifts: { name: string; kind: string; pts: [number, number][]; seats?: number }[];
   /** Canons à neige (m, repère local). */
   cannons: Cannon[];
-  /** Ancrages de treuil placés sur le plan (m, repère local). */
-  anchors: { x: number; y: number; num: string; note?: string }[];
+  /** Ancrages de treuil du plan et de la carte du jeu (m, repère local). Aucun et `guess` : le jeu les devine d'après le relief. */
+  anchors: PlanAnchor[];
+  guessAnchors: boolean;
+  /** Là où la neige est mise à plat : au bout de chaque remontée, et les plats de la carte du jeu. */
+  flats: Flat[];
   /** Bâtiments (contour en m, hauteur en m). */
   buildings: { ring: [number, number][]; height: number; kind?: string; name?: string }[];
   /** Filets de protection et barrières à neige (lignes en m, repère local). */
@@ -200,6 +217,8 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     lifts: [],
     cannons: [],
     anchors: [],
+    guessAnchors: true,
+    flats: [],
     buildings: [],
     fences: [],
     signs: [],
@@ -356,7 +375,7 @@ export const TREE_LINE = 2100;
  * tracés là où il n'y a pas de zone), forêts du plan et arbres mesurés, remontées.
  */
 /** Pistes qui ne sont pas damées (itinéraires hors-piste, randonnée). */
-const UNGROOMED = new Set(['horspiste', 'rando']);
+export const UNGROOMED = new Set(['horspiste', 'rando']);
 
 /**
  * Le plan a-t-il les vraies bordures des pistes ? Une ou deux zones isolées (un espace débutant)
@@ -375,7 +394,46 @@ const YARD_RADIUS = 36;
 const YARD_WAY = 11;
 const YARD_REACH = 110;
 
-export function paintWorld(w: World, src: GameSource): void {
+/** Les contours d'une piste (en mètres), avec les retouches de largeur de la carte du jeu. */
+export function pisteRings(w: Pick<World, 'frame'>, p: GamePiste, edits: MapEdits): { polys: Ring[][]; lines: Ring[]; reshaped: boolean } {
+  const local = (ring: Position[]) => ring.map((q) => w.frame.toLocal(q[0], q[1]));
+  const polys = p.areas.map((poly) => poly.filter((ring) => ring.length > 2).map(local));
+  const lines = p.areas.length ? [] : p.lines.filter((l) => l.length > 1).map(local);
+  const list = widthsOf(edits.widths, p, (at) => {
+    const [x, y] = w.frame.toLocal(at[0], at[1]);
+    return polys.some(([outer]) => outer && inRing(outer, x, y)) || lines.some((l) => l.some((q, i) => i > 0 && distanceTo(l[i - 1], q, x, y) < LINE_PISTE_HALF));
+  });
+  const { delta, most } = widening(w.frame, list);
+  if (!most) return { polys, lines, reshaped: false };
+  return { polys: [reshape({ polys, lines, half: LINE_PISTE_HALF }, delta, most)], lines: [], reshaped: true };
+}
+
+/** Le contour dessiné d'une piste : ses zones, ou la bande autour de son tracé. */
+export function pisteOutline(w: Pick<World, 'frame'>, p: GamePiste, edits: MapEdits): Ring[] {
+  const { polys, lines } = pisteRings(w, p, edits);
+  return lines.length ? reshape({ polys, lines, half: LINE_PISTE_HALF }, () => 0, 0) : polys.flat();
+}
+
+/** Distance d'un point à un segment (m). */
+function distanceTo([ax, ay]: [number, number], [bx, by]: [number, number], x: number, y: number): number {
+  const [dx, dy] = [bx - ax, by - ay];
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - ax - dx * t, y - ay - dy * t);
+}
+
+/** Un nom pour chaque chose du plan : le sien (ou sa place), et un numéro si deux le partagent. */
+function namer(): (name: string | undefined, coord: Position) => string {
+  const seen = new Map<string, number>();
+  return (name, coord) => {
+    const id = name?.trim() || coord.map((v) => v.toFixed(5)).join(',');
+    const twin = (seen.get(id) ?? 0) + 1;
+    seen.set(id, twin);
+    return twin > 1 ? `${id}#${twin}` : id;
+  };
+}
+
+/** `edits` : les retouches de la carte du jeu, posées par-dessus le plan. */
+export function paintWorld(w: World, src: GameSource, edits: MapEdits = NO_EDITS): void {
   const { frame } = w;
   const local = (ring: Position[]) => ring.map((p) => frame.toLocal(p[0], p[1]));
   w.surf.fill(SNOW);
@@ -389,10 +447,11 @@ export function paintWorld(w: World, src: GameSource): void {
   // Les zones de pistes (vraies bordures), puis les tracés seuls.
   src.pistes.forEach((p, n) => {
     // Un itinéraire hors-piste n'est pas damé.
-    if (UNGROOMED.has(p.kind)) return;
-    for (const poly of p.areas) for (const ring of poly) if (ring.length > 2) w.borders.push({ piste: n + 1, ring: local(ring) });
-    for (const poly of p.areas)
-      fillPolygon(w, poly.map(local), (i) => {
+    if (UNGROOMED.has(p.kind) || !p.areas.length) return;
+    const { polys } = pisteRings(w, p, edits);
+    for (const poly of polys) for (const ring of poly) w.borders.push({ piste: n + 1, ring });
+    for (const poly of polys)
+      fillPolygon(w, poly, (i) => {
         w.surf[i] = PISTE;
         w.piste[i] = n + 1;
       });
@@ -404,41 +463,51 @@ export function paintWorld(w: World, src: GameSource): void {
   const anyZone = hasPisteZones(src);
   src.pistes.forEach((p, n) => {
     if (p.areas.length || anyZone || UNGROOMED.has(p.kind)) return;
-    for (const line of p.lines) {
-      if (line.length < 2) continue;
-      for (const side of [-1, 1]) w.borders.push({ piste: n + 1, ring: offsetLine(local(line), LINE_PISTE_HALF * side), open: true });
+    const { polys, lines } = pisteRings(w, p, edits);
+    const paint = (i: number) => {
+      if (zoned[i]) return;
+      w.surf[i] = PISTE;
+      if (!w.piste[i]) w.piste[i] = n + 1;
+    };
+    for (const line of lines) for (const side of [-1, 1]) w.borders.push({ piste: n + 1, ring: offsetLine(line, LINE_PISTE_HALF * side), open: true });
+    for (const line of lines) strokeLine(w, line, LINE_PISTE_HALF, paint);
+    for (const poly of polys) {
+      for (const ring of poly) w.borders.push({ piste: n + 1, ring });
+      fillPolygon(w, poly, paint);
     }
-    for (const line of p.lines)
-      strokeLine(w, local(line), LINE_PISTE_HALF, (i) => {
-        if (zoned[i]) return;
-        w.surf[i] = PISTE;
-        if (!w.piste[i]) w.piste[i] = n + 1;
-      });
   });
   joinPistes(w);
   w.lifts = src.lifts
     .filter((l) => l.line.length >= 2)
     .map((l) => ({ name: l.name, kind: l.kind, pts: local(l.line), ...(l.seats ? { seats: l.seats } : {}) }));
   const [W, S, E, N] = worldBbox(w);
-  const keys = new Map<string, number>();
-  w.cannons = (src.cannons ?? []).flatMap((c) => {
-    const id = c.name?.trim() || c.coord.map((v) => v.toFixed(5)).join(',');
-    const twin = (keys.get(id) ?? 0) + 1;
-    keys.set(id, twin);
+  const inside = ([x, y]: [number, number]) => x >= W && x <= E && y >= S && y <= N;
+  const gunKey = namer();
+  const guns = (src.cannons ?? []).flatMap((c): Cannon[] => {
+    const key = gunKey(c.name, c.coord);
     const [x, y] = frame.toLocal(c.coord[0], c.coord[1]);
-    if (x < W || x > E || y < S || y > N) return [];
+    if (!inside([x, y])) return [];
     // Sur le domaine, le numéro du canon dit si c'est une perche ou un ventilateur.
     const num = cannonNumber(c.name);
     const kind = num !== undefined ? (FAN_GUNS.has(num) ? 'snow_cannon' : 'snow_lance') : c.kind === 'snow_lance' ? 'snow_lance' : 'snow_cannon';
     // La hauteur notée ne vaut que pour le type noté.
     const height = c.kind === kind && c.height && c.height > 0 ? c.height : CANNON_HEIGHT[kind];
-    return [{ x, y, kind, height, key: twin > 1 ? `${id}#${twin}` : id, ...(num !== undefined ? { num } : {}) }];
+    return [{ x, y, kind, height, key, plan: c.coord, ...(num !== undefined ? { num } : {}) }];
   });
-  const inside = ([x, y]: [number, number]) => x >= W && x <= E && y >= S && y <= N;
-  w.anchors = (src.anchors ?? []).flatMap((a) => {
+  w.cannons = editSpots(frame, guns, edits.guns, ({ id, kind = 'snow_lance', name }, x, y) => {
+    const num = cannonNumber(name);
+    return { x, y, kind, height: CANNON_HEIGHT[kind], key: id, ...(num !== undefined ? { num } : {}) };
+  }).filter((c) => inside([c.x, c.y]));
+  const anchorKey = namer();
+  const anchors = (src.anchors ?? []).flatMap((a): PlanAnchor[] => {
+    const key = anchorKey(a.name, a.coord);
     const p = frame.toLocal(a.coord[0], a.coord[1]);
-    return inside(p) ? [{ x: p[0], y: p[1], num: a.name.trim(), ...(a.note ? { note: a.note } : {}) }] : [];
+    return inside(p) ? [{ x: p[0], y: p[1], num: a.name.trim(), key, plan: a.coord, ...(a.note ? { note: a.note } : {}) }] : [];
   });
+  // Les ancrages que le jeu avait devinés s'effacent devant les vrais.
+  const spots = anchors.length ? edits.anchors.filter((a) => !a.guess) : edits.anchors;
+  w.guessAnchors = !anchors.length && !spots.length;
+  w.anchors = editSpots(frame, anchors, spots, ({ id, name = '' }, x, y) => ({ x, y, num: name.trim(), key: id })).filter((a) => inside([a.x, a.y]));
   w.fences = (src.fences ?? []).flatMap((f) => {
     const pts = local(f.line);
     return pts.length > 1 && pts.some(inside) ? [{ kind: f.kind, pts }] : [];
@@ -461,12 +530,14 @@ export function paintWorld(w: World, src: GameSource): void {
     return [{ ring, height, ...(b.kind ? { kind: b.kind } : {}), ...(b.name ? { name: b.name } : {}) }];
   });
   clearStations(w);
+  w.flats = flatsOf(w, edits);
   // Un canon noté dans un bâtiment est planté juste devant.
   for (const c of w.cannons) {
     const house = buildingAt(w, c.x, c.y);
     if (house) [c.x, c.y] = outsideRing(house.ring, c.x, c.y, 1.5);
   }
   groomYards(w);
+  groomFlats(w, edits);
   w.peaks = (src.peaks ?? []).flatMap(({ coord, name, ele }) => {
     const [x, y] = w.frame.toLocal(coord[0], coord[1]);
     return cellIndex(w, x, y) < 0 ? [] : [{ x, y, name, ...(ele ? { ele } : {}) }];
@@ -533,6 +604,48 @@ function clearStations(w: World): void {
     }
   }
 }
+
+/** Autour d'une gare : rayon plat, puis longueur du talus qui rejoint la pente (m). */
+const YARD = { flat: 13, edge: 25 };
+
+/** Les plats du domaine : ceux de la carte du jeu, puis un au bout de chaque remontée (réglé par le joueur ou non). */
+function flatsOf(w: World, edits: MapEdits): Flat[] {
+  const added = edits.flats.filter((f) => !f.lift).map((f) => flatOf(w.frame, f));
+  const seen = new Map<string, number>();
+  const ends = w.lifts.flatMap((l) =>
+    ([0, 1] as const).flatMap((end): Flat[] => {
+      const [x, y] = end ? l.pts[l.pts.length - 1] : l.pts[0];
+      const id = liftKey(l, end);
+      const twin = (seen.get(id) ?? 0) + 1;
+      seen.set(id, twin);
+      const lift = twin > 1 ? `${id}#${twin}` : id;
+      if (cellIndex(w, x, y) < 0) return [];
+      const own = edits.flats.find((f) => f.lift === lift);
+      // La gare reste au milieu de son plat.
+      if (own) return [{ ...flatOf(w.frame, own), x, y }];
+      return [{ x, y, long: YARD.flat * 2, wide: YARD.flat * 2, dir: 0, slope: 0, rise: 0, edge: YARD.edge, lift }];
+    }),
+  );
+  return [...added, ...ends].filter((f) => cellIndex(w, f.x, f.y) >= 0);
+}
+
+/** Les plats de la carte du jeu où la neige est damée : on y roule et on y glisse comme sur une piste. */
+function groomFlats(w: World, edits: MapEdits): void {
+  for (const e of edits.flats) {
+    const f = e.groomed && w.flats.find((o) => (e.lift ? o.lift === e.lift : !o.lift && samePlace(o, flatOf(w.frame, e))));
+    if (!f) continue;
+    let id = w.pistes.findIndex((p) => p.kind === YARD_KIND) + 1;
+    if (!id) id = w.pistes.push({ name: '', kind: YARD_KIND });
+    const ring = ovalRing(f, 2);
+    fillPolygon(w, [ring], (i) => {
+      if (w.piste[i]) return;
+      w.surf[i] = PISTE;
+      w.piste[i] = id;
+    });
+    w.borders.push({ piste: id, ring });
+  }
+}
+const samePlace = (a: Flat, b: Flat) => a.x === b.x && a.y === b.y;
 
 /** La neige est damée autour des gares, et jusqu'à la piste voisine : on n'y arrive jamais dans la poudreuse. */
 function groomYards(w: World): void {
@@ -684,9 +797,6 @@ function nearPiste(w: World, x: number, y: number, reach = 120): boolean {
     }
   return false;
 }
-
-/** Autour d'une gare : rayon plat, puis rayon où l'on retrouve la pente (m). */
-const YARD = [13, 38];
 
 /** Largeurs (m) : jusqu'à la première, un chemin est mis à plat en travers ; à la seconde, la piste garde son dévers. */
 const PATH_WIDTH = [16, 40];
@@ -859,31 +969,70 @@ export function snowCover(w: World): void {
 /**
  * Le travail de la dameuse sur le relief : une couche de neige efface les petits mouvements du
  * terrain sur les pistes, et la neige est aplanie au pied et en haut des remontées, pour que les
- * gares soient posées à plat.
+ * gares soient posées à plat, et sur les plats de la carte du jeu.
  */
 export function groomRelief(w: World): void {
   levelPaths(w);
-  const ends = w.lifts
-    .flatMap((l) => [l.pts[0], l.pts[l.pts.length - 1]])
-    .filter(([x, y]) => cellIndex(w, x, y) >= 0)
-    .map(([x, y]) => [x, y, heightAt(w, x, y)] as const);
-  for (const [x, y, z] of ends) flatten(w, x, y, z, YARD);
-  // La neige arrondit le bord de ces terrasses ; la gare elle-même reste à plat.
-  const before = ends.map(([x, y]) => heightAt(w, x, y));
+  // Les plats ajoutés d'abord : une gare posée dessus est à leur hauteur.
+  const planes: Plane[] = [];
+  const added = w.flats.filter((f) => !f.lift);
+  const ends = w.flats.filter((f) => f.lift);
+  for (const f of added) planes.push(level(w, planeOf(w, f), f.edge));
+  for (const p of ends.map((f) => planeOf(w, f))) planes.push(level(w, p, p.f.edge));
+  // La neige arrondit le bord de ces terrasses ; le plat lui-même le reste.
+  const before = planes.map(({ f }) => heightAt(w, f.x, f.y));
   snowCover(w);
-  ends.forEach(([x, y, z], i) => flatten(w, x, y, z + heightAt(w, x, y) - before[i], [YARD[0], YARD[0] + 9]));
+  const after = planes.map(({ f }, i) => heightAt(w, f.x, f.y) - before[i]);
+  planes.forEach((p, i) => level(w, { ...p, z: p.z + after[i] }, Math.min(p.f.edge, 9)));
 }
 
-/** Met la neige à l'altitude `z` autour d'un point : à plat jusqu'au premier rayon, la pente retrouvée au second (m). */
-function flatten(w: World, x: number, y: number, z: number, [near, far]: readonly number[]): void {
-  const { cols, rows, h, cell } = w;
-  const [c0, r0] = toCell(w, x, y);
-  const n = Math.ceil(far / cell);
-  for (let r = Math.max(0, Math.round(r0) - n); r <= Math.min(rows - 1, Math.round(r0) + n); r++)
-    for (let c = Math.max(0, Math.round(c0) - n); c <= Math.min(cols - 1, Math.round(c0) + n); c++) {
-      const i = r * cols + c;
-      h[i] += (z - h[i]) * smooth01((far - Math.hypot(c - c0, r - r0) * cell) / (far - near));
+/** Un plat et son plan : l'altitude de son milieu, et la pente gardée vers l'est et vers le nord (m par m). */
+interface Plane {
+  f: Flat;
+  z: number;
+  gx: number;
+  gy: number;
+}
+
+/** Chaque case à moins de `more` mètres de ce plat, et sa distance au bord (négative dedans). */
+function eachAround(w: World, f: Flat, more: number, run: (i: number, x: number, y: number, d: number) => void): void {
+  const far = Math.max(f.long, f.wide) / 2 + more;
+  const [c0, r0] = toCell(w, f.x, f.y);
+  const n = Math.ceil(far / w.cell);
+  for (let r = Math.max(0, Math.round(r0) - n); r <= Math.min(w.rows - 1, Math.round(r0) + n); r++)
+    for (let c = Math.max(0, Math.round(c0) - n); c <= Math.min(w.cols - 1, Math.round(c0) + n); c++) {
+      const [x, y] = cellCenter(w, c, r);
+      const d = ovalDistance(f, x, y);
+      if (d < more) run(r * w.cols + c, x, y, d);
     }
+}
+
+/** Une gare garde son altitude ; un plat ajouté prend celle du milieu de son terrain : on remblaie autant qu'on creuse. */
+function planeOf(w: World, f: Flat): Plane {
+  let [n, sz, sxz, syz, sxx, syy, sxy] = [0, 0, 0, 0, 0, 0, 0];
+  eachAround(w, f, 0, (i, x, y) => {
+    const [dx, dy] = [x - f.x, y - f.y];
+    n++;
+    sz += w.h[i];
+    sxz += dx * w.h[i];
+    syz += dy * w.h[i];
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  });
+  const z = (f.lift || !n ? heightAt(w, f.x, f.y) : sz / n) + f.rise;
+  const det = sxx * syy - sxy * sxy;
+  const [tx, ty] = det > 1 ? [(sxz * syy - syz * sxy) / det, (syz * sxx - sxz * sxy) / det] : [0, 0];
+  const steep = Math.hypot(tx, ty);
+  const k = f.slope && steep > 1e-4 ? f.slope / steep : 0;
+  return { f, z, gx: tx * k, gy: ty * k };
+}
+
+/** Met la neige sur ce plan ; autour, un talus de `edge` mètres rejoint le terrain. */
+function level(w: World, p: Plane, edge: number): Plane {
+  const { f, z, gx, gy } = p;
+  eachAround(w, f, edge, (i, x, y, d) => (w.h[i] += (z + gx * (x - f.x) + gy * (y - f.y) - w.h[i]) * smooth01((edge - d) / edge)));
+  return p;
 }
 
 /** Accentue (ou rend réelles, avec 1) les pentes du domaine : les altitudes sont étirées vers le haut. */
@@ -1177,7 +1326,22 @@ export function inRing(ring: [number, number][], x: number, y: number): boolean 
 
 /** Le bâtiment où se trouve ce point, s'il y en a un. */
 export function buildingAt(w: World, x: number, y: number): World['buildings'][number] | undefined {
-  return w.buildings.find((b) => inRing(b.ring, x, y));
+  return w.buildings.find((b) => {
+    const [x0, y0, x1, y1] = boxOf(b.ring);
+    return x >= x0 && x <= x1 && y >= y0 && y <= y1 && inRing(b.ring, x, y);
+  });
+}
+
+/** Le cadre de chaque bâtiment, gardé : on cherche très souvent si un point est dans l'un d'eux. */
+const boxes = new WeakMap<[number, number][], Bbox>();
+function boxOf(ring: [number, number][]): Bbox {
+  let box = boxes.get(ring);
+  if (!box) {
+    box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of ring) box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)];
+    boxes.set(ring, box);
+  }
+  return box;
 }
 
 /** Le point le plus proche juste à l'extérieur d'un contour (à `margin` m du mur). */

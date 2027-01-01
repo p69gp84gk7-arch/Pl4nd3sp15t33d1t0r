@@ -141,10 +141,29 @@ export interface Net {
 const machines = (kind: Machine['kind'], letter: string, count: number, on: number): Machine[] =>
   Array.from({ length: count }, (_, i) => ({ id: `${letter}${i + 1}`, kind, num: i + 1, on: i < on, speed: i < on ? 1 : 0 }));
 
+/** Un canon tel qu'on le pose : le reste vient en marchant. */
+export type NewGun = Omit<Gun, 'zone' | 'state' | 'why' | 't' | 'crowns' | 'flow' | 'press' | 'wet' | 'snow' | 'rate'>;
+
+const gunOf = (g: NewGun, alt: [number, number]): Gun => ({ ...g, zone: g.alt > alt[1] - 40 ? 2 : 1, state: 'off', why: '', t: 0, crowns: 0, flow: 0, press: 0, wet: 0, snow: 0, rate: 0 });
+
+/**
+ * La liste des canons a changé en pleine journée (`was`, puis `now` : ce qui reconnaît chacun) : ceux
+ * d'avant continuent leur travail à leur nouveau rang, les nouveaux sont posés. Renvoie ceux qui partent.
+ */
+export function replaceGuns(net: Net, was: readonly string[], now: readonly string[], add: (n: number) => NewGun): Gun[] {
+  const old = new Map(net.guns.map((g) => [was[g.n], g]));
+  net.guns = now.map((key, n) => {
+    const g = old.get(key);
+    old.delete(key);
+    return g ? Object.assign(g, { n }) : gunOf(add(n), net.alt);
+  });
+  return [...old.values()];
+}
+
 /** L'installation au début du poste : cinq pompes et cinq compresseurs en bas, deux pompes en haut. */
-export function makeNet(guns: Omit<Gun, 'zone' | 'state' | 'why' | 't' | 'crowns' | 'flow' | 'press' | 'wet' | 'snow' | 'rate'>[], alt: [number, number]): Net {
+export function makeNet(guns: NewGun[], alt: [number, number]): Net {
   return {
-    guns: guns.map((g) => ({ ...g, zone: g.alt > alt[1] - 40 ? 2 : 1, state: 'off', why: '', t: 0, crowns: 0, flow: 0, press: 0, wet: 0, snow: 0, rate: 0 })),
+    guns: guns.map((g) => gunOf(g, alt)),
     pumps: machines('pump', 'P', 5, 4),
     comps: machines('comp', 'C', 5, 4),
     boosts: machines('boost', 'S', 2, 1),

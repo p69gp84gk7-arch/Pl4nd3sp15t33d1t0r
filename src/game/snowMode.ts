@@ -29,7 +29,7 @@ import { compass, SitePanel, type SiteView } from './sitePanel';
 import { around, rideSled, SLED, startSled, towed, type Sled, type SledGround } from './sled';
 import { SledModel } from './sledModel';
 import { reflect } from './sky';
-import { clockText, DAY, firstGuns, makeNet, runNet, SPEC, tempAt, weatherAt, wetBulb, type Gun, type Net, type Weather } from './snowmaking';
+import { clockText, DAY, firstGuns, type Gun, makeNet, type Net, type NewGun, replaceGuns, runNet, SPEC, tempAt, type Weather, weatherAt, wetBulb } from './snowmaking';
 import { layPile, SnowPack, type Pile } from './snowpack';
 import { buildingAt, cellIndex, FOREST, heightAt, PISTE, pisteAt, trueAltitude, type Cannon, type World } from './world';
 
@@ -224,17 +224,30 @@ export class SnowMode {
 
   // ---------- Début et fin ----------
 
-  /** Le domaine vient d'être (re)préparé : la journée continue si les canons sont les mêmes. */
+  /** Les canons du domaine, dans l'ordre : la journée en cours les connaît par leur rang. */
+  private known: string[] = [];
+
+  /** Le domaine vient d'être (re)préparé : la journée continue, avec les canons qu'il a maintenant. */
   setWorld(w: World): void {
-    const same = this.day && this.w && this.w.cannons.length === w.cannons.length && this.w.cannons.every((c, i) => c.key === w.cannons[i].key);
+    // Le domaine est le même objet d'une préparation à l'autre : on compare avec la liste d'avant.
+    const was = this.known;
+    this.known = w.cannons.map((c, n) => `${c.key ?? n}|${isFan(c)}`);
     this.w = w;
     this.doors = plantDoors(w);
     this.ground.relief = w.relief;
     this.tow = undefined;
     this.gun = undefined;
     this.clearView();
-    if (this.day && !same) this.day = undefined;
+    // Un autre plan : une autre journée.
+    if (!this.known.some((k) => was.includes(k))) this.day = undefined;
     if (this.day) {
+      const { net, shift } = this.day;
+      for (const g of replaceGuns(net, was, this.known, (n) => this.newGun(n))) {
+        shift.forget(g);
+        if (this.target?.gun === g) this.target = undefined;
+      }
+      net.guns.forEach((g, n) => (g.name = gunName(w.cannons[n], n)));
+      this.day.counted = net.guns.map((g) => g.snow);
       // Même journée, nouveau relief (une autre pente, une autre finesse) : les tas sont reposés.
       Object.assign(this.day, { w, pack: new SnowPack(), piles: [], of: new Map() });
       this.day.net.guns.forEach((g) => {
@@ -262,18 +275,22 @@ export class SnowMode {
     return d && { ...d.shift.report(d.net), min: d.min, over: d.over, guns: d.net.guns.filter((g) => g.state === 'run').length, all: d.net.guns.length };
   }
 
+  private newGun(n: number): NewGun {
+    const w = this.w!;
+    const c = w.cannons[n];
+    const aim = this.host.aims()[n];
+    return { n, kind: isFan(c) ? 'tr8' : 'rubis', name: gunName(c, n), piste: pisteOf(w, c, aim), alt: trueAltitude(w, heightAt(w, c.x, c.y)), on: false, good: landing(w, c, aim).piste > 0 };
+  }
+
   private newDay(): void {
     const w = this.w!;
-    const aims = this.host.aims();
     const real = (d: PlantDoor | undefined) => d && trueAltitude(w, heightAt(w, d.x, d.y));
-    const alts = w.cannons.map((c) => trueAltitude(w, heightAt(w, c.x, c.y)));
+    const guns = w.cannons.map((_, n) => this.newGun(n));
+    const alts = guns.map((g) => g.alt);
     const [low, high] = [Math.min(...alts, 1e5), Math.max(...alts, 0)];
     const one = real(this.doors.find((d) => d.which === 1)) ?? low - 20;
     const two = real(this.doors.find((d) => d.which === 2)) ?? Math.max(one + 100, high - 200);
-    const net = makeNet(
-      w.cannons.map((c, n) => ({ n, kind: isFan(c) ? 'tr8' : 'rubis', name: gunName(c, n), piste: pisteOf(w, c, aims[n]), alt: alts[n], on: false, good: landing(w, c, aims[n]).piste > 0 })),
-      [one, two],
-    );
+    const net = makeNet(guns, [one, two]);
     const seed = Math.floor(Math.random() * 1000);
     const weather = weatherAt(seed, 0);
     firstGuns(net, seed, weather);

@@ -232,6 +232,11 @@ export class Shift {
     return this.add(all[Math.floor(this.random() * all.length)] ?? all[0], gun);
   }
 
+  /** Ce canon n'est plus là : sa panne non plus. */
+  forget(gun: Gun): void {
+    this.open = this.open.filter((f) => f.gun !== gun);
+  }
+
   /** Réarme de loin : `true` si la panne s'en va ; sinon, elle revient et il faut attendre. */
   rearm(f: Fault): boolean {
     if (this.clock < f.wait) return false;

@@ -1,7 +1,7 @@
 /** La fenêtre des nouveautés : ce qui est nouveau pour ce joueur, puis ce qui l'était avant. */
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
-import { byMode, NEWS, newsCount, type News, type NewsMode } from './news';
+import { byMode, newsCount, newsFor, type News, type NewsMode } from './news';
 
 const MODES: Record<NewsMode, { label: string; glyph: IconName }> = {
   ski: { label: 'Ski et snowboard', glyph: 'mountain-snow' },
@@ -23,8 +23,9 @@ interface NewsDeps {
 const LATEST = 5;
 
 export function newsCard({ fresh, close, open }: NewsDeps): HTMLElement {
-  const top = fresh.length ? fresh : NEWS.slice(0, LATEST);
-  const before = NEWS.filter((x) => !top.includes(x));
+  const all = newsFor();
+  const top = fresh.length ? fresh : all.slice(0, LATEST);
+  const before = all.filter((x) => !top.includes(x));
   const groups = (list: News[], links: boolean) =>
     byMode(list).map(({ mode, items }) => {
       const head = el('h3', {}, icon(MODES[mode].glyph, 17), el('span', {}, MODES[mode].label));

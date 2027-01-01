@@ -69,7 +69,7 @@ describe('nivoculteur : ce qui a changé reste pour les autres modes', () => {
 
   it('place, orientation et tas : enregistrés avec le projet, et relus pareil', () => {
     const w = moved();
-    const project = makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, undefined, editsOf(w) as Record<string, unknown>);
+    const project = makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, { guns: editsOf(w) as Record<string, unknown> });
     const back = domain();
     applyGuns(back, parseGuns(parseProject(JSON.stringify(project)).guns));
     const [a, b] = [w.cannons[0], back.cannons[0]];
@@ -108,7 +108,7 @@ describe('nivoculteur : ce qui a changé reste pour les autres modes', () => {
     const other = domain([[-84, 160, 'snow_gun', 'A'], [83, 0, 'snow_lance', 'B']]);
     applyGuns(other, edits);
     expect(other.cannons[0]).toMatchObject({ x: -84, y: 160 });
-    expect(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, undefined, {})).not.toHaveProperty('guns');
+    expect(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, { guns: {} })).not.toHaveProperty('guns');
   });
 
   it('renversé, il le reste dans tous les modes, jusqu’à ce qu’on le relève', () => {

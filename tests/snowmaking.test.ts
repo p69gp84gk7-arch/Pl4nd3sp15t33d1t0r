@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { alarmOf, CAUSES, CHECKS, fixesFor, nameOf, Shift, TIMES, type Fault } from '../src/game/faults';
-import { clockText, firstGuns, flowOf, makeNet, DAY, runNet, tempAt, weatherAt, wetBulb, type GunKind, type Net, type Weather } from '../src/game/snowmaking';
+import { clockText, firstGuns, flowOf, makeNet, DAY, replaceGuns, runNet, tempAt, weatherAt, wetBulb, type GunKind, type Net, type Weather } from '../src/game/snowmaking';
 
 /** Une petite station : 60 perches et 6 ventilateurs sous la salle 2, 12 perches au-dessus. */
 function station(): Net {
@@ -142,6 +142,31 @@ describe('nivoculteur : l’installation', () => {
     for (const g of on.filter((o) => o.kind === 'rubis')) expect(n.guns.filter((o) => o.kind === 'rubis' && o.piste === g.piste).every((o) => o.on)).toBe(true);
     run(n, cold, 40);
     expect(on.filter((g) => g.state === 'run').length).toBeGreaterThan(on.length * 0.9);
+  });
+});
+
+describe('nivoculteur : la liste des canons change en pleine journée', () => {
+  it('les canons gardés continuent, celui qu’on enlève part avec sa panne, le nouveau arrive éteint', () => {
+    const n = station();
+    const was = n.guns.map((g) => `c${g.n}`);
+    for (const g of n.guns.slice(0, 12)) g.on = true;
+    run(n, cold, 120);
+    const s = new Shift('debutant', () => 0.3);
+    const [lost, kept] = [n.guns[3], n.guns[7]];
+    const faults = [s.topple(lost), s.topple(kept)];
+    const snow = kept.snow;
+    expect(snow).toBeGreaterThan(0);
+    const gone = replaceGuns(n, was, [...was.filter((k) => k !== 'c3'), 'jeu-1'], (i) => ({ n: i, kind: 'tr8', name: 'ajouté', piste: 'bas 0', alt: 1900, on: false, good: true }));
+    for (const g of gone) s.forget(g);
+    expect(gone).toEqual([lost]);
+    expect(n.guns).toHaveLength(78);
+    expect(n.guns.map((g) => g.n)).toEqual(n.guns.map((_, i) => i));
+    // Le septième a reculé d'un rang : même neige, même panne.
+    expect(n.guns[6]).toBe(kept);
+    expect(kept.snow).toBe(snow);
+    expect(s.open).toEqual([faults[1]]);
+    expect(n.guns[77]).toMatchObject({ name: 'ajouté', zone: 2, state: 'off', snow: 0 });
+    run(n, cold, 5);
   });
 });
 

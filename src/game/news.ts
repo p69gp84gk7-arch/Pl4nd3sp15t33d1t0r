@@ -5,6 +5,8 @@
  * Ce fichier est aussi lu par la page d'accueil, avant le jeu : rien de lourd ici.
  */
 
+import { canAll } from '../auth/space';
+
 /** À quel jeu cela se rapporte ; `tous` : à tous. */
 export type NewsMode = 'ski' | 'damage' | 'nivoculteur' | 'tous';
 
@@ -16,10 +18,13 @@ export interface News {
   title: string;
   /** Une phrase ou deux, pour quelqu'un qui n'a pas suivi. Sans nom de touche : chacun peut les changer. */
   text: string;
+  /** Seulement pour qui a accès à toute l'application. */
+  full?: boolean;
 }
 
 /** De la plus récente à la plus ancienne. */
 export const NEWS: News[] = [
+  { n: 19, day: '2027-01-01', mode: 'tous', full: true, title: 'Refaites la carte du jeu', text: 'Plats, largeur des pistes, canons, ancrages : onglet « Carte ». Les autres joueurs ont votre carte, sans pouvoir y toucher.' },
   { n: 18, day: '2027-01-01', mode: 'tous', title: 'Vos touches, votre souris', text: 'Chaque commande peut aller sur la touche, le bouton de souris ou la molette de votre choix : menu pause, « Touches et souris ».' },
   { n: 17, day: '2027-01-01', mode: 'damage', title: 'Fraise libre ou fixe', text: 'Libre, elle pivote et suit la machine dans les virages. Fixe, elle reste dans l’axe. À choisir dans les réglages de la lame.' },
   { n: 16, day: '2027-01-01', mode: 'damage', title: 'La machine passe sur les tas', text: 'Elle grimpe sur le tas, bascule au sommet et redescend de l’autre côté.' },
@@ -56,8 +61,11 @@ function lastRead(store: Kept): number | undefined {
   return undefined;
 }
 
+/** Celles qui concernent cette personne. */
+export const newsFor = (full = canAll()): News[] => NEWS.filter((x) => full || !x.full);
+
 /** Les nouveautés que ce joueur n'a pas encore lues (aucune pour qui découvre le jeu). */
-export function unread(store: Kept = localStorage, all = NEWS): News[] {
+export function unread(store: Kept = localStorage, all = newsFor()): News[] {
   const last = lastRead(store);
   return last === undefined ? [] : all.filter((x) => x.n > last);
 }

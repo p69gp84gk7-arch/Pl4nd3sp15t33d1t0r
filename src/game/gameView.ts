@@ -61,6 +61,7 @@ import { FigurePad } from './figurePad';
 import { Film, FILM } from './film';
 import { buildParks, moduleLength, onModule, ParkGround, traceParks } from './park';
 import { groundImage, wholePlan, type PlanImage } from './plan';
+import type { BigMap } from './bigMap';
 import { spotAt, freeHeading, freePlace, StartMap, type Spot } from './startMap';
 import { markRead, unread } from './news';
 import { newsCard } from './newsCard';
@@ -74,6 +75,8 @@ import { applyGuns, editsOf, gunRounds, headings, isFan, parseGuns, type GunEdit
 import { plantDoors } from './plantRoom';
 import type { Level, Report } from './faults';
 import { clockText } from './snowmaking';
+import { isEdited, keptMap, parseMap, toldMap } from './mapEdit';
+import { MapEditor, type MapTool } from './mapEditor';
 import { applyEdits, parseEdits, specsOf, type ParkEdits } from './parkEdit';
 import { snowMaterial, workUniforms } from './snow';
 import { Solids } from './solids';
@@ -121,6 +124,8 @@ export interface GameOptions {
   snowparks: { read(): unknown; write(edits: ParkEdits): void };
   /** Les canons déplacés, orientés et leurs tas (mode Nivoculteur), gardés avec le projet. */
   guns: { read(): unknown; write(edits: GunEdits): void };
+  /** La carte du jeu : plats, largeur des pistes, canons et ancrages, gardés avec le projet. */
+  map: { read(): unknown; write?(edits: Record<string, unknown>): void };
   /** Les nouveautés viennent d'être lues : plus rien à signaler ailleurs. */
   newsRead?(): void;
 }
@@ -160,7 +165,7 @@ function loadLook(): SkierLook {
   }
 }
 
-type MenuTab = 'departs' | 'damage' | 'nivoculteur' | 'defis' | 'decouverte' | 'tenue' | 'reglages';
+type MenuTab = 'departs' | 'damage' | 'nivoculteur' | 'defis' | 'decouverte' | 'carte' | 'tenue' | 'reglages';
 
 /** Une descente en cours (pour le bilan en bas de la piste). */
 interface Run {
@@ -590,7 +595,12 @@ export class GameView {
   /** Le plan a changé (pistes, forêts, remontées) : le domaine sera repeint. */
   invalidate(): void {
     this.stale = true;
-    if (this.active && !this.building) void this.build();
+    this.refresh();
+  }
+
+  /** Prépare le domaine s'il a changé ; pas sous l'éditeur de carte, qui le demande en se fermant. */
+  private refresh(): void {
+    if (this.stale && this.active && !this.building && !this.editing) void this.build();
   }
 
   setActive(on: boolean): void {
@@ -600,10 +610,14 @@ export class GameView {
     if (!on) {
       cancelAnimationFrame(this.raf);
       this.keys.clear();
+      // Parti sans « Terminé » : au retour, le domaine est refait avec ce qui a changé.
+      const edited = this.editing;
+      if (edited) this.shutEditor();
       if (this.playing) this.openPause();
+      else if (edited) this.openMenu();
       return;
     }
-    if (this.stale && !this.building) void this.build();
+    this.refresh();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -649,7 +663,7 @@ export class GameView {
         // On repart du relief de l'IGN : pistes damées, gares à plat, puis pentes accentuées.
         if (this.raw) w.h.set(this.raw);
         w.relief = 1;
-        paintWorld(w, src);
+        paintWorld(w, src, parseMap(this.opts.map.read()));
         // Les snowparks : leur axe d'abord (il est damé), leurs modules une fois le relief prêt.
         const world = w;
         const base = (x: number, y: number) => heightAt(world, x, y);
@@ -682,7 +696,10 @@ export class GameView {
         this.groom.setWorld(w);
         this.snow.setWorld(w);
         this.foldGates();
-        if (this.playing && (this.skier || this.crew)) this.openPause();
+        const visit = this.visit;
+        this.visit = undefined;
+        if (visit) this.goSpot(spotAt(w, ...visit));
+        else if (this.playing && (this.skier || this.crew)) this.openPause();
         else if (unread().length) this.openNews(() => this.openMenu());
         else {
           // Qui découvre le jeu n'a rien à rattraper.
@@ -698,7 +715,7 @@ export class GameView {
     this.building = run;
     await run;
     this.building = undefined;
-    if (this.stale && this.active) void this.build();
+    this.refresh();
   }
 
   /** Les réglages de finesse choisis. */
@@ -861,6 +878,7 @@ export class GameView {
       ['nivoculteur', 'Nivoculteur'],
       ['defis', 'Défis'],
       ['decouverte', 'Découverte'],
+      ...(this.opts.map.write ? ([['carte', 'Carte']] as const) : []),
       ['tenue', 'Équipement'],
       ['reglages', 'Réglages'],
     ] as const) {
@@ -884,6 +902,8 @@ export class GameView {
         ? this.challengesTab()
         : this.menuTab === 'decouverte'
           ? this.discoveryTab()
+          : this.menuTab === 'carte'
+          ? this.mapTab()
           : this.menuTab === 'tenue'
             ? this.gearTab()
             : this.menuTab === 'reglages'
@@ -899,6 +919,9 @@ export class GameView {
         body,
       ),
     );
+    // Sur un téléphone, les onglets débordent : celui qui est ouvert reste visible.
+    const [all, on] = [tabs, tabs.querySelector('.on')].map((e) => e?.getBoundingClientRect());
+    if (all && on) tabs.scrollLeft = on.left - all.left - (all.width - on.width) / 2;
   }
 
   /** Les nouveautés : d'elles-mêmes à l'ouverture du jeu s'il y en a, ou par le bouton des menus. */
@@ -957,6 +980,7 @@ export class GameView {
         act('rotate-ccw', this.crew ? 'Repartir du départ' : 'Recommencer', () => this.restart()),
         this.crew ? '' : act('map-pin', 'Départ sur la carte', () => this.openMap(() => this.openPause())),
         act('menu', this.crew ? 'Changer de départ' : 'Autres départs', () => this.openMenu()),
+        this.opts.map.write ? act('map', 'Modifier la carte', () => this.openEditor(() => this.openPause())) : '',
         this.grooming ? act('tractor', 'Damage', () => ((this.menuTab = 'damage'), this.openMenu())) : '',
         this.crew === this.snow ? act('snowflake', 'Nivoculteur', () => ((this.menuTab = 'nivoculteur'), this.openMenu())) : '',
       ),
@@ -1673,7 +1697,7 @@ export class GameView {
   }
 
   /** La carte en plein écran ; `back` : où l'on revient en la fermant. */
-  private map?: StartMap;
+  private map?: BigMap;
   private get onMap(): boolean {
     return !!this.map?.root.isConnected && !this.menu.hidden;
   }
@@ -1684,13 +1708,12 @@ export class GameView {
     this.keys.clear();
     this.hud.hidden = this.mini.hidden = this.pads.hidden = true;
     const ground = groundOf(w);
-    this.map = new StartMap({
+    const map = new StartMap({
       world: w,
       ground: this.ground(w),
       lifts: this.lines,
       who: this.playing ? (this.crew ? this.crew.s : this.skier) : undefined,
       point: this.ownStart(w),
-      near,
       free: (x, y) => this.freeAt(w, x, y),
       heading: (x, y) => downhill(ground, x, y, 8),
       placed: ([x, y]) => localStorage.setItem(startKey(this.opts.stationId()), JSON.stringify(w.frame.toLngLat(x, y).map((v) => +v.toFixed(7)))),
@@ -1698,9 +1721,107 @@ export class GameView {
       close: back,
       touch: coarse(),
     });
+    this.showMap(map, near);
+  }
+  private showMap(map: BigMap, near?: [number, number]): void {
+    this.map = map;
     this.menu.hidden = false;
-    this.menu.replaceChildren(this.map.root);
-    this.map.start();
+    this.menu.replaceChildren(map.root);
+    map.start(near);
+  }
+
+  // ---------- La carte du jeu ----------
+
+  /** L'éditeur de carte est ouvert. */
+  private get editing(): boolean {
+    return this.map instanceof MapEditor && this.map.root.isConnected;
+  }
+  /** Où aller une fois le domaine refait. */
+  private visit?: [number, number];
+  /** Les retouches à l'ouverture de l'éditeur. */
+  private before = '';
+  private keptEdits(): string {
+    return JSON.stringify(this.opts.map.read() ?? {});
+  }
+  private shutEditor(): void {
+    this.map = undefined;
+    if (this.keptEdits() !== this.before) this.stale = true;
+  }
+
+  private openEditor(back: () => void, near?: [number, number], tool?: MapTool): void {
+    const w = this.world;
+    const source = this.opts.source();
+    const { write } = this.opts.map;
+    if (!w || !source || !write) return;
+    this.paused = true;
+    this.keys.clear();
+    this.hud.hidden = this.mini.hidden = this.pads.hidden = true;
+    if (this.crew === this.snow) this.snow.save();
+    const who = this.playing ? (this.crew ? this.crew.s : this.skier) : undefined;
+    this.before = this.keptEdits();
+    const leave = (then: () => void) => {
+      this.shutEditor();
+      if (!this.stale) return then();
+      this.showLoading('Le domaine se refait avec vos changements…');
+      this.invalidate();
+    };
+    const map = new MapEditor({
+      world: w,
+      ground: this.ground(w),
+      lifts: this.lines,
+      who,
+      touch: coarse(),
+      source,
+      edits: parseMap(this.opts.map.read()),
+      guns: parseGuns(this.opts.guns.read()),
+      tool,
+      save: (e) => write(keptMap(e)),
+      close: () => leave(back),
+      visit: (x, y) => {
+        this.visit = [x, y];
+        leave(() => {
+          this.visit = undefined;
+          this.goSpot(spotAt(w, x, y));
+        });
+      },
+    });
+    this.showMap(map, near ?? (who ? [who.x, who.y] : undefined));
+  }
+
+  /** L'onglet Carte : ce qu'on peut refaire, et ce qui l'a été. */
+  private mapTab(): HTMLElement {
+    const w = this.world;
+    const edits = parseMap(this.opts.map.read());
+    const toMenu = () => this.openMenu();
+    const open = el('button', { type: 'button', class: 'primary' }, icon('map'), 'Modifier la carte');
+    open.toggleAttribute('disabled', !w);
+    open.addEventListener('click', () => this.openEditor(toMenu));
+    const undo = el('button', { type: 'button' }, icon('undo'), 'Remettre la carte d’origine');
+    undo.addEventListener('click', () => {
+      if (!confirm('Effacer toutes vos retouches de la carte (plats, largeurs, canons et ancrages) et revenir au plan ?')) return;
+      this.opts.map.write?.({});
+      this.showLoading('Le domaine se refait…');
+      this.invalidate();
+    });
+    const row = (what: string, how: string) => el('li', {}, el('b', {}, what), el('span', {}, how));
+    const told = toldMap(edits);
+    return el(
+      'div',
+      {},
+      el('p', {}, 'Refaites le domaine du jeu comme vous le voulez. Le plan de l’Éditeur, lui, ne change pas.'),
+      el('div', { class: 'game-actions' }, open, isEdited(edits) ? undo : ''),
+      told ? el('p', { class: 'hint' }, `Déjà retouché : ${told}.`) : '',
+      w ? this.mapPicture(w, 'Modifier la carte ici', [], (x, y) => this.openEditor(toMenu, [x, y])) : '',
+      el(
+        'ul',
+        { class: 'groom-help' },
+        row('Plats', 'mettre une zone à plat, ou régler celui d’une gare : taille, pente gardée, hauteur, talus.'),
+        row('Pistes', 'élargir ou rétrécir, à un endroit ou partout. Les jalons et la neige damée suivent.'),
+        row('Canons', 'les déplacer, en ajouter (perche ou ventilateur), en enlever.'),
+        row('Ancrages', 'déplacer, ajouter ou enlever les points où la dameuse accroche son treuil.'),
+      ),
+      el('p', { class: 'hint' }, 'Tout s’enregistre au fur et à mesure, pour le ski, le damage et le nivoculteur. Les autres joueurs jouent sur cette carte ; seuls les comptes qui ont accès à toute l’application peuvent la modifier.'),
+    );
   }
 
   private goSpot(s: Spot): void {
@@ -1720,12 +1841,18 @@ export class GameView {
       b.addEventListener('click', () => this.goSpot(s));
       again.push(b);
     }
+    return el('div', {}, el('div', { class: 'game-actions' }, place, ...again), this.mapPicture(w, 'Placer le départ ici', own ? [[...own, '#1f6fd1']] : [], (x, y) => this.openMap(toMenu, [x, y])));
+  }
+
+  /** Le plan du domaine dans un menu, avec l'endroit où l'on est ; `pick` : on l'a touché là (m). */
+  private mapPicture(w: World, tip: string, dots: [x: number, y: number, color: string][], pick: (x: number, y: number) => void): HTMLElement {
     const base = this.mapBase(w);
-    const canvas = el('canvas', { class: 'game-map', width: String(base.width), height: String(base.height), title: 'Placer le départ ici' }) as HTMLCanvasElement;
+    const canvas = el('canvas', { class: 'game-map', width: String(base.width), height: String(base.height), title: tip }) as HTMLCanvasElement;
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.drawImage(base, 0, 0);
-      const dot = (x: number, y: number, color: string) => {
+      const who = this.playing ? (this.crew ? this.crew.s : this.skier) : undefined;
+      for (const [x, y, color] of [...(who ? [[who.x, who.y, '#d62828'] as const] : []), ...dots]) {
         ctx.fillStyle = color;
         ctx.strokeStyle = '#fff';
         ctx.lineWidth = 3;
@@ -1733,19 +1860,16 @@ export class GameView {
         ctx.arc(((x - w.west) / (w.cols * w.cell)) * base.width, ((w.north - y) / (w.rows * w.cell)) * base.height, 8, 0, Math.PI * 2);
         ctx.stroke();
         ctx.fill();
-      };
-      const who = this.playing ? (this.crew ? this.crew.s : this.skier) : undefined;
-      if (who) dot(who.x, who.y, '#d62828');
-      if (own) dot(...own, '#1f6fd1');
+      }
     }
     canvas.addEventListener('click', (e) => {
       const r = canvas.getBoundingClientRect();
       // Sans le bord de l'image, qui n'en fait pas partie.
       const fx = (e.clientX - r.left - canvas.clientLeft) / canvas.clientWidth;
       const fy = (e.clientY - r.top - canvas.clientTop) / canvas.clientHeight;
-      this.openMap(toMenu, [w.west + fx * w.cols * w.cell, w.north - fy * w.rows * w.cell]);
+      pick(w.west + fx * w.cols * w.cell, w.north - fy * w.rows * w.cell);
     });
-    return el('div', {}, el('div', { class: 'game-actions' }, place, ...again), canvas);
+    return canvas;
   }
 
   /** Le petit plan des pistes en jeu : autour du skieur (ou tout le domaine si on l'agrandit). */
@@ -2124,7 +2248,7 @@ export class GameView {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
     if (this.onMap) {
-      if (down && !e.ctrlKey && !e.metaKey && this.map!.key(e)) e.preventDefault();
+      if (down && this.map!.key(e)) e.preventDefault();
       return;
     }
     // Un clavier est branché, même à une tablette : les boutons montrent leur lettre.

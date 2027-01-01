@@ -41,6 +41,9 @@ export const isAdmin = (s = readSession()): boolean => !!s && !s.rights;
 /** La personne connectée a-t-elle droit à cette partie ? */
 export const can = (part: Part, s = readSession()): boolean => !!s && (!s.rights || s.rights.includes(part));
 
+/** A-t-elle accès à toute l'application (l'admin, ou toutes les parties cochées) ? */
+export const canAll = (s = readSession()): boolean => PART_IDS.every((part) => can(part, s));
+
 /** Nom d'une mémoire propre à l'utilisateur (celle de l'admin garde son nom d'origine). */
 export function userKey(key: string): string {
   const s = readSession();

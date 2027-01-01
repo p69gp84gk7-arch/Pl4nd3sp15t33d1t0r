@@ -286,7 +286,7 @@ describe('damage : refaire un snowpark', () => {
     const near = nearestModule(park, box.x, box.y, 'box', 4)!;
     expect(near).toBe(box);
     park.modules = park.modules.filter((m) => m !== gone);
-    const kept = parseProject(JSON.stringify(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, { [park.name]: specsOf(frame, park) })));
+    const kept = parseProject(JSON.stringify(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, { snowparks: { [park.name]: specsOf(frame, park) } })));
     const edits = parseEdits(kept.snowparks);
     const fresh = made();
     const [again] = applyEdits(fresh, fresh.parks, edits, base(fresh));
@@ -305,7 +305,7 @@ describe('damage : refaire un snowpark', () => {
     // Rien d'enregistré, ou illisible : les snowparks d'origine.
     expect(applyEdits(fresh, fresh.parks, parseEdits('{'), base(fresh))).toEqual(fresh.parks);
     expect(parseEdits({ A: [{ type: 'kick', size: 'XXL', at: [0, 0], dir: 0 }, null, { type: 'box' }], B: 3 })).toEqual({ A: [] });
-    expect(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, {})).not.toHaveProperty('snowparks');
+    expect(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, { snowparks: {} })).not.toHaveProperty('snowparks');
   });
 });
 

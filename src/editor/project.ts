@@ -10,7 +10,7 @@ import type { StyleSettings } from '../ui/styleSection';
 export const PROJECT_FORMAT = 'plan-des-pistes-editor';
 export const PROJECT_VERSION = 1;
 
-export interface Project {
+export interface Project extends GameEdits {
   format: typeof PROJECT_FORMAT;
   version: number;
   stationId: string;
@@ -21,10 +21,18 @@ export interface Project {
   settings?: ViewSettings;
   /** Thème graphique, ombrage, fond de carte (absent avant l'étape 4). */
   style?: StyleSettings;
-  /** Snowparks refaits à la dameuse, dans le jeu (relu par game/parkEdit.ts). */
-  snowparks?: Record<string, unknown>;
-  /** Canons déplacés et orientés par le nivoculteur du jeu, et leurs tas (relu par game/guns.ts). */
-  guns?: Record<string, unknown>;
+}
+
+type FromGame = Record<string, unknown>;
+
+/** Ce que le jeu change, et qui voyage avec le plan. */
+export interface GameEdits {
+  /** Snowparks refaits à la dameuse (relu par game/parkEdit.ts). */
+  snowparks?: FromGame;
+  /** Canons déplacés et orientés par le nivoculteur, et leurs tas (relu par game/guns.ts). */
+  guns?: FromGame;
+  /** Carte du jeu : plats, largeur des pistes, canons et ancrages (relu par game/mapEdit.ts). */
+  gameMap?: FromGame;
 }
 
 export function makeProject(
@@ -32,11 +40,9 @@ export function makeProject(
   data: { features: EditableFeature[]; deletedOsm: string[] },
   settings?: ViewSettings,
   style?: StyleSettings,
-  snowparks?: Record<string, unknown>,
-  guns?: Record<string, unknown>,
+  edits: GameEdits = {},
 ): Project {
-  const full = (o?: Record<string, unknown>) => !!o && Object.keys(o).length > 0;
-  const game = { ...(full(snowparks) ? { snowparks } : {}), ...(full(guns) ? { guns } : {}) };
+  const game = Object.fromEntries(Object.entries(edits).filter(([, o]) => o && Object.keys(o).length > 0)) as GameEdits;
   return { format: PROJECT_FORMAT, version: PROJECT_VERSION, stationId, savedAt: Date.now(), ...data, settings, style, ...game };
 }
 

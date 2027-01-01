@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byMode, markRead, NEWS, newsCount, unread, type Kept, type News } from '../src/game/news';
+import { byMode, markRead, NEWS, newsCount, newsFor, unread, type Kept, type News } from '../src/game/news';
 
 /** Le stockage d'un appareil, avec ce qu'il contient déjà. */
 function device(had: Record<string, string> = {}): Kept & { all: Map<string, string> } {
@@ -40,11 +40,21 @@ describe('jeu : les nouveautés', () => {
     const d = device({ 'plan-des-pistes:jeu-reglages': '{}' });
     const fresh = unread(d);
     expect(fresh.length).toBeGreaterThan(5);
-    expect(fresh[0]).toBe(NEWS[0]);
+    expect(fresh[0]).toBe(newsFor(false)[0]);
     // Ce qui était là avant l'annonce reste dans « Avant ».
     expect(Math.min(...fresh.map((x) => x.n))).toBe(8);
     markRead(d);
     expect(unread(d)).toEqual([]);
+  });
+
+  it('ce qui est réservé à l’admin n’est pas annoncé aux autres joueurs', () => {
+    const map = NEWS.find((x) => x.full)!;
+    expect(map.title).toContain('carte');
+    expect(newsFor(true)).toEqual(NEWS);
+    expect(newsFor(false)).not.toContain(map);
+    const d = device({ 'plan-des-pistes:jeu-reglages': '{}' });
+    expect(unread(d, newsFor(false))).not.toContain(map);
+    expect(unread(d, newsFor(true))).toContain(map);
   });
 
   it('à la mise à jour suivante, seulement ce qui s’est ajouté', () => {
