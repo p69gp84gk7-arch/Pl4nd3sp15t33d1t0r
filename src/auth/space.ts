@@ -15,6 +15,32 @@ export const PARTS = {
 export type Part = keyof typeof PARTS;
 export const PART_IDS = Object.keys(PARTS) as Part[];
 
+/**
+ * Les profils : des accès tout prêts, pour ne pas cocher les parties une à une. Seuls les accès sont
+ * enregistrés ; le profil s'en déduit, donc les comptes d'avant en ont un aussi.
+ */
+export const PROFILES = {
+  admin: { label: 'Admin', hint: 'Toute l’application, et la carte du jeu', icon: 'key', rights: ['editor', 'ops', 'tracker', 'game'] },
+  plan: { label: 'Cartographe', hint: 'Dessine le plan : Éditeur et Perspective', icon: 'pencil', rights: ['editor'] },
+  pisteur: { label: 'Pisteur', hint: 'Ouvre et ferme les pistes, enregistre ses sorties', icon: 'circle-check', rights: ['ops', 'tracker'] },
+  skieur: { label: 'Skieur', hint: 'Enregistre ses sorties et joue', icon: 'mountain-snow', rights: ['tracker', 'game'] },
+  joueur: { label: 'Joueur', hint: 'Joue, sans changer la carte du jeu', icon: 'gamepad', rights: ['game'] },
+} as const satisfies Record<string, { label: string; hint: string; icon: string; rights: readonly Part[] }>;
+export type Profile = keyof typeof PROFILES;
+export const PROFILE_IDS = Object.keys(PROFILES) as Profile[];
+/** Des accès qui ne sont ceux d'aucun profil. */
+export const CUSTOM = { label: 'Sur mesure', hint: 'Choisir les parties une à une', icon: 'sliders' } as const;
+
+/** Le profil qui donne exactement ces accès, s'il y en a un. */
+export const profileOf = (rights: readonly Part[]): Profile | undefined =>
+  PROFILE_IDS.find((id) => PART_IDS.every((p) => rights.includes(p) === (PROFILES[id].rights as readonly Part[]).includes(p)));
+
+/** Son nom (« Joueur »), ou « Sur mesure ». */
+export const profileName = (rights: readonly Part[]): string => {
+  const id = profileOf(rights);
+  return id ? PROFILES[id].label : CUSTOM.label;
+};
+
 export interface Session {
   id: string;
   /** Prénom ou nom affiché (utilisateurs créés par l'admin). */

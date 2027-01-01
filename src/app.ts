@@ -64,7 +64,7 @@ import { EQUIPMENT, POI_CATEGORIES } from './osm/categories';
 import { icon } from './ui/glyphs';
 import { OrientSection } from './orienteering/orientSection';
 import { adminSession, logOut } from './auth/admin';
-import { can, canAll, isAdmin, userKey, type Part } from './auth/space';
+import { can, canAll, isAdmin, profileName, userKey, type Part } from './auth/space';
 import { openUsers } from './auth/usersDialog';
 import { newsCount, unread } from './game/news';
 import type { GamePiste, GameSource } from './game/world';
@@ -801,7 +801,7 @@ brand.addEventListener('click', () => setMode('home'));
 const tabs = el('nav', { id: 'tabs', role: 'tablist', 'aria-label': 'Onglets' });
 const domainChip = el('span', { class: 'domain-chip', title: 'Domaine skiable géré' }, icon('map-pin', 15), el('span', {}, station.name));
 const session = adminSession();
-const logout = button('', `Se déconnecter${session ? ` (${session.name ?? session.id})` : ''}`, () => {
+const logout = button('', `Se déconnecter${session ? ` (${session.name ?? session.id}${session.rights ? `, ${profileName(session.rights)}` : ''})` : ''}`, () => {
   const waits = chip?.waiting && !linked() ? ' Ce qui n’est pas encore envoyé au tableur reste sur cet appareil et partira à votre prochaine connexion.' : '';
   if (!confirm(`Se déconnecter de cet appareil ? Il faudra l’identifiant et le mot de passe pour revenir.${waits}`)) return;
   void (async () => {

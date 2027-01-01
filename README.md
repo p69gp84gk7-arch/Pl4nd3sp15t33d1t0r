@@ -643,9 +643,20 @@ L'application s'ouvre sur un écran **Connexion** : identifiant et mot de passe.
 Bouton **Utilisateurs** (en haut à droite, visible par l'admin seulement) :
 
 - **Ajouter un utilisateur** : un nom, un identifiant (proposé), un mot de passe (proposé, tiré
-  au hasard), et les parties à ouvrir : **Éditeur et Perspective**, **Ouverture des pistes**,
-  **Traqueur**, **Jeu**. Un message prêt à envoyer s'affiche ensuite.
-- Toucher quelqu'un dans la liste pour changer ses accès, lui donner un **nouveau mot de
+  au hasard), et un **profil**. Un message prêt à envoyer s'affiche ensuite.
+
+  | Profil | Éditeur et Perspective | Ouverture des pistes | Traqueur | Jeu | Carte du jeu |
+  | --- | :---: | :---: | :---: | :---: | :---: |
+  | **Admin** | oui | oui | oui | oui | la modifie |
+  | **Cartographe** | oui | | | | |
+  | **Pisteur** | | oui | oui | | |
+  | **Skieur** | | | oui | oui | joue dessus |
+  | **Joueur** | | | | oui | joue dessus |
+
+  **Sur mesure** laisse cocher les parties une à une. Quel que soit le profil, la gestion des comptes reste à la
+  personne qui a le mot de passe du tableur. Les comptes créés avant les profils ont le leur d'après leurs accès ;
+  rien ne change dans le tableur ni dans son script.
+- Toucher quelqu'un dans la liste pour changer son profil, lui donner un **nouveau mot de
   passe**, le mettre **en pause** ou le **supprimer** (ses sorties restent dans le tableur). Les
   changements s'appliquent à sa prochaine ouverture ; le tableur, lui, les applique tout de suite.
 - La personne ne voit que ses onglets. Sans l'Éditeur, elle voit le plan de la station mais
