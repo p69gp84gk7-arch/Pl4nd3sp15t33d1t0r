@@ -5506,6 +5506,94 @@ body.mode-game #map {
   border-color: var(--accent);
   color: #fff;
 }
+.game-keys {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.game-keys summary {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.game-keys summary::-webkit-details-marker {
+  display: none;
+}
+.game-keys summary::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.game-keys[open] summary::after {
+  transform: rotate(-135deg);
+}
+.game-keys-list {
+  columns: 300px 2;
+  column-gap: 26px;
+  padding: 0 14px 12px;
+}
+.game-keys .keys-group {
+  break-inside: avoid;
+  margin-bottom: 10px;
+}
+.game-keys h4 {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.game-keys .keys-group p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.game-keys small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.game-keys .caps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 62%;
+}
+.game-keys .caps i {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+.game-keys kbd {
+  min-width: 26px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: #f4f7fa;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
 .game-settings .game-seg {
   display: inline-flex;
   flex-wrap: wrap;
@@ -6329,6 +6417,12 @@ body.mode-game #map {
   grid-column: 1 / -1;
   width: auto;
 }
+/* Les flaps n'ont qu'une touche : sortir, ou replier. */
+.game .groom-row.flaps {
+  grid-template: 'head more' auto / 1fr auto;
+  grid-column: 1 / -1;
+  width: auto;
+}
 .groom-row > span {
   grid-area: head;
   display: flex;
@@ -6391,7 +6485,7 @@ body.mode-game #map {
 }
 /* Replié : une barre, avec les touches et la valeur de chaque réglage. */
 .groom-set.slim {
-  gap: 12px;
+  gap: 8px;
   padding: 5px 8px;
 }
 .groom-set.slim .groom-view {
@@ -6414,23 +6508,31 @@ body.mode-game #map {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 5px 10px;
+  gap: 5px 7px;
 }
-.groom-set.slim .groom-row {
+.groom-set.slim .groom-row,
+.groom-set.slim .groom-row.flaps {
   grid-template: 'less head more' auto / auto 1fr auto;
   gap: 4px;
   width: auto;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.1);
 }
+.groom-set.slim .groom-key {
+  min-width: 37px;
+  padding: 3px 1px;
+}
 .groom-set.slim .groom-key:not(.on, :hover) {
   background: none;
+}
+.groom-set.slim .groom-row.flaps {
+  grid-template: 'head more' auto / auto auto;
 }
 .groom-set.slim .groom-row > span {
   flex-direction: column;
   align-items: center;
   gap: 1px;
-  min-width: 82px;
+  min-width: 78px;
   font-size: 12px;
   line-height: 1.2;
 }
@@ -6627,7 +6729,7 @@ body.mode-game #map {
     font-size: 11.5px;
   }
   .groom-rows label small,
-  .game:not(.keyed) .groom-key {
+  .game:not(.keyed) .groom-row:not(.flaps) .groom-key {
     display: none;
   }
   .groom-act {

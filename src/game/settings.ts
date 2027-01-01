@@ -52,13 +52,15 @@ export interface GameSettings {
   turns: TurnId;
   /** Petit plan des pistes à l'écran. */
   map: boolean;
+  /** Le damage se fait de nuit, phares allumés. */
+  night: boolean;
 }
 
 const KEY = 'plan-des-pistes:jeu-reglages';
 
 /** Relit des réglages enregistrés ; ce qui manque ou n'existe plus reprend sa valeur de départ. */
 export function parseSettings(raw: string | null, touch: boolean): GameSettings {
-  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', map: true };
+  const out: GameSettings = { camera: 'normal', size: 'small', quality: touch ? 'normal' : 'fine', slopes: 'steep', turns: 'normal', map: true, night: true };
   try {
     const o = JSON.parse(raw ?? '{}') as Record<string, unknown>;
     const pick = <T extends string>(v: unknown, list: Record<T, unknown>, d: T): T => (typeof v === 'string' && Object.hasOwn(list, v) ? (v as T) : d);
@@ -68,6 +70,7 @@ export function parseSettings(raw: string | null, touch: boolean): GameSettings 
     out.slopes = pick(o.slopes, SLOPES, out.slopes);
     out.turns = pick(o.turns, TURNS, out.turns);
     if (typeof o.map === 'boolean') out.map = o.map;
+    if (typeof o.night === 'boolean') out.night = o.night;
   } catch {
     /* réglages illisibles : ceux de départ */
   }

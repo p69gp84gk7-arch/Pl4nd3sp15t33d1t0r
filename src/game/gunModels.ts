@@ -217,6 +217,11 @@ export interface GunPose {
   mobile: boolean;
 }
 
+/** La chute d'un canon (s), et la part du temps avant qu'il touche la neige. */
+const FALL = { span: 1.05, hit: 0.78 };
+/** Un canon qui bascule part doucement, accélère, et rebondit à peine : 0 debout, 1 couché. */
+export const topple = (t: number): number => (t >= 1 ? 1 : t < FALL.hit ? (t / FALL.hit) ** 2 : 1 - 0.06 * Math.sin((Math.PI * (t - FALL.hit)) / (1 - FALL.hit)));
+
 export class GunModels {
   readonly group = new THREE.Group();
   private parts = {} as Record<Part, THREE.InstancedMesh>;
@@ -224,8 +229,11 @@ export class GunModels {
   private rank: number[] = [];
   private poses: GunPose[] = [];
   private none = new THREE.Matrix4().makeScale(0, 0, 0);
+  /** Les canons renversés : à quel point chacun est couché (0 à 1), et le temps de ceux qui tombent. */
+  private lying = new Map<number, number>();
+  private falling = new Map<number, number>();
 
-  constructor(private w: World, dirs: number[], ground: (x: number, y: number) => number) {
+  constructor(private w: World, dirs: number[], private ground: (x: number, y: number) => number) {
     const list = w.cannons;
     let [lances, fans] = [0, 0];
     for (const c of list) this.rank.push(isFan(c) ? fans++ : lances++);
@@ -269,6 +277,47 @@ export class GunModels {
     return m.makeRotationY(-q.dir).setPosition(q.x, q.z, -q.y);
   }
 
+  /** Le canon `n` bascule du côté `down` de sa fiche. */
+  fall(n: number): void {
+    this.lying.set(n, 0);
+    this.falling.set(n, 0);
+  }
+
+  /** On le relève : `up` va de 0 (couché) à 1 (debout). Lâché en route, il retombe (`fall`). */
+  raise(n: number, up: number): void {
+    this.falling.delete(n);
+    this.lying.set(n, 1 - up);
+    this.set(n, this.poses[n]);
+  }
+
+  /** Fait avancer les chutes ; renvoie les canons qui viennent de toucher la neige. */
+  update(dt: number): number[] {
+    const hit: number[] = [];
+    for (const [n, t] of this.falling) {
+      const now = t + dt / FALL.span;
+      if (t < FALL.hit && now >= FALL.hit) hit.push(n);
+      this.lying.set(n, topple(now));
+      if (now >= 1) this.falling.delete(n);
+      else this.falling.set(n, now);
+      this.set(n, this.poses[n]);
+    }
+    return hit;
+  }
+
+  /**
+   * Ce qui fait basculer le canon vers `down`, à poser avant son socle : il tourne autour du bord de
+   * son pied, et se couche sur la neige, même en pente. `reach` : hauteur de ce qui touche (m).
+   */
+  private tip(q: GunPose, down: number, share: number, reach: number, thick: number, edge: number): THREE.Matrix4 {
+    const [sx, sz] = [Math.sin(down), -Math.cos(down)];
+    const rise = (this.ground(q.x + sx * reach, q.y - sz * reach) - this.ground(q.x, q.y)) / reach;
+    const turn = share * (Math.PI / 2 - Math.atan(rise) - Math.asin(Math.min(0.9, thick / reach)));
+    return new THREE.Matrix4()
+      .makeTranslation(q.x + sx * edge, q.z, -q.y + sz * edge)
+      .multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(sz, 0, -sx), turn))
+      .multiply(new THREE.Matrix4().makeTranslation(-sx * edge, 0, -sz * edge));
+  }
+
   /** Pose (ou tourne) le canon `n`. */
   set(n: number, q: GunPose): void {
     this.poses[n] = q;
@@ -279,10 +328,16 @@ export class GunModels {
       parts[part].setMatrixAt(i, m);
       parts[part].instanceMatrix.needsUpdate = true;
     };
-    const root = this.root(q, new THREE.Matrix4());
+    const { down } = c;
+    const lie = down === undefined || q.pose ? 0 : (this.lying.get(n) ?? 1);
+    if (!lie && down === undefined) this.lying.delete(n);
+    // Renversé : tout le ventilateur bascule ; la perche penche à peine, mais son tube casse.
+    const fan = isFan(c);
+    const tip = !lie ? undefined : fan ? (q.mobile ? this.tip(q, down!, lie, 2.6, 0.5, 0.85) : this.tip(q, down!, lie, AXIS.post, 0.62, 0)) : this.tip(q, down!, lie * 0.17, 3, 0, 0.3);
+    const root = tip ? tip.clone().multiply(new THREE.Matrix4().makeRotationY(-q.dir)) : this.root(q, new THREE.Matrix4());
     // Le socle ne tourne pas avec le canon.
-    const foot = q.pose ? q.pose : new THREE.Matrix4().makeTranslation(q.x, q.z, -q.y);
-    if (isFan(c)) {
+    const foot = tip ?? q.pose ?? new THREE.Matrix4().makeTranslation(q.x, q.z, -q.y);
+    if (fan) {
       const axis = q.mobile ? AXIS.sled : AXIS.post;
       const base = q.mobile && !q.pose ? root : foot;
       put('fanPost', k, q.mobile ? this.none : foot);
@@ -299,7 +354,18 @@ export class GunModels {
     const len = this.length(c);
     put('lanceBase', k, q.mobile ? this.none : foot);
     put('lanceSled', k, q.mobile ? foot : this.none);
-    put('lanceHead', k, pole.clone().multiply(new THREE.Matrix4().makeTranslation(0, len, 0)));
+    const head = new THREE.Matrix4().makeTranslation(0, len, 0);
+    if (lie) {
+      // Le tube se couche, du pivot jusqu'à la neige ; la tête pend au bout, pliée.
+      const at = new THREE.Vector3().setFromMatrixPosition(pole);
+      const [ex, ey] = [q.x + Math.sin(down!) * len * 0.97, q.y + Math.cos(down!) * len * 0.97];
+      const to = new THREE.Vector3(ex, this.ground(ex, ey) + 0.1, -ey).sub(at).normalize();
+      const from = new THREE.Quaternion().setFromRotationMatrix(pole);
+      const flat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0).applyQuaternion(from), to).multiply(from);
+      pole.compose(at, from.slerp(flat, lie), new THREE.Vector3(1, 1, 1));
+      head.multiply(new THREE.Matrix4().makeRotationX(lie * 0.55)).multiply(new THREE.Matrix4().makeRotationZ(lie * 0.3));
+    }
+    put('lanceHead', k, pole.clone().multiply(head));
     put('lancePole', k, pole.multiply(new THREE.Matrix4().makeScale(1, len, 1)));
     put('lamp', n, foot.clone().multiply(new THREE.Matrix4().makeTranslation(q.mobile ? 0.42 : 0.72, q.mobile ? 1.0 : 0.9, q.mobile ? 0.75 : 0.15)));
   }

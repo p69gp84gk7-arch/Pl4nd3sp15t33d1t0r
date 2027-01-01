@@ -31,7 +31,7 @@ export class SnowSpray {
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      uniforms: { high: { value: 800 } },
+      uniforms: { high: { value: 800 }, lit: { value: 1 } },
       vertexShader: `
         attribute vec3 look;
         varying vec2 vLook;
@@ -47,6 +47,7 @@ export class SnowSpray {
         }`,
       fragmentShader: `
         varying vec2 vLook;
+        uniform float lit;
         void main() {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
           float r = length(p);
@@ -57,7 +58,7 @@ export class SnowSpray {
           float puff = smoothstep(wisp, 0.0, r);
           float shape = mix(1.0 - smoothstep(0.55, 1.0, r), puff * puff, step(0.01, vLook.y));
           vec3 col = mix(vec3(0.8, 0.87, 0.97), vec3(1.0), clamp(0.7 - p.y * 0.45, 0.0, 1.0));
-          gl_FragColor = vec4(col, shape * vLook.x);
+          gl_FragColor = vec4(col * lit, shape * vLook.x);
           #include <colorspace_fragment>
         }`,
     });
@@ -65,6 +66,11 @@ export class SnowSpray {
     this.points.frustumCulled = false;
     const size = new THREE.Vector2();
     this.points.onBeforeRender = (r) => (mat.uniforms.high.value = r.getDrawingBufferSize(size).y);
+  }
+
+  /** La lumière qu'elle reçoit : 1 en plein jour. */
+  set light(v: number) {
+    (this.points.material as THREE.ShaderMaterial).uniforms.lit.value = v;
   }
 
   /** Lance de la neige depuis (x, y, z), poussée dans la direction (vx, vy) (repère du jeu). */

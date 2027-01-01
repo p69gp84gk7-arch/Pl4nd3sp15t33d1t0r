@@ -6,7 +6,7 @@
  */
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
-import { nameOf, TIMES, type Fault, type Shift } from './faults';
+import { alarmOf, nameOf, TIMES, type Fault, type Shift } from './faults';
 import { clockText, DAY, PLANT, SPEC, tempAt, wetBulb, type Gun, type Machine, type Net, type Weather } from './snowmaking';
 import type { World } from './world';
 
@@ -44,7 +44,7 @@ type Tab = 'vue' | 'carte' | 'canons' | 'machines' | 'alarmes';
 
 /** L'état d'un canon, en deux mots, et sa couleur. */
 export function gunState(g: Gun): { text: string; cls: 'run' | 'wait' | 'fault' | 'off' } {
-  if (g.fault) return { text: 'en panne', cls: 'fault' };
+  if (g.fault) return { text: g.fault.down ? 'renversé' : 'en panne', cls: 'fault' };
   if (g.state === 'run') return { text: g.kind === 'rubis' ? `souffle · ${g.crowns} couronne${g.crowns > 1 ? 's' : ''}` : 'souffle', cls: 'run' };
   if (g.state === 'start') return { text: 'démarre', cls: 'wait' };
   if (g.on) return { text: g.why || 'attend', cls: 'wait' };
@@ -465,7 +465,7 @@ export class PlantPc {
               this.set(re.lastElementChild as HTMLElement, wait > 0 ? `Sans effet (${wait} s)` : 'Réarmer à distance');
             });
             const pro = shift.level === 'pro';
-            return el('li', {}, icon('alert', 22), el('div', {}, el('b', {}, nameOf(f)), el('span', {}, pro ? f.cause.alarm : `${f.cause.name} : ${f.cause.fix.toLowerCase()}`), el('small', {}, f.gun ? `${f.gun.piste} · ${num(f.gun.alt)} m · ` : `Salle des machines ${m!.kind === 'boost' ? 2 : 1} · `, since)), el('div', { class: 'pc-acts' }, go, pro ? re : ''));
+            return el('li', {}, icon('alert', 22), el('div', {}, el('b', {}, nameOf(f)), el('span', {}, pro || f.down ? alarmOf(f, pro ? 'pro' : 'debutant') : `${f.cause.name} : ${f.cause.fix.toLowerCase()}`), el('small', {}, f.gun ? `${f.gun.piste} · ${num(f.gun.alt)} m · ` : `Salle des machines ${m!.kind === 'boost' ? 2 : 1} · `, since)), el('div', { class: 'pc-acts' }, go, pro ? re : ''));
           }),
         );
       }

@@ -60,7 +60,8 @@ export function snowDetail(size = 256): THREE.DataTexture {
  * Ce que le mode damage change à la neige, partagé par le relief et par la neige à travailler.
  * `work` : 1 en mode damage ; `workMap` : ce qui est damé (R) et là où le relief laisse la place à la
  * neige à travailler (G) ; `reach` : distance (m) jusqu'où elle est dessinée ; `radar` : 1 quand il
- * est allumé, `radarAt` : la machine (x, z), `sweep` : rayon de l'onde qui balaie (m).
+ * est allumé, `radarAt` : la machine (x, z), `sweep` : rayon de l'onde qui balaie (m). `night` : 1 la
+ * nuit, où les couleurs du radar éclairent d'elles-mêmes.
  */
 export interface WorkUniforms {
   work: { value: number };
@@ -69,13 +70,14 @@ export interface WorkUniforms {
   radar: { value: number };
   radarAt: { value: THREE.Vector2 };
   sweep: { value: number };
+  night: { value: number };
 }
 
 export function workUniforms(): WorkUniforms {
   const none = new THREE.DataTexture(new Uint8Array([255, 0]), 1, 1, THREE.RGFormat);
   none.unpackAlignment = 1;
   none.needsUpdate = true;
-  return { work: { value: 0 }, workMap: { value: none }, reach: { value: 0 }, radar: { value: 0 }, radarAt: { value: new THREE.Vector2() }, sweep: { value: 0 } };
+  return { work: { value: 0 }, workMap: { value: none }, reach: { value: 0 }, radar: { value: 0 }, radarAt: { value: new THREE.Vector2() }, sweep: { value: 0 }, night: { value: 0 } };
 }
 
 /** Les couleurs du radar : la neige qui manque (bleu), le plat, et la neige en trop (orange puis rouge) ; en m. */
@@ -160,6 +162,7 @@ export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World,
         uniform float radar;
         uniform vec2 radarAt;
         uniform float sweep;
+        uniform float night;
         #ifdef WORK_LAYER
           varying highp vec4 vLay;
           varying float vOver;
@@ -313,8 +316,10 @@ export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World,
             tone = mix(tone, tone * 0.45, lines * 0.7);
             float force = seen_ * (extra == 0.0 ? 0.35 * groomed : mix(0.45, 0.92, smoothstep(0.04, 0.14, abs(extra))));
             diffuseColor.rgb = mix(diffuseColor.rgb, tone, force);
-            float ring = 1.0 - smoothstep(0.0, 2.2, abs(far_ - sweep));
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.62, 0.72), ring * 0.5 * seen_ * (1.0 - sweep / max(reach, 1.0)));
+            float ring = (1.0 - smoothstep(0.0, 2.2, abs(far_ - sweep))) * seen_ * (1.0 - sweep / max(reach, 1.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.62, 0.72), ring * 0.5);
+            // La nuit, le radar se voit aussi hors des phares.
+            totalEmissiveRadiance += night * (tone * force * (extra == 0.0 ? 0.12 : 0.34) + vec3(0.02, 0.24, 0.28) * ring);
           }
           // Paillettes : chaque cristal ne brille que sous un certain angle.
           vec2 cell = vSnowPos.xz * 1.35 + floor(cameraPosition.xz * 2.0) * 0.137;

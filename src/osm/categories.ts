@@ -141,6 +141,7 @@ export const EQUIPMENT = {
   pylon: { label: 'Pylône de remontée', color: '#37474f', line: false },
   snow_plant: { label: 'Salle des machines (neige)', color: '#01579b', icon: 'i:cog', line: false },
   transformer: { label: 'Poste de transformation', color: '#f57f17', icon: 'i:zap', line: false },
+  winch_anchor: { label: 'Ancrage de treuil', color: '#d84315', icon: 'i:anchor', line: false },
   snow_pipe: { label: 'Réseau neige (canalisation)', color: '#0277bd', line: true },
   power_line: { label: 'Câble électrique', color: '#f9a825', line: true },
   com_line: { label: 'Câble de dialogue (commande)', color: '#7e57c2', line: true },

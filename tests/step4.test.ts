@@ -225,6 +225,23 @@ describe('import KMZ / KML / GPX', () => {
     ]);
   });
 
+  it('reconnaît les ancrages de treuil, même quand ce ne sont que des numéros dans un dossier', () => {
+    const point = (name: string) => ({ shape: 'point' as const, geometry: { type: 'Point' as const, coordinates: [0.5, 42.8] }, name });
+    const items = [
+      { ...point('12'), folders: ['station.kmz', 'Ancrages'] },
+      { ...point('Ancrage Hount'), folders: [] },
+      { ...point('57'), folders: ['canons 2026'] },
+    ];
+    expect(items.map(guessTarget)).toEqual([
+      { layer: 'equipment', kind: 'winch_anchor' },
+      { layer: 'equipment', kind: 'winch_anchor' },
+      { layer: 'equipment', kind: 'snow_cannon' },
+    ]);
+    const [a] = toPlanFeatures(items, { line: 'guess', point: 'guess', area: 'guess' });
+    expect(a.properties).toMatchObject({ layer: 'equipment', kind: 'winch_anchor', ref: '12' });
+    expect(a.properties?.note).toBeUndefined();
+  });
+
   it('crée des objets dessinés, annulables en une fois', () => {
     const items = itemsFromFeatures([
       { type: 'Feature', properties: { name: 'A' }, geometry: { type: 'LineString', coordinates: [[0.5, 42.8], [1, 1]] } },

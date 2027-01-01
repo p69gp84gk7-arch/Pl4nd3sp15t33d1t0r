@@ -34,6 +34,8 @@ export interface Cause {
   effect: 'stop' | 'water' | 'half';
   /** Ce qui se voit de loin sur le canon. */
   look?: 'ice' | 'leak' | 'dark';
+  /** Ce qui casse quand une machine renverse le canon ; n'arrive jamais tout seul. */
+  fall?: boolean;
 }
 
 export const CHECKS: Record<FaultOn, Check[]> = {
@@ -62,6 +64,9 @@ export const CHECKS: Record<FaultOn, Check[]> = {
   ],
 };
 
+/** L'alarme d'un canon renversé. */
+const FALLEN = 'Canon renversé';
+
 const cause = (on: FaultOn, id: string, alarm: string, name: string, fix: string, signs: Record<string, string>, effect: Cause['effect'], more: Partial<Cause> = {}): Cause => ({ id, on, alarm, name, fix, signs, effect, ...more });
 
 export const CAUSES: Cause[] = [
@@ -81,6 +86,13 @@ export const CAUSES: Cause[] = [
   cause('tr8', 'couronne', 'Débit d’eau trop faible', 'Couronne gelée', 'Dégeler la couronne', { tete: 'La glace bouche la moitié des buses ; la couronne est tiède.' }, 'half', { look: 'ice' }),
   cause('tr8', 'chauffage', 'Débit d’eau trop faible', 'Chauffage de couronne en panne', 'Changer la résistance', { tete: 'La couronne est glacée au toucher : son chauffage ne marche plus.' }, 'half', { look: 'ice' }),
   cause('tr8', 'filtre8', 'Pression d’eau trop basse', 'Filtre à eau bouché', 'Nettoyer le filtre à eau', { eau: 'Le filtre à eau est plein de dépôts.' }, 'stop'),
+  // Ce qui casse quand une machine renverse un canon.
+  cause('rubis', 'tube', FALLEN, 'Tube plié', 'Changer le tube', { tete: 'Le tube est plié net, juste sous la tête.' }, 'stop', { fall: true }),
+  cause('rubis', 'tetecassee', FALLEN, 'Tête cassée', 'Changer la tête', { tete: 'La tête est fendue, des buses sont arrachées.' }, 'stop', { fall: true }),
+  cause('rubis', 'arrache', FALLEN, 'Flexibles arrachés', 'Rebrancher les flexibles', { flex: 'Les deux flexibles sont arrachés de leurs raccords.' }, 'stop', { fall: true, look: 'leak' }),
+  cause('tr8', 'pales', FALLEN, 'Pales tordues', 'Changer les pales', { turbine: 'Les pales sont tordues : elles frottent contre le fût.' }, 'stop', { fall: true }),
+  cause('tr8', 'couronnecassee', FALLEN, 'Couronne cassée', 'Changer la couronne', { tete: 'La couronne est enfoncée, des buses manquent.' }, 'stop', { fall: true }),
+  cause('tr8', 'coffretouvert', FALLEN, 'Coffret arraché', 'Changer le coffret', { coffret: 'Le coffret est ouvert, des câbles pendent.' }, 'stop', { fall: true, look: 'dark' }),
   // Les machines.
   cause('pump', 'palier', 'Température de palier trop haute', 'Palier qui chauffe', 'Regraisser le palier', { palier: 'Le palier est brûlant, il manque de graisse.' }, 'stop'),
   cause('pump', 'air', 'Débit instable', 'Air dans la pompe', 'Purger l’air de la pompe', { mano: 'Les aiguilles tremblent : la pompe aspire de l’air.' }, 'stop'),
@@ -98,12 +110,14 @@ export interface Fault {
   /** Quand elle est apparue (secondes de jeu), et endroits déjà regardés. */
   since: number;
   seen: string[];
+  /** Le canon est encore par terre : il faut d'abord le relever. */
+  down?: boolean;
   /** Jusqu'à quand on ne peut plus la réarmer de loin : le réarmement vient d'échouer. */
   wait: number;
 }
 
 /** Combien de temps prend chaque geste (s). */
-export const TIMES = { hold: 3, look: 1.2, repair: 4, wrong: 9, rearm: 25 };
+export const TIMES = { lift: 3.5, hold: 3, look: 1.2, repair: 4, wrong: 9, rearm: 25 };
 /** Le rythme des pannes (s), combien à la fois, jusqu'où il faut aller (m), et le temps moyen pour trois étoiles (s). */
 const PACE: Record<Level, { first: number; every: [number, number]; most: number; reach: number; quick: number }> = {
   debutant: { first: 8, every: [50, 80], most: 3, reach: 1100, quick: 120 },
@@ -114,7 +128,10 @@ const RECENT = 6;
 
 const kindOf = (f: { gun?: Gun; machine?: Machine }): FaultOn => (f.gun ? f.gun.kind : f.machine!.kind === 'comp' ? 'comp' : 'pump');
 /** Les réparations proposées pour cet appareil. */
-export const fixesFor = (f: Fault): Cause[] => CAUSES.filter((c) => c.on === kindOf(f));
+export const fixesFor = (f: Fault): Cause[] => CAUSES.filter((c) => c.on === kindOf(f) && !c.fall === !f.cause.fall);
+
+/** Ce que dit l'alarme : en Débutant, la panne elle-même ; d'un canon couché, seulement cela. */
+export const alarmOf = (f: Fault, level: Level): string => (f.down ? FALLEN : level === 'pro' ? f.cause.alarm : f.cause.name);
 
 /** « Rubis n° 57 », « Pompe 3 (SDM1) »… */
 export function nameOf(f: { gun?: Gun; machine?: Machine }): string {
@@ -129,6 +146,8 @@ export interface Report {
   times: number[];
   errors: number;
   open: number;
+  /** Canons renversés qu'on a relevés et réparés. */
+  lifted: number;
   snow: number;
   useful: number;
   water: number;
@@ -142,10 +161,12 @@ export class Shift {
   open: Fault[] = [];
   times: number[] = [];
   errors = 0;
+  lifted = 0;
   /** Les machines qu'on peut aller réparer (il faut une salle des machines sur le plan). */
   reach: (m: Machine) => boolean = () => true;
   private next: number;
   private count = 0;
+  private ids = 0;
   private last = '';
   private recent: number[] = [];
 
@@ -184,16 +205,31 @@ export class Shift {
       if (!gun) return undefined;
       this.recent = [...this.recent, gun.n].slice(-RECENT);
     }
-    const all = CAUSES.filter((c) => c.on === kindOf({ gun, machine }) && (this.level === 'pro' || !c.remote));
+    // De temps en temps, une dameuse en a renversé un pendant la nuit.
+    const fall = !!gun && this.count % 5 === 2 && !this.open.some((f) => f.cause.fall);
+    const all = CAUSES.filter((c) => c.on === kindOf({ gun, machine }) && !c.fall === !fall && (this.level === 'pro' || !c.remote));
     const fresh = all.filter((c) => c.id !== this.last);
     const cause = fresh[Math.floor(this.random() * fresh.length)] ?? all[0];
     this.last = cause.id;
     this.count++;
-    const f: Fault = { id: this.count, cause, gun, machine, since: this.clock, seen: [], wait: 0 };
+    return this.add(cause, gun, machine);
+  }
+
+  private add(cause: Cause, gun?: Gun, machine?: Machine): Fault {
+    const f: Fault = { id: ++this.ids, cause, gun, machine, since: this.clock, seen: [], wait: 0, ...(cause.fall ? { down: true } : {}) };
     if (gun) gun.fault = f;
     else machine!.fault = f;
     this.open.push(f);
     return f;
+  }
+
+  /** Une machine a renversé ce canon : sa panne, quelle qu'elle soit, devient « à relever ». */
+  topple(gun: Gun): Fault {
+    const old = gun.fault;
+    if (old?.cause.fall) return Object.assign(old, { down: true, seen: [] });
+    this.open = this.open.filter((o) => o !== old);
+    const all = CAUSES.filter((c) => c.fall && c.on === gun.kind);
+    return this.add(all[Math.floor(this.random() * all.length)] ?? all[0], gun);
   }
 
   /** Réarme de loin : `true` si la panne s'en va ; sinon, elle revient et il faut attendre. */
@@ -215,6 +251,7 @@ export class Shift {
 
   /** Répare : `true` si c'était la bonne réparation. */
   repair(f: Fault, id: string): boolean {
+    if (f.down) return false;
     if (f.cause.id !== id) {
       this.errors++;
       return false;
@@ -229,16 +266,17 @@ export class Shift {
     if (f.gun) f.gun.fault = undefined;
     if (f.machine) f.machine.fault = undefined;
     this.times.push(this.clock - f.since);
+    if (f.cause.fall) this.lifted++;
     // Tout est réparé : la suivante ne se fait pas trop attendre.
     if (!this.open.length) this.next = Math.min(this.next, this.clock + 15 + this.random() * 10);
   }
 
   report(net: Net): Report {
     const mean = this.times.length ? this.times.reduce((a, b) => a + b, 0) / this.times.length : Infinity;
-    // Une alarme tombée juste avant la relève ne compte pas contre lui.
-    const all = this.times.length + this.open.filter((f) => this.clock - f.since > PACE[this.level].quick).length;
+    // Une alarme tombée juste avant la relève ne compte pas contre lui, ni les canons qu'il trouve couchés.
+    const all = this.times.length + this.open.filter((f) => !f.cause.fall && this.clock - f.since > PACE[this.level].quick).length;
     const done = all ? this.times.length / all : 0;
     const stars = (done >= 0.5 ? 1 : 0) + (done >= 0.75 && this.errors <= this.times.length / 2 ? 1 : 0) + (done >= 0.85 && mean <= PACE[this.level].quick && this.errors <= this.times.length / 4 ? 1 : 0);
-    return { level: this.level, times: this.times, errors: this.errors, open: this.open.length, snow: net.snow, useful: net.useful, water: net.water, stars };
+    return { level: this.level, times: this.times, errors: this.errors, open: this.open.length, lifted: this.lifted, snow: net.snow, useful: net.useful, water: net.water, stars };
   }
 }

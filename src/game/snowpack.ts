@@ -262,9 +262,10 @@ export class SnowPack {
 
   /**
    * Un passage de fraise : elle lisse la neige (sans en perdre), puis la couche en rainures.
-   * Renvoie le plus bas et le plus haut de ce qui reste sous elle (m).
+   * Renvoie le plus bas et le plus haut de ce qui reste sous elle (m). `squeeze` : resserre un peu les
+   * rainures, quand les flaps élargissent le passage et effacent son cordon.
    */
-  till(p: Patch, odo: number): [low: number, high: number] {
+  till(p: Patch, odo: number, squeeze = 1): [low: number, high: number] {
     // On échange de la neige entre voisins : les bosses se fondent dans les creux.
     for (let n = 0; n < 2; n++)
       this.each(p, (i, j) => {
@@ -283,7 +284,7 @@ export class SnowPack {
     this.each(p, (i, j, a, b) => {
       const d = this.get(i, j);
       [low, high] = [Math.min(low, d), Math.max(high, d)];
-      this.stamp(i, j, GROOMED, b, odo + a);
+      this.stamp(i, j, GROOMED, b * squeeze, odo + a);
     });
     return high >= low ? [low, high] : [0, 0];
   }

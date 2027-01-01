@@ -29,7 +29,7 @@ export const plain = (s: string): string =>
 /** Ce qu'on cherche le plus souvent passe avant (à ressemblance égale). */
 const RANK: Partial<Record<PlanLayerId, number>> = { pistes: 0, lifts: 1, equipment: 2, pois: 3, fun: 3, skiArea: 4, buildings: 5, orienteering: 6, peaks: 6 };
 /** Mots qu'on tape pour les canons, en plus de leur nom exact dans la légende. */
-const ALSO: Record<string, string> = { snow_cannon: 'canon ventilateur enneigeur', snow_lance: 'canon perche enneigeur', pylon: 'poteau', rando: 'randonnee' };
+const ALSO: Record<string, string> = { snow_cannon: 'canon ventilateur enneigeur', snow_lance: 'canon perche enneigeur', pylon: 'poteau', winch_anchor: 'dameuse cable point', rando: 'randonnee' };
 
 interface Entry extends PlanHit {
   words: string[];

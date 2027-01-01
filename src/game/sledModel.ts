@@ -5,9 +5,8 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { glow } from './groomerModel';
 import { painted } from './liftModels';
-import { bar, both, box, curved, hose, merged, sheet, side, wheel, type FY, type Geo } from './parts';
+import { bar, both, box, curved, type FY, type Geo, glow, hose, merged, sheet, side, wheel } from './parts';
 import type { Sled } from './sled';
 
 const HULL = '#f4a50c';

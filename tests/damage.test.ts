@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeProject, parseProject } from '../src/editor/project';
 import { bladeText } from '../src/game/bladePanel';
-import { ANGLE, anchorsOf, bladePatch, depot, drive, holdsOf, hook, isGroomed, MACHINE, nearestAnchor, spot, startGroomer, straight, work, type BladeSet, type Drive, type Groomer, type GroomGround } from '../src/game/groomer';
+import { anchorName, ANGLE, anchorsOf, bladePatch, depot, drive, holdsOf, hook, isGroomed, MACHINE, nearestAnchor, spot, startGroomer, straight, tillerPatch, work, type BladeSet, type Drive, type Groomer, type GroomGround } from '../src/game/groomer';
 import { buildParks, moduleLength, ParkGround, placed, traceParks, type Kick } from '../src/game/park';
 import { applyEdits, inFront, moduleVolume, nearestModule, onZone, parseEdits, preform, specsOf, whyNot, zoneAt } from '../src/game/parkEdit';
 import { radarColor } from '../src/game/snow';
@@ -130,6 +130,33 @@ describe('damage : la neige des canons', () => {
 });
 
 describe('damage : la dameuse', () => {
+  it('les flaps élargissent la trace damée, et se replient contre un obstacle', () => {
+    const w = domain(wide);
+    const track = (flaps: boolean, pinched: [boolean, boolean] = [false, false]) => {
+      const [pack, map] = [new SnowPack(), new GroomMap(w)];
+      const g = ground(w, pack);
+      const s = startGroomer(0, 100, south, g);
+      Object.assign(s, { flaps, pinched });
+      run(s, { go: 1 }, 12, g, pack, map);
+      const [y, half] = [s.y + 12, (x: number) => isGroomed(pack, x, y)];
+      let [a, b] = [0, 0];
+      while (half(a - 0.25)) a -= 0.25;
+      while (half(b + 0.25)) b += 0.25;
+      return { s, wide: b - a };
+    };
+    const [without, with_, left] = [track(false), track(true), track(true, [true, false])];
+    expect(without.s.flap).toEqual([0, 0]);
+    expect(with_.s.flap).toEqual([1, 1]);
+    expect(with_.wide - without.wide).toBeGreaterThan(0.7);
+    expect(left.s.flap).toEqual([0, 1]);
+    expect(left.wide).toBeLessThan(with_.wide);
+    // La fraise relevée, ils se replient aussi.
+    with_.s.tiller = false;
+    drive(with_.s, { go: 0, turn: 0, lift: 0 }, 2, ground(w, new SnowPack()));
+    expect(with_.s.flap).toEqual([0, 0]);
+    expect(tillerPatch(with_.s).half).toBeCloseTo(MACHINE.tiller.half);
+  });
+
   it('part du haut du Baby, sinon d’une autre remontée', () => {
     const deps = [{ label: 'Baby', type: 'piste' }, { label: 'Lac', type: 'lift' }, { label: 'Baby', type: 'lift' }];
     expect(depot(deps)).toBe(deps[2]);
@@ -162,6 +189,20 @@ describe('damage : la dameuse', () => {
     expect(with_.up).toBeGreaterThan(20);
     expect(with_.s.rope!.pull).toBeGreaterThan(10000);
     expect(with_.s.rope!.pull).toBeLessThan(46000);
+  });
+
+  it('les ancrages du plan remplacent ceux que le relief suggère', () => {
+    const steep = (y: number) => (y > 100 ? 2100 + (y - 100) * 0.03 : 2100 + (y - 100) * 0.6);
+    const w = domain(wide, steep);
+    expect(anchorsOf(w).every((a) => a.serves > 0 && anchorName(a) === 'Ancrage du treuil')).toBe(true);
+    const src: GameSource = { area: [...ll(-400, -400), ...ll(400, 400)] as [number, number, number, number], pistes: wide, lifts: [], forests: [], anchors: [{ coord: ll(10, 150), name: '12', note: 'côté bois' }, { coord: ll(-200, 50), name: 'Hount' }, { coord: ll(9000, 0), name: '99' }] };
+    paintWorld(w, src);
+    const list = anchorsOf(w);
+    // Celui qui est loin du domaine n'y est pas.
+    expect(list.map(anchorName)).toEqual(['Ancrage 12', 'Hount']);
+    expect(list[0]).toMatchObject({ name: 'Large', note: 'côté bois' });
+    expect(list[0].z).toBeCloseTo(heightAt(w, 10, 150) + 0.9, 1);
+    expect(nearestAnchor(list, 0, 140)!.a).toBe(list[0]);
   });
 });
 

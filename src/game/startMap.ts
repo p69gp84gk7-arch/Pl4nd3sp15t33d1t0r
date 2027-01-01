@@ -129,6 +129,20 @@ export function freePlace(w: World, x: number, y: number, taken: (x: number, y: 
   return from;
 }
 
+/**
+ * Vers où regarder en partant de (x, y) : `heading`, ou la direction libre la plus proche si un mur,
+ * un canon ou un pylône est à moins de `reach` mètres devant.
+ */
+export function freeHeading(x: number, y: number, heading: number, blocked: (x: number, y: number) => boolean, reach = 18): number {
+  for (let k = 0; k <= 16; k++) {
+    const h = heading + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 8);
+    let open = true;
+    for (let d = 1; d <= reach && open; d++) open = !blocked(x + Math.sin(h) * d, y + Math.cos(h) * d);
+    if (open) return h;
+  }
+  return heading;
+}
+
 // ---------- L'écran ----------
 
 export interface StartMapOptions {

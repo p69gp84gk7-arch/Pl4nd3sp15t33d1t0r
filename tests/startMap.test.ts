@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { planLabels } from '../src/game/plan';
 import { onModule, type Kick } from '../src/game/park';
 import { downhill } from '../src/game/physics';
-import { clampView, freePlace, pistesBox, spotAt, toGround, toScreen, wholeScale, zoomAt, type MapView } from '../src/game/startMap';
+import { clampView, freeHeading, freePlace, pistesBox, spotAt, toGround, toScreen, wholeScale, zoomAt, type MapView } from '../src/game/startMap';
 import { emptyWorld, Frame, FOREST, groundOf, inRing, paintWorld, setRelief, worldBbox, type GameSource, type World } from '../src/game/world';
 
 const frame = new Frame(0.56, 42.77);
@@ -123,6 +123,17 @@ describe('carte des départs : l’endroit choisi', () => {
     expect(tree(...beside)).toBe(false);
     expect(Math.hypot(beside[0] - 200, beside[1] - 100)).toBeLessThan(6);
     for (const [x, y] of [[-5000, 0], [5000, 5000], [0, -5000]]) expect(groundOf(w).inside(...freePlace(w, x, y, never))).toBe(true);
+  });
+
+  it('ne part pas le nez contre un mur : on regarde à côté, du côté le plus proche', () => {
+    const wall = (x: number, y: number) => y > 3 && y < 5 && x > -20 && x < 4;
+    expect(freeHeading(0, 0, 0, () => false)).toBe(0);
+    const h = freeHeading(0, 0, 0, wall);
+    expect(h).toBeGreaterThan(0);
+    expect(h).toBeLessThan(Math.PI / 2 + 0.01);
+    for (let d = 1; d <= 18; d++) expect(wall(Math.sin(h) * d, Math.cos(h) * d)).toBe(false);
+    // Enfermé de partout : on garde le cap demandé.
+    expect(freeHeading(0, 0, 1, () => true)).toBe(1);
   });
 
   it('sait si l’on est sur une bosse du snowpark', () => {

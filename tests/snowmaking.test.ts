@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAUSES, CHECKS, fixesFor, nameOf, Shift, TIMES } from '../src/game/faults';
+import { alarmOf, CAUSES, CHECKS, fixesFor, nameOf, Shift, TIMES, type Fault } from '../src/game/faults';
 import { clockText, firstGuns, flowOf, makeNet, DAY, runNet, tempAt, weatherAt, wetBulb, type GunKind, type Net, type Weather } from '../src/game/snowmaking';
 
 /** Une petite station : 60 perches et 6 ventilateurs sous la salle 2, 12 perches au-dessus. */
@@ -10,6 +10,11 @@ function station(): Net {
   });
   return Object.assign(makeNet(guns, [1436, 1880]), { auto: false });
 }
+/** Répare une panne ; un canon couché est d'abord relevé. */
+const mend = (s: Shift, f: Fault) => {
+  f.down = false;
+  return s.repair(f, f.cause.id);
+};
 const cold: Weather = { temp: -8, rh: 70, wind: 1, from: 0 };
 const run = (n: Net, w: Weather, seconds: number) => {
   for (let t = 0; t < seconds; t += 0.1) runNet(n, w, 0.1);
@@ -186,7 +191,7 @@ describe('nivoculteur : les pannes', () => {
         expect(hit.slice(-3)).not.toContain(f.gun.n);
         hit.push(f.gun.n);
       }
-      s.repair(f, f.cause.id);
+      mend(s, f);
       run(n, cold, 8);
     }
     expect(far({ n: hit[0] })).toBeLessThan(800);
@@ -239,7 +244,7 @@ describe('nivoculteur : les pannes', () => {
     let f = s.breakOne(n, () => 400);
     for (let i = 0; i < 6 && !f?.machine; i++) {
       s.clock += 20;
-      if (f) s.repair(f, f.cause.id);
+      if (f) mend(s, f);
       run(n, cold, 8);
       f = s.breakOne(n, () => 400);
     }
@@ -248,7 +253,7 @@ describe('nivoculteur : les pannes', () => {
     run(n, cold, 6);
     expect(f!.machine!.speed).toBe(0);
     s.clock += 20;
-    s.repair(f!, f!.cause.id);
+    mend(s, f!);
     const good = s.report(n);
     expect(good.stars).toBe(3);
     expect(good.open).toBe(0);
@@ -259,5 +264,54 @@ describe('nivoculteur : les pannes', () => {
     expect(s.report(n)).toMatchObject({ stars: 3, open: 3 });
     s.clock += 300;
     expect(s.report(n).stars).toBeLessThan(3);
+  });
+
+  it('un canon renversé : d’abord le relever, puis réparer ce qui a cassé', () => {
+    for (const level of ['debutant', 'pro'] as const) {
+      const n = ready();
+      const s = new Shift(level, () => 0.4);
+      const g = n.guns[3];
+      // Il était déjà en panne : la chute la remplace.
+      g.fault = s.breakOne(Object.assign({}, n, { guns: [g] }), () => 100);
+      const f = s.topple(g);
+      expect(s.open).toEqual([f]);
+      expect(g.fault).toBe(f);
+      expect([f.down, f.cause.fall, f.cause.on]).toEqual([true, true, g.kind]);
+      expect(alarmOf(f, level)).toBe('Canon renversé');
+      run(n, cold, 3);
+      expect(g.state).toBe('fault');
+      // Par terre, rien à réparer, ni de loin.
+      expect(s.repair(f, f.cause.id)).toBe(false);
+      expect(s.errors).toBe(0);
+      expect(s.rearm(f)).toBe(false);
+      f.down = false;
+      expect(alarmOf(f, level)).toBe(level === 'pro' ? 'Canon renversé' : f.cause.name);
+      // On ne propose que ce qu'une chute casse.
+      expect(fixesFor(f).length).toBeGreaterThan(1);
+      expect(fixesFor(f).every((c) => c.fall)).toBe(true);
+      expect(s.repair(f, f.cause.id)).toBe(true);
+      expect(s.report(n)).toMatchObject({ lifted: 1, open: 0 });
+      // Renversé encore une fois, il redevient une mission.
+      expect(s.topple(g).down).toBe(true);
+    }
+  });
+
+  it('les canons trouvés couchés ne font pas perdre d’étoile, et il en tombe de temps en temps', () => {
+    const n = ready();
+    let seed = 11;
+    const s = new Shift('debutant', () => (seed = (seed * 16807) % 2147483647) / 2147483647);
+    let falls = 0;
+    for (let i = 0; i < 20; i++) {
+      const f = s.breakOne(n, () => 300)!;
+      if (f.down) falls++;
+      expect(!!f.down).toBe(!!f.cause.fall);
+      mend(s, f);
+      run(n, cold, 6);
+    }
+    expect(falls).toBeGreaterThan(1);
+    expect(falls).toBeLessThan(6);
+    for (const g of n.guns.slice(0, 8)) s.topple(g);
+    s.clock += 500;
+    expect(s.report(n)).toMatchObject({ stars: 3, open: 8 });
   });
 });

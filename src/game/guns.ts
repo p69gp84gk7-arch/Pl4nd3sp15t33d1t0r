@@ -3,6 +3,7 @@
  * nivoculteur en a changé (déplacés, orientés), gardé pour les autres modes.
  */
 import type { Position } from 'geojson';
+import type { Round } from './collide';
 import { heapShape, pileHeight, pilesOf, type Pile, type SnowPack } from './snowpack';
 import { buildingAt, cellIndex, FOREST, heightAt, PISTE, type Cannon, type World } from './world';
 import { local as inModule, moduleLength } from './park';
@@ -16,6 +17,18 @@ export const TILT = {
   tr8: { min: 0, max: 45 * RAD, usual: 20 * RAD },
 };
 export const tiltOf = (c: Cannon): number => c.tilt ?? TILT[isFan(c) ? 'tr8' : 'rubis'].usual;
+
+/**
+ * Ce qu'on heurte d'un canon, autour de son pied : debout, lui seul, haut comme lui ; renversé, ce
+ * qui dépasse encore de la neige, qu'on peut sauter à ski. `n` : son numéro dans le domaine.
+ */
+export function gunRounds(c: Cannon, n: number): Round[] {
+  const fan = isFan(c);
+  if (c.down === undefined) return [[c.x, c.y, fan ? 0.7 : 0.6, fan ? (c.moved ? 2.6 : 4.6) : 4, n]];
+  if (!fan) return [[c.x, c.y, 0.5, 1.6, n]];
+  const at = (d: number, r: number): Round => [c.x + Math.sin(c.down!) * d, c.y + Math.cos(c.down!) * d, r, 1.3, n];
+  return c.moved ? [at(0.9, 0.9), at(2.6, 0.75)] : [at(0.2, 0.55), at(2, 0.45), at(3.9, 0.8)];
+}
 
 /** À quelle distance retombe la neige (m) : plus loin quand le ventilateur est relevé, ou la perche penchée. */
 export function throwOf(c: Cannon): number {
@@ -100,6 +113,8 @@ export interface GunEdit {
   from?: Position;
   dir?: number;
   tilt?: number;
+  /** Renversé, tombé de ce côté (degrés). */
+  down?: number;
   heaps?: [lng: number, lat: number, dir: number, volume: number][];
 }
 export type GunEdits = Record<string, GunEdit>;
@@ -119,6 +134,7 @@ export function parseGuns(data: unknown): GunEdits {
     if (at && from) Object.assign(e, { at, from });
     if (num(v.dir)) e.dir = v.dir;
     if (num(v.tilt)) e.tilt = Math.max(0, Math.min(45, v.tilt));
+    if (num(v.down)) e.down = v.down;
     if (Array.isArray(v.heaps)) e.heaps = v.heaps.filter((h) => place(h) && num(h[2]) && num(h[3]) && h[3] > 0).slice(-MOST_HEAPS).map((h) => [h[0], h[1], h[2], Math.min(HEAP_MAX, h[3])]);
     if (Object.keys(e).length) out[key] = e;
   }
@@ -137,7 +153,7 @@ export function applyGuns(w: World, edits: GunEdits): void {
   for (const c of w.cannons) {
     c.home ??= [c.x, c.y];
     [c.x, c.y] = c.home;
-    c.moved = c.dir = c.tilt = c.heaps = undefined;
+    c.moved = c.dir = c.tilt = c.down = c.heaps = undefined;
     const e = c.key === undefined ? undefined : edits[c.key];
     if (!e) continue;
     if (e.at && e.from) {
@@ -148,6 +164,7 @@ export function applyGuns(w: World, edits: GunEdits): void {
     }
     if (e.dir !== undefined) c.dir = e.dir * RAD;
     if (e.tilt !== undefined) c.tilt = e.tilt * RAD;
+    if (e.down !== undefined) c.down = e.down * RAD;
     if (e.heaps) c.heaps = e.heaps.map(([lng, lat, dir, volume]) => {
       const [x, y] = w.frame.toLocal(lng, lat);
       return { x, y, dir: dir * RAD, volume };
@@ -166,6 +183,7 @@ export function editsOf(w: World): GunEdits {
     if (c.moved && c.home) Object.assign(e, { at: at(c.x, c.y), from: at(...c.home) });
     if (c.dir !== undefined) e.dir = deg(c.dir);
     if (c.tilt !== undefined) e.tilt = Math.round(c.tilt / RAD);
+    if (c.down !== undefined) e.down = deg(c.down);
     const heaps = c.heaps?.filter((h) => h.volume >= 1);
     if (heaps?.length) e.heaps = heaps.map((h) => [...at(h.x, h.y), deg(h.dir), Math.round(h.volume)] as [number, number, number, number]);
     if (Object.keys(e).length) out[c.key] = e;

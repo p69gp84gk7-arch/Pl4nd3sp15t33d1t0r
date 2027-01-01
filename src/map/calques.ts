@@ -672,7 +672,7 @@ export const CALQUES: Calque[] = [
         source: SOURCE_ID,
         filter: all(
           isLayer('equipment'),
-          ['in', ['get', 'kind'], ['literal', ['snow_cannon', 'snow_lance', 'snow_plant', 'transformer']]],
+          ['in', ['get', 'kind'], ['literal', ['snow_cannon', 'snow_lance', 'snow_plant', 'transformer', 'winch_anchor']]],
         ),
         minzoom: 13.5,
         layout: {

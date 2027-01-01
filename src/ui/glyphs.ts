@@ -8,6 +8,7 @@
  * ci-dessous, tout autre texte (« WC », « P », « € »…) est écrit tel quel.
  */
 import {
+  Anchor,
   CloudOff,
   HardDrive,
   ArrowDownToLine,
@@ -342,6 +343,7 @@ const ICONS = {
   shovel: Shovel,
   tractor: Tractor,
   cable: Cable,
+  anchor: Anchor,
   radar: Radar,
   fan: Fan,
   hammer: Hammer,
