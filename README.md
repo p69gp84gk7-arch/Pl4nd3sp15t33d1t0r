@@ -330,7 +330,7 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Les remontées sont en dur** : on ne traverse ni les pylônes, ni les murs des gares, à skis comme avec
   les machines. En les frôlant, on glisse le long ; de face et vite, on tombe.
 - **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, placer le départ sur la carte, choisir un autre départ,
-  les **touches du clavier** du mode en cours (ski libre, damage, nivoculteur ; repliées sur tablette et
+  les **touches et la souris** du mode en cours (ski libre, damage, nivoculteur ; repliées sur tablette et
   téléphone), et les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
     caméra en haut de l'écran) ;
@@ -343,11 +343,21 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - **Petit plan des pistes** : affiché ou caché ;
   - **Lumière** (en damage) : nuit ou jour ;
   - **Conduite** (en damage) : simple ou complète (voir plus bas).
+- **Chacun règle ses touches** : « Changer les touches et la souris », dans le menu pause ou l'onglet
+  Réglages. On choisit une case, puis on appuie sur la touche, le bouton de la souris ou la molette à y
+  mettre ; chaque commande peut en avoir plusieurs.
+  - Une touche déjà prise s'**échange** avec celle de l'autre commande. Si c'est impossible, la commande
+    restée sans touche est signalée en orange.
+  - Les lettres écrites sur les boutons, la liste du menu pause et les conseils à l'écran suivent ces choix.
+  - Onglet **Souris** : le bouton qui tourne la vue, sa vitesse et son sens de haut en bas.
+  - « Annuler » revient sur le dernier changement ; « Touches d'origine » remet tout. **Échap**, et les
+    chiffres du haut (figures, listes), ne se changent pas. Les touches citées dans cette page sont celles
+    d'origine.
 - Plus on va vite, plus l'angle de vue de la caméra s'ouvre.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
 
-Le menu du jeu a sept onglets (le dernier, **Réglages**, est celui du menu pause) :
+Le menu du jeu a huit onglets (le dernier, **Réglages**, est celui du menu pause) :
 
 - **Départs** : la liste des départs ci-dessus.
 - **Damage** : prendre la dameuse (voir plus bas), et ce qui est déjà fait cette nuit.
@@ -363,6 +373,7 @@ Le menu du jeu a sept onglets (le dernier, **Réglages**, est celui du menu paus
   plus long saut, la meilleure figure, et des **exploits** à réussir (toutes les couleurs, la
   moitié du domaine, 80 km/h, un saut d'une seconde, un 360, un salto, cinq puis neuf figures tenues, une figure à 1 000
   points, 10 km skiés, 20 clients touchés, 2 000 points sans chuter, une médaille d'or…). Un bouton efface tout.
+- **Carte** : refaire le domaine du jeu (voir juste après). Visible seulement par qui a accès à toute l'application.
 - **Équipement** : **skis** ou **snowboard** (le snowboard va un peu moins vite sur piste
   damée mais mieux dans la poudreuse, et tourne plus large), et les couleurs de la **veste**,
   du **pantalon**, du **casque** et des **skis** (ou de la planche).
@@ -370,6 +381,34 @@ Le menu du jeu a sept onglets (le dernier, **Réglages**, est celui du menu paus
 À la fin d'une descente (quand on prend une remontée), un petit bilan s'affiche : distance,
 temps, vitesse maximale, points de figures. La tenue et la progression sont gardées dans l'appareil (une
 progression par domaine).
+
+**L'éditeur de carte du jeu** s'ouvre par l'onglet **Carte** du menu, ou par « Modifier la carte » dans la pause.
+Il est **réservé à l'admin et aux comptes dont toutes les parties sont cochées** : les autres joueurs jouent sur
+cette carte, sans l'onglet, ni le bouton, ni l'annonce.
+Il pose des retouches **par-dessus le plan** : l'Éditeur, la Perspective et l'impression ne changent pas.
+Quatre outils :
+
+- **Plats** : toucher un endroit, puis « Faire un plat ici ». On règle sa longueur, sa largeur, son sens, la
+  **pente gardée** (0 à 15 %), sa **hauteur** (en déblai ou en remblai, ± 4 m) et la longueur du **talus** qui
+  rejoint le terrain. On le glisse pour le déplacer, et ses deux flèches règlent sa taille. Les plats que le jeu fait
+  seul au pied et en haut des **remontées** se règlent aussi. En vert : ce qui est déjà presque plat (moins de 5 %) ;
+- **Pistes** : toucher une piste montre sa **largeur à cet endroit**. On l'élargit ou on la rétrécit **là**, sur la
+  longueur voulue, ou **partout**. Tirer une seule flèche ne change qu'un bord. Jalons, neige damée et forêt suivent ;
+- **Canons** et **Ancrages** : glisser pour déplacer, toucher un endroit libre pour en ajouter (perche ou
+  ventilateur, numéro), « Enlever » ; ce qu'on a enlevé reste marqué d'une croix et se remet.
+
+Chaque changement **s'annule** (bouton ou Ctrl+Z) et s'enregistre aussitôt avec le plan, donc aussi dans le tableur,
+d'où les autres joueurs la reçoivent. « Aller voir » rejoint l'endroit à
+skis, « D'origine » défait une retouche, « Remettre la carte d'origine » les défait toutes. Au clavier : les flèches
+déplacent d'un mètre (cinq avec Maj), Suppr enlève, Échap lâche puis ferme. Les retouches valent pour le ski, le
+damage et le nivoculteur ; changer la largeur des pistes ou la place des canons recommence la nuit de damage.
+Une retouche dont la piste, le canon ou l'ancrage n'est plus sur le plan est simplement laissée de côté.
+
+**Les nouveautés** sont annoncées aux joueurs. Tant qu'il y en a à lire, l'onglet **Jeu** porte un point
+orange et sa carte de la page d'accueil dit combien. À l'ouverture du jeu, une fenêtre les présente, jeu
+par jeu, avec un bouton pour essayer ; une fois lues, elles ne reviennent plus sur cet appareil. Le bouton
+**Nouveautés**, en haut du menu et de la pause, les rouvre quand on veut. Qui découvre le jeu n'est pas
+dérangé. Pour en annoncer une : l'ajouter en tête de la liste de `src/game/news.ts`.
 
 ### Damage : la dameuse à treuil
 
@@ -392,8 +431,13 @@ n'est pas compté.
   la station au loin. Le menu pause remet le jour.
 - **Les tas des canons** : chaque canon au bord d'une piste a laissé un tas de neige (un ventilateur
   plus qu'une perche). La **lame** le pousse et l'étale ; pleine (14 m³), elle déborde en cordons sur
-  les côtés. La neige n'est ni créée ni perdue. Le tas est « étalé » quand il en reste moins de 45 cm
+  les côtés, et remonte sur un tas trop gros au lieu de passer au travers. La neige n'est ni créée ni
+  perdue. Le tas est « étalé » quand il en reste moins de 45 cm
   (sans compter le pied du canon, où la lame n'entre pas).
+- **La machine roule sur la neige, jamais dessous** : elle grimpe sur un tas, bascule au sommet et
+  redescend de l'autre côté, posée sur ses chenilles. La lame et la fraise suivent le terrain.
+- **La neige dans la lame** se voit et bouge : elle entre là où la lame la touche, roule devant, glisse
+  du côté qui recule quand la lame est orientée, et se dépose peu à peu quand on la lève.
 - **La lame se règle comme la vraie**, tout au **pavé numérique** : en bas de l'écran, chaque mouvement
   montre ses deux touches et sa valeur ; la touche tenue s'allume. Sans pavé numérique, des lettres font
   la même chose ; s'en servir les affiche à la place des chiffres. Le bouton **Réglages** ajoute un
@@ -406,7 +450,10 @@ n'est pas compté.
     sur les côtés ; fermées, elles la retiennent (jusqu'à 18 m³).
 - **Les creux** : les skieurs ont creusé les pistes par endroits. La neige des tas sert à les combler.
 - **La fraise** : baissée, en marche avant, elle laisse la neige damée en fines rainures. Le haut de
-  l'écran dit quelle part de la piste est faite, et le petit plan la colorie.
+  l'écran dit quelle part de la piste est faite, et le petit plan la colorie. Elle se conduit de deux
+  façons, au choix (gardé dans l'appareil) : **fixe**, elle reste dans l'axe de la machine ; **libre**,
+  elle pivote sur son attache et suit la machine dans les virages, comme une remorque. Relevée ou en
+  marche arrière, elle revient dans l'axe. En conduite simple, elle est toujours libre.
 - **Les flaps de fraise**, un volet de chaque côté, élargissent la trace. On les sort et on les replie ;
   contre un pylône ou un mur, ils se replient seuls, puis ressortent.
 - **Le treuil** : sans lui, la machine patine au-delà de 50 % de pente environ, bien avant si la lame
@@ -436,8 +483,9 @@ n'est pas compté.
     pour le curseur de vitesse (ou à la souris). La lame, au
     pavé numérique : **0** pour la poser ou la lever, **8 / 2** pour sa hauteur, **4 / 6** pour l'orienter,
     **+ / −** pour le gavage, **7 / 1** pour ouvrir et fermer l'oreille gauche, **9 / 3** la droite, **5**
-    pour la remettre droite, **.** pour les flaps ; ou, en lettres, **Espace**, **U / J** (ou Page haut /
-    bas, ou la molette), **B / N**, **I / K**, **Y / H**, **O / L**, **X** et **E**. Puis **G** pour le panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
+    pour la remettre droite, **.** pour les flaps, **\*** pour libérer ou fixer la fraise ; ou, en lettres,
+    **Espace**, **U / J** (ou Page haut / bas, ou la molette), **B / N**, **I / K**, **Y / H**, **O / L**,
+    **X**, **E** et **M**. Puis **G** pour le panneau de réglage, **F** pour la fraise, **T** pour le treuil, **V** pour le radar, **P** pour les outils du snowpark, puis **1** à **5**, et
     **Entrée** pour poser. La souris tenue sur l'image tourne la vue ; **C** change de caméra
     (cabine comprise), **R** ramène au départ ;
   - tablette et téléphone : **Gauche / Droite** sous le pouce gauche, le **curseur de vitesse** et
@@ -595,9 +643,20 @@ L'application s'ouvre sur un écran **Connexion** : identifiant et mot de passe.
 Bouton **Utilisateurs** (en haut à droite, visible par l'admin seulement) :
 
 - **Ajouter un utilisateur** : un nom, un identifiant (proposé), un mot de passe (proposé, tiré
-  au hasard), et les parties à ouvrir : **Éditeur et Perspective**, **Ouverture des pistes**,
-  **Traqueur**, **Jeu**. Un message prêt à envoyer s'affiche ensuite.
-- Toucher quelqu'un dans la liste pour changer ses accès, lui donner un **nouveau mot de
+  au hasard), et un **profil**. Un message prêt à envoyer s'affiche ensuite.
+
+  | Profil | Éditeur et Perspective | Ouverture des pistes | Traqueur | Jeu | Carte du jeu |
+  | --- | :---: | :---: | :---: | :---: | :---: |
+  | **Admin** | oui | oui | oui | oui | la modifie |
+  | **Cartographe** | oui | | | | |
+  | **Pisteur** | | oui | oui | | |
+  | **Skieur** | | | oui | oui | joue dessus |
+  | **Joueur** | | | | oui | joue dessus |
+
+  **Sur mesure** laisse cocher les parties une à une. Quel que soit le profil, la gestion des comptes reste à la
+  personne qui a le mot de passe du tableur. Les comptes créés avant les profils ont le leur d'après leurs accès ;
+  rien ne change dans le tableur ni dans son script.
+- Toucher quelqu'un dans la liste pour changer son profil, lui donner un **nouveau mot de
   passe**, le mettre **en pause** ou le **supprimer** (ses sorties restent dans le tableur). Les
   changements s'appliquent à sa prochaine ouverture ; le tableur, lui, les applique tout de suite.
 - La personne ne voit que ses onglets. Sans l'Éditeur, elle voit le plan de la station mais
@@ -1310,6 +1369,7 @@ src/
     surround.ts      les vraies montagnes autour du domaine
     planDetails.ts   filets, barrières à neige et panneaux du plan
     settings.ts      les réglages du menu pause (caméra, finesse, pentes…)
+    news.ts          les nouveautés annoncées aux joueurs (newsCard.ts : leur fenêtre)
     sky.ts           le ciel, le soleil, les reflets
     skierModel.ts    le skieur : corps, squelette, gestes
     clients.ts       les clients sur les pistes : chemins, virages, pauses, chutes
@@ -1318,17 +1378,26 @@ src/
     liftModels.ts    sièges, cabines, pylônes et gares d'après les vrais modèles
     buildings.ts     les bâtiments (chalets, résidences, Grand Hôtel)
     plan.ts          le plan vu de dessus (petit plan et carte des départs)
-    startMap.ts      la carte en plein écran où l'on place le départ
+    bigMap.ts        la carte en plein écran : zoom, doigts, souris
+    startMap.ts      celle où l'on place le départ
+    mapEditor.ts     l'éditeur de carte : plats, largeur des pistes, canons, ancrages
+    mapEdit.ts       ses retouches : limites, enregistrement, et ce qu'elles changent
+    rings.ts         calcul des contours : largeur d'une piste, élargir, rétrécir
     park.ts          les snowparks : kicks et box (parkModels.ts : leur dessin)
     parkEdit.ts      refaire un snowpark : préformes, place libre, enregistrement
     snowpack.ts      la neige à travailler : tas, creux, volumes, part damée
     groomer.ts       la dameuse : conduite, adhérence, lame, fraise, treuil et ancrages
+    stance.ts        comment la machine se pose sur la neige, et bascule sur un tas
+    bladeLoad.ts     la neige dans la lame (bladeSnow.ts : son dessin)
     groomerModel.ts  la dameuse en 3D
     throttle.ts      le curseur de vitesse de la dameuse
     bladePanel.ts    le panneau de réglage de la lame (dessin et curseurs)
     packMesh.ts      le dessin de la neige travaillée
     night.ts         la nuit du damage : projecteurs de la machine, lampadaires
-    keys.ts          les touches de chaque mode, et leur liste dans le menu pause
+    keys.ts          les commandes au clavier et à la souris, et leurs touches d'origine
+    bindings.ts      les touches choisies par le joueur : échanges, refus, enregistrement
+    keysCard.ts      la fenêtre où il les choisit (keyCaps.ts : celles écrites sur les boutons ;
+                     keyHelp.ts : la liste du menu pause)
     groomMode.ts     le mode damage : commandes, radar, outils du snowpark, caméra
     guns.ts          les canons : place, orientation, tas, et leur enregistrement
     gunModels.ts     les canons en 3D (perche, ventilateur, remorque)

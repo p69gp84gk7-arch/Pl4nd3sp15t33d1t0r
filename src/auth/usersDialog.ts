@@ -1,12 +1,13 @@
 /**
- * « Utilisateurs » (admin) : créer un identifiant pour un ami et cocher les parties de
- * l'application qui lui sont ouvertes ; changer ses accès, son mot de passe, le mettre en pause.
+ * « Utilisateurs » (admin) : créer un identifiant pour quelqu'un et choisir son profil (ou, sur
+ * mesure, les parties de l'application qui lui sont ouvertes) ; changer ses accès, son mot de
+ * passe, le mettre en pause.
  */
 import { OldScript, type SheetConfig } from '../ops/sheet';
 import { button, el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
 import { type Account, type AccountEdit, copyScript, deleteAccount, listAccounts, newPassword, saveAccount, suggestId } from './users';
-import { type Part, PART_IDS, PARTS } from './space';
+import { CUSTOM, type Part, PART_IDS, PARTS, type Profile, PROFILE_IDS, profileName, profileOf, PROFILES } from './space';
 
 const appUrl = () => location.origin + location.pathname;
 
@@ -64,7 +65,7 @@ export function openUsers(cfg: SheetConfig): void {
               el(
                 'span',
                 { class: 'users-who' },
-                el('strong', {}, a.name),
+                el('strong', {}, a.name, el('em', { class: 'users-profile' }, profileName(a.rights))),
                 el('small', {}, `${a.id} · ${!a.active ? 'en pause' : a.last ? `dernière connexion le ${frDate(a.last)}` : 'pas encore venu'}`),
                 chips(a.rights),
               ),
@@ -73,7 +74,7 @@ export function openUsers(cfg: SheetConfig): void {
             return b;
           })
         : [el('p', { class: 'status' }, 'Personne d’autre que vous pour l’instant.')]),
-      el('p', { class: 'hint' }, 'Vous (l’admin) avez accès à tout. Chacun a ses propres sorties du Traqueur ; elles sont enregistrées dans votre tableur, onglet « Sorties ».'),
+      el('p', { class: 'hint' }, 'Vous avez accès à tout, et la gestion des comptes reste à vous. Chacun a ses propres sorties du Traqueur ; elles sont enregistrées dans votre tableur, onglet « Sorties ».'),
     );
   };
 
@@ -96,6 +97,23 @@ export function openUsers(cfg: SheetConfig): void {
       box.checked = a ? a.rights.includes(p) : false;
       return { p, box, row: el('label', { class: 'users-part' }, box, icon(PARTS[p].icon, 18), el('span', {}, PARTS[p].label, el('small', {}, PARTS[p].hint))) };
     });
+    const own = el('fieldset', { class: 'users-own' }, el('legend', {}, 'Il ou elle peut ouvrir'), ...boxes.map((b) => b.row));
+    /** Choisir un profil coche ses parties ; « Sur mesure » les montre, telles qu'elles étaient. */
+    const pick = (id: Profile | 'custom') => {
+      own.hidden = id !== 'custom';
+      if (id === 'custom') return;
+      const rights: readonly Part[] = PROFILES[id].rights;
+      for (const b of boxes) b.box.checked = rights.includes(b.p);
+    };
+    const first = a ? (profileOf(a.rights) ?? 'custom') : 'joueur';
+    const profiles = ([...PROFILE_IDS, 'custom'] as const).map((id) => {
+      const p = id === 'custom' ? CUSTOM : PROFILES[id];
+      const dot = el('input', { type: 'radio', name: 'profil', value: id });
+      dot.checked = id === first;
+      dot.addEventListener('change', () => pick(id));
+      return el('label', { class: 'users-part' }, dot, icon(p.icon, 18), el('span', {}, p.label, el('small', {}, p.hint)));
+    });
+    pick(first);
     const msg = el('p', { class: 'status', role: 'alert' });
     const busy = (on: boolean) => form.querySelectorAll('button').forEach((b) => (b.disabled = on));
     const send = async (edit: AccountEdit, after: () => void) => {
@@ -116,7 +134,9 @@ export function openUsers(cfg: SheetConfig): void {
     form.append(
       el('label', {}, 'Nom ou prénom', name),
       ...(a ? [el('p', { class: 'users-id' }, 'Identifiant : ', el('strong', {}, a.id))] : [el('label', {}, 'Identifiant', id), el('label', {}, 'Mot de passe', pass)]),
-      el('fieldset', {}, el('legend', {}, 'Il ou elle peut ouvrir'), ...boxes.map((b) => b.row)),
+      el('fieldset', { class: 'users-profiles' }, el('legend', {}, 'Son profil'), ...profiles),
+      own,
+      el('p', { class: 'hint' }, 'Quel que soit le profil, la gestion des comptes reste à vous.'),
       msg,
       el('div', { class: 'buttons' }, button('Retour', 'Revenir à la liste', () => showList(), '', 'chevron-left'), el('button', { type: 'submit', class: 'primary' }, a ? 'Enregistrer' : 'Créer le compte')),
     );

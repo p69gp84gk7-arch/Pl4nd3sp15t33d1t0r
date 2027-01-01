@@ -6,6 +6,7 @@
 import { el } from '../ui/dom';
 import { icon } from '../ui/glyphs';
 import { MACHINE } from './groomer';
+import { keyCap } from './keyCaps';
 
 /** Les vitesses au bout du curseur (km/h) : en avant, et en arrière. */
 export const FORWARD = Math.round(MACHINE.fast * 3.6);
@@ -46,7 +47,7 @@ export class Throttle {
     this.thumb,
   );
   private stop = el('button', { type: 'button', class: 'groom-stop', title: 'Arrêter la machine' }, 'Stop') as HTMLButtonElement;
-  readonly root = el('div', { class: 'groom-speed' }, this.track, this.stop, el('span', { class: 'groom-speed-keys' }, el('kbd', {}, 'Maj'), el('kbd', {}, '↑'), el('kbd', {}, '↓')));
+  readonly root = el('div', { class: 'groom-speed' }, this.track, this.stop, el('span', { class: 'groom-speed-keys' }, el('kbd', {}, 'Maj'), keyCap('go'), keyCap('back')));
 
   constructor() {
     const move = (e: PointerEvent) => {

@@ -4,6 +4,7 @@
  */
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
+import { keyCap } from './keyCaps';
 
 export interface SiteAct {
   id: string;
@@ -63,7 +64,7 @@ export class SitePanel {
       input.addEventListener('input', () => turn(what, +input.value));
       input.addEventListener('change', () => input.blur());
     }
-    this.aim = el('div', { class: 'groom-rows site-aim' }, el('label', {}, el('span', {}, el('b', {}, 'Direction', el('kbd', {}, 'B'), el('kbd', {}, 'N')), this.dirOut), this.dir), el('label', {}, el('span', {}, el('b', {}, 'Inclinaison', el('kbd', {}, 'K'), el('kbd', {}, 'I')), this.tiltOut), this.tilt), this.lands);
+    this.aim = el('div', { class: 'groom-rows site-aim' }, el('label', {}, el('span', {}, el('b', {}, 'Direction', keyCap('turnLeft'), keyCap('turnRight')), this.dirOut), this.dir), el('label', {}, el('span', {}, el('b', {}, 'Inclinaison', keyCap('lower'), keyCap('raise')), this.tiltOut), this.tilt), this.lands);
     this.root.append(el('p', { class: 'site-title' }, this.title, this.state), this.text, this.seen, this.aim, this.groups, this.busy);
   }
 

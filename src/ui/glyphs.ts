@@ -9,6 +9,7 @@
  */
 import {
   Anchor,
+  Mouse,
   CloudOff,
   HardDrive,
   ArrowDownToLine,
@@ -264,6 +265,7 @@ const ICONS = {
   house: House,
   copy: Copy,
   keyboard: Keyboard,
+  mouse: Mouse,
   'image-down': ImageDown,
   landmark: Landmark,
   layers: Layers,

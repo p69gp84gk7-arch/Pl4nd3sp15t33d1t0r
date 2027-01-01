@@ -1,172 +1,140 @@
 /**
- * Toutes les touches du jeu, mode par mode, et leur liste telle que le menu pause l'affiche. Les
- * deux vivent ensemble (et sont comparées par les essais) : ce qui est écrit est ce qui marche.
+ * Toutes les commandes du jeu au clavier et à la souris : ce qu'elles font, dans quels jeux, et leurs
+ * touches d'origine. Chaque joueur peut en changer (`bindings.ts`) ; la liste du menu pause
+ * (`keyHelp`) suit ses choix. Le tout vit ensemble, et est comparé par les essais : ce qui est écrit
+ * est ce qui marche.
  *
- * Les codes disent la place de la touche, pas sa lettre : « KeyW » est le Z d'un clavier AZERTY.
+ * Une lettre est celle écrite sur la touche, quel que soit le clavier (voir `codeOf`).
  */
-import { BLADE_KEYS, BLADE_PAD, FLAPS_KEY, PAD_BLADE, PAD_FLAPS, PAD_STRAIGHT, padCode, STRAIGHT_KEY, type BladeKey } from './bladePanel';
+
+/** Les jeux, chacun avec ses commandes. Le nivoculteur à skis a aussi celles du ski. */
+export type Board = 'ski' | 'damage' | 'nivoculteur';
+const ALL: Board[] = ['ski', 'damage', 'nivoculteur'];
+
+export interface Act {
+  /** Ce que fait la commande, pour la fenêtre des réglages. */
+  name: string;
+  in: readonly Board[];
+  /**
+   * Ses touches d'origine, de la plus naturelle à la moins. Dans une même case, des touches
+   * équivalentes : « Z » est aussi le W d'un clavier américain.
+   */
+  keys: readonly (readonly string[])[];
+  /** Un jeu de plus où sa touche est prise : au nivoculteur, on peut aussi être à skis. */
+  also?: Board;
+  /** On la tient ; sinon, un appui suffit. */
+  hold?: true;
+  /** Un bouton de la souris, et rien d'autre. */
+  mouse?: true;
+}
+
+/** Le pavé numérique d'abord, puis la lettre (ou la molette) : toute la lame d'une main. */
+const blade = (name: string, ...keys: string[]): Act => ({ name, in: ['damage'], keys: keys.map((k) => [k]), hold: true });
+const groom = (name: string, ...keys: string[]): Act => ({ name, in: ['damage'], keys: keys.map((k) => [k]) });
+/** Ce qui ne sert que devant un canon peut partager une touche du ski ; le reste (`also`), non. */
+const snow = (name: string, ...keys: string[]): Act => ({ name, in: ['nivoculteur'], keys: keys.map((k) => [k]) });
+const also = 'ski' as const;
+
+const acts = {
+  left: { name: 'Tourner à gauche', in: ALL, keys: [['ArrowLeft'], ['KeyQ', 'KeyA']], hold: true },
+  right: { name: 'Tourner à droite', in: ALL, keys: [['ArrowRight'], ['KeyD']], hold: true },
+  go: { name: 'Avancer, accélérer', in: ALL, keys: [['ArrowUp'], ['KeyZ', 'KeyW']], hold: true },
+  back: { name: 'Freiner, reculer', in: ALL, keys: [['ArrowDown'], ['KeyS']], hold: true },
+  camera: { name: 'Changer de caméra', in: ALL, keys: [['KeyC']] },
+  restart: { name: 'Repartir du départ', in: ALL, keys: [['KeyR']] },
+
+  jump: { name: 'Sauter ; en l’air, une figure', in: ['ski'], keys: [['Space']], hold: true },
+  grab: { name: 'Attraper les skis, en l’air', in: ['ski'], keys: [['KeyG']], hold: true },
+  rewind: { name: 'Rembobiner', in: ['ski'], keys: [['KeyB'], ['Backspace']], hold: true },
+  lift: { name: 'Prendre une remontée', in: ['ski'], keys: [['KeyE'], ['Enter']] },
+  map: { name: 'Carte et point de départ', in: ['ski'], keys: [['KeyM']] },
+
+  blade: groom('Lame : poser, relever', 'Numpad0', 'Space'),
+  up: blade('Lame : monter', 'Numpad8', 'KeyU', 'PageUp', 'WheelUp'),
+  down: blade('Lame : baisser', 'Numpad2', 'KeyJ', 'PageDown', 'WheelDown'),
+  angleLeft: blade('Lame : tourner à gauche', 'Numpad4', 'KeyB'),
+  angleRight: blade('Lame : tourner à droite', 'Numpad6', 'KeyN'),
+  bite: blade('Gavage : mordre', 'NumpadAdd', 'KeyI'),
+  glide: blade('Gavage : glisser', 'NumpadSubtract', 'KeyK'),
+  leftOpen: blade('Oreille gauche : ouvrir', 'Numpad7', 'KeyY'),
+  leftShut: blade('Oreille gauche : fermer', 'Numpad1', 'KeyH'),
+  rightOpen: blade('Oreille droite : ouvrir', 'Numpad9', 'KeyO'),
+  rightShut: blade('Oreille droite : fermer', 'Numpad3', 'KeyL'),
+  straight: groom('Lame : remettre droite', 'Numpad5', 'KeyX'),
+  set: groom('Lame : dessin et curseurs', 'KeyG'),
+  tiller: groom('Fraise : baisser, relever', 'KeyF'),
+  free: groom('Fraise libre ou fixe', 'NumpadMultiply', 'KeyM'),
+  flaps: groom('Flaps de fraise', 'NumpadDecimal', 'KeyE'),
+  rope: groom('Treuil', 'KeyT'),
+  radar: groom('Radar', 'KeyV'),
+  park: groom('Snowpark', 'KeyP'),
+  confirm: { name: 'Valider une bosse, un box', in: ['damage'], keys: [['Enter', 'NumpadEnter']] },
+  faster: groom('Curseur de vitesse : plus vite'),
+  slower: groom('Curseur de vitesse : moins vite'),
+
+  act: { name: 'Agir : allumer, relever, réparer, entrer', in: ['nivoculteur'], keys: [['KeyE'], ['Enter']], hold: true },
+  next: { ...snow('Alarme suivante', 'KeyV'), also },
+  pc: { ...snow('Ordinateur', 'KeyP'), also },
+  aim: snow('Orienter le canon', 'KeyO'),
+  turnLeft: { ...snow('Canon : tourner à gauche', 'KeyB', 'WheelUp'), hold: true },
+  turnRight: { ...snow('Canon : tourner à droite', 'KeyN', 'WheelDown'), hold: true },
+  raise: { ...snow('Canon : relever', 'KeyI'), hold: true },
+  lower: { ...snow('Canon : baisser', 'KeyK'), hold: true },
+  tow: { ...snow('Remorque : accrocher, poser', 'KeyT'), also },
+  list: snow('Regarder ou réparer (en Pro)', 'KeyF'),
+  swap: { ...snow('Motoneige, skis, snowboard', 'KeyX'), also },
+  stop: { ...snow('Motoneige : freiner', 'Space'), hold: true },
+
+  look: { name: 'Tourner la vue (tenu)', in: ['damage', 'nivoculteur'], keys: [['Mouse0']], hold: true, mouse: true },
+} satisfies Record<string, Act>;
+export type ActId = keyof typeof acts;
+export const ACTS: Readonly<Record<ActId, Act>> = acts;
+export const ACT_IDS = Object.keys(ACTS) as ActId[];
+
+/** Une touche appuyée ou relâchée, telle que les jeux la reçoivent. */
+export interface Press {
+  /** Une des touches d'origine de la commande, ou `tokenOf` ; la touche elle-même si elle n'en a pas. */
+  code: string;
+  /** La touche vraiment appuyée. */
+  raw?: string;
+  repeat: boolean;
+  shiftKey: boolean;
+}
+
+/** Le nom que le jeu donne à une commande : sa première touche d'origine. */
+export const tokenOf = (id: ActId): string => ACTS[id].keys[0]?.[0] ?? `Act:${id}`;
+const all = (...ids: ActId[]): string[] => ids.flatMap((id) => (ACTS[id].keys.length ? ACTS[id].keys.flat() : [tokenOf(id)]));
+const each = <T extends ActId>(...ids: T[]) => Object.fromEntries(ids.map((id) => [id, all(id)])) as Record<T, string[]>;
+/** Les touches d'un appui, et la commande de chacune. */
+const taps = <T extends ActId>(...ids: T[]): Record<string, T | undefined> => Object.fromEntries(ids.flatMap((id) => all(id).map((k) => [k, id])));
+
+/**
+ * La touche, d'après la lettre écrite dessus. Le navigateur donne la place de la touche sur un clavier
+ * américain : sans cela, le M d'un clavier français serait pris pour un point-virgule, et sa virgule
+ * pour un M.
+ */
+export function codeOf(e: Pick<KeyboardEvent, 'code' | 'key'>): string {
+  if (/^[a-z]$/i.test(e.key)) return `Key${e.key.toUpperCase()}`;
+  if (/^Key[A-Z]$/.test(e.code) && /^[!-@[-`{-~]$/.test(e.key)) return `Char${e.key}`;
+  return e.code;
+}
 
 /** À skis ou en snowboard. */
-export const SKI_KEYS = {
-  left: ['ArrowLeft', 'KeyA', 'KeyQ'],
-  right: ['ArrowRight', 'KeyD'],
-  brake: ['ArrowDown', 'KeyS'],
-  push: ['ArrowUp', 'KeyW', 'KeyZ'],
-  jump: ['Space'],
-  grab: ['KeyG'],
-  back: ['Backspace', 'KeyB'],
-};
+export const SKI_KEYS = { left: all('left'), right: all('right'), brake: all('back'), push: all('go'), jump: all('jump'), grab: all('grab'), back: all('rewind') };
 /** Touches directes des figures (1 à 9, dans l'ordre de SKI_GRABS ou de BOARD_GRABS). */
 export const GRAB_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'];
 
+/** Les mouvements de la lame que l'on tient. */
+export const BLADE_ACTS = ['up', 'down', 'angleLeft', 'angleRight', 'bite', 'glide', 'leftOpen', 'leftShut', 'rightOpen', 'rightShut'] as const;
+export type BladeKey = (typeof BLADE_ACTS)[number];
+
 /** À la dameuse : ce qu'on tient. */
-export const GROOM_KEYS = {
-  left: ['ArrowLeft', 'KeyA', 'KeyQ'],
-  right: ['ArrowRight', 'KeyD'],
-  go: ['ArrowUp', 'KeyW', 'KeyZ'],
-  back: ['ArrowDown', 'KeyS'],
-  // La lame : le pavé numérique, ou les lettres (bladePanel.ts).
-  ...(Object.fromEntries((Object.keys(BLADE_KEYS) as BladeKey[]).map((k) => [k, [padCode(BLADE_PAD[k]), `Key${BLADE_KEYS[k]}`]])) as Record<BladeKey, string[]>),
-};
-GROOM_KEYS.up.push('PageUp');
-GROOM_KEYS.down.push('PageDown');
-
+export const GROOM_KEYS = each('left', 'right', 'go', 'back', ...BLADE_ACTS);
 /** À la dameuse : les touches d'un appui, et l'outil de chacune. */
-export const GROOM_TAPS = {
-  Space: 'blade',
-  [padCode(PAD_BLADE)]: 'blade',
-  [padCode(PAD_STRAIGHT)]: 'straight',
-  [`Key${STRAIGHT_KEY}`]: 'straight',
-  [padCode(PAD_FLAPS)]: 'flaps',
-  [`Key${FLAPS_KEY}`]: 'flaps',
-  KeyG: 'set',
-  KeyF: 'tiller',
-  KeyT: 'rope',
-  KeyV: 'radar',
-  KeyP: 'park',
-  Enter: 'confirm',
-  NumpadEnter: 'confirm',
-} as const;
-
+export const GROOM_TAPS = taps('blade', 'straight', 'flaps', 'free', 'set', 'tiller', 'rope', 'radar', 'park', 'confirm', 'faster', 'slower');
 /** Mode simple : les seuls outils qui restent à la main. */
-export const EASY_TOOLS: (typeof GROOM_TAPS)[keyof typeof GROOM_TAPS][] = ['blade', 'rope', 'radar'];
+export const EASY_TOOLS: ActId[] = ['blade', 'rope', 'radar', 'faster', 'slower'];
 
 /** Le nivoculteur : ce qu'on tient (les quatre premières conduisent la motoneige, ou font marcher dans une salle). */
-export const SNOW_KEYS = {
-  left: ['ArrowLeft', 'KeyA', 'KeyQ'],
-  right: ['ArrowRight', 'KeyD'],
-  go: ['ArrowUp', 'KeyW', 'KeyZ'],
-  back: ['ArrowDown', 'KeyS', 'Space'],
-  turnLeft: ['KeyB'],
-  turnRight: ['KeyN'],
-  raise: ['KeyI'],
-  lower: ['KeyK'],
-  act: ['KeyE', 'Enter'],
-};
-export const SNOW_TAPS = { KeyP: 'pc', KeyV: 'next', KeyT: 'tow', KeyO: 'aim', KeyF: 'list', KeyX: 'swap' } as const;
-
-// ---------- La liste du menu pause ----------
-
-export type KeyMode = 'ski' | 'groom' | 'groomEasy' | 'sled' | 'snowski';
-
-/** Une touche telle qu'on la lit sur le clavier, et ses codes (« Q » : la même touche est un A en QWERTY). */
-export interface Cap {
-  text: string;
-  codes: string[];
-}
-export interface KeyRow {
-  what: string;
-  /** Les touches ; entre deux listes, « ou ». */
-  caps: Cap[][];
-  note?: string;
-}
-export interface KeyGroup {
-  title: string;
-  rows: KeyRow[];
-}
-
-const cap = (text: string, ...codes: string[]): Cap => ({ text, codes });
-const LEFT = [cap('←', 'ArrowLeft'), cap('→', 'ArrowRight')];
-const QD = [cap('Q', 'KeyA', 'KeyQ'), cap('D', 'KeyD')];
-const UP = [cap('↑', 'ArrowUp')];
-const Z = [cap('Z', 'KeyW', 'KeyZ')];
-const DOWN = [cap('↓', 'ArrowDown')];
-const S = [cap('S', 'KeyS')];
-const SPACE = cap('Espace', 'Space');
-const letter = (c: string) => cap(c, `Key${c}`);
-const row = (what: string, caps: Cap[][], note?: string): KeyRow => ({ what, caps, ...(note ? { note } : {}) });
-/** Deux mouvements contraires de la lame : au pavé, et en lettres. */
-const blade = (what: string, a: BladeKey, b: BladeKey, note?: string): KeyRow =>
-  row(what, [[a, b].map((k) => cap(BLADE_PAD[k], padCode(BLADE_PAD[k]))), [a, b].map((k) => letter(BLADE_KEYS[k]))], note);
-
-const screen = (...more: KeyRow[]): KeyGroup => ({
-  title: 'Écran',
-  rows: [...more, row('Changer de caméra', [[letter('C')]]), row('Repartir du départ', [[letter('R')]]), row('Pause', [[cap('Échap', 'Escape')]])],
-});
-const TURN = row('Tourner', [LEFT, QD]);
-const GLIDE: KeyGroup[] = [
-  {
-    title: 'Glisser',
-    rows: [TURN, row('Accélérer', [UP, Z]), row('Freiner', [DOWN, S]), row('Sauter', [[SPACE]], 'tenir pour s’élancer, lâcher pour sauter'), row('Rembobiner', [[letter('B')], [cap('Retour arrière', 'Backspace')]], 'tenir'), row('Prendre une remontée', [[letter('E')], [cap('Entrée', 'Enter')]])],
-  },
-  {
-    title: 'En l’air',
-    rows: [row('Vrille', [LEFT, QD]), row('Salto avant, arrière', [[...UP, ...DOWN], [...Z, ...S]]), row('Attraper les skis', [[letter('G')], [SPACE]], 'avec une direction'), row('Une figure précise', [[cap('1', 'Digit1'), cap('à 9', ...GRAB_KEYS.slice(1))]], 'tenir')],
-  },
-];
-const ENTER = cap('Entrée', 'Enter', 'NumpadEnter');
-const MAJ = cap('Maj', 'ShiftLeft', 'ShiftRight');
-const DRIVE = [row('Avancer', [UP, Z]), row('Reculer', [DOWN, S]), TURN, row('Curseur de vitesse', [[MAJ, ...UP, ...DOWN]], 'Maj tenue ; il reste où on le met')];
-const SPACE_OR_0 = [[cap(PAD_BLADE, padCode(PAD_BLADE))], [SPACE]];
-
-const guns = (sled: boolean): KeyGroup => ({
-  title: 'Canons et pannes',
-  rows: [
-    row('Agir', [[letter('E')], [cap('Entrée', 'Enter')]], 'allumer, relever, réparer, entrer'),
-    row('Alarme suivante', [[letter('V')]]),
-    row('Ordinateur', [[letter('P')]]),
-    row('Orienter le canon', [[letter('O')]]),
-    row('Le tourner', [[letter('B'), letter('N')]], 'ou la molette'),
-    row('Le relever, le baisser', [[letter('I'), letter('K')]]),
-    ...(sled ? [row('Accrocher, poser', [[letter('T')]], 'remorque')] : []),
-    row('Choisir dans la liste', [[cap('1', 'Digit1', 'Numpad1'), cap('à 9', 'Digit9', 'Numpad9')]]),
-    row('Regarder ou réparer', [[letter('F')]], 'en Pro'),
-    row('Motoneige, skis, snowboard', [[letter('X')]], 'à l’arrêt'),
-  ],
-});
-
-/** Les touches du mode en cours, groupées, pour le menu pause. */
-export function keyHelp(mode: KeyMode): KeyGroup[] {
-  if (mode === 'ski') return [...GLIDE, screen(row('Carte et point de départ', [[letter('M')]]))];
-  if (mode === 'snowski') return [...GLIDE, guns(false), screen()];
-  if (mode === 'sled') return [{ title: 'Motoneige', rows: [TURN, row('Gaz', [UP, Z]), row('Freiner, reculer', [DOWN, S, [SPACE]])] }, screen(), guns(true)];
-  if (mode === 'groomEasy') return [{ title: 'Dameuse, mode simple', rows: [...DRIVE, row('Damer, ou rouler sans toucher la neige', SPACE_OR_0), row('Treuil', [[letter('T')]], 'près d’un poteau orange'), row('Radar', [[letter('V')]])] }, screen()];
-  return [
-    {
-      title: 'Lame : pavé numérique, ou lettres',
-      rows: [
-        row('Poser, relever', SPACE_OR_0),
-        { ...blade('Monter, baisser', 'up', 'down', 'ou la molette'), caps: [...blade('', 'up', 'down').caps, [cap('Page ↑', 'PageUp'), cap('Page ↓', 'PageDown')]] },
-        blade('Tourner à gauche, à droite', 'angleLeft', 'angleRight'),
-        blade('Gavage : mordre, glisser', 'bite', 'glide'),
-        blade('Oreille gauche : ouvrir, fermer', 'leftOpen', 'leftShut'),
-        blade('Oreille droite : ouvrir, fermer', 'rightOpen', 'rightShut'),
-        row('Remettre droite', [[cap(PAD_STRAIGHT, padCode(PAD_STRAIGHT))], [letter(STRAIGHT_KEY)]]),
-        row('Dessin et curseurs', [[letter('G')]]),
-      ],
-    },
-    {
-      title: 'Dameuse',
-      rows: [
-        ...DRIVE,
-        row('Fraise', [[letter('F')]]),
-        row('Flaps de fraise', [[cap(PAD_FLAPS, padCode(PAD_FLAPS))], [letter(FLAPS_KEY)]]),
-        row('Treuil', [[letter('T')]]),
-        row('Radar', [[letter('V')]]),
-        row('Snowpark', [[letter('P')]]),
-        row('Valider une bosse, un box', [[ENTER]]),
-      ],
-    },
-    screen(),
-  ];
-}
+export const SNOW_KEYS = { ...each('left', 'right', 'go', 'turnLeft', 'turnRight', 'raise', 'lower', 'act'), back: all('back', 'stop') };
+export const SNOW_TAPS = taps('pc', 'next', 'tow', 'aim', 'list', 'swap');

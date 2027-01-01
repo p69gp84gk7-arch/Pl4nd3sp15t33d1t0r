@@ -8,12 +8,14 @@
 import * as THREE from 'three';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
-import { BLADE_KEYS, BladePanel, bladeText, PAD_BLADE, STRAIGHT_KEY } from './bladePanel';
+import { BladeSnow } from './bladeSnow';
+import { BladePanel, bladeText } from './bladePanel';
 import { touching, type Body, type Obstacles, type Push } from './bump';
 import type { SnowSpray } from './effects';
-import { anchorName, anchorsOf, assist, BLADE, drive, EAR, flatUnder, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
+import { anchorName, anchorsOf, assist, BLADE, covers, drive, EAR, flatUnder, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
 import { GroomerModel } from './groomerModel';
-import { EASY_TOOLS, GROOM_KEYS, GROOM_TAPS } from './keys';
+import { key, keyCap, refreshCaps } from './keyCaps';
+import { ACTS, BLADE_ACTS, EASY_TOOLS, GROOM_KEYS, GROOM_TAPS, type ActId, type Press } from './keys';
 import { Labels, type Label } from './labels';
 import type { Beams } from './night';
 import { painted } from './liftModels';
@@ -39,6 +41,8 @@ export interface GroomHost extends Obstacles {
   /** Pas du relief dessiné près de la caméra (cases), et matière de la neige à travailler. */
   step(): number;
   layer(): THREE.Material;
+  /** Retient le choix de la fraise, libre ou fixe. */
+  keepTiller(free: boolean): void;
   parks(): ParkGround;
   cameraId(): CameraId;
   toast(msg: string, big?: boolean): void;
@@ -64,10 +68,23 @@ const LAY = 260;
 /** Rayon des ronds qui font le tour de la machine, et leur place le long d'elle (m). */
 const SIDE = 0.4;
 const ends = (along: number, half: number) => [-1, 1].map((k) => [along, k * (half - SIDE), SIDE] as const);
+/** Un point de la fraise (m), quand elle a pivoté de `swing` sur son attache. */
+const swung = (swing: number, along: number, right: number): readonly [number, number] => {
+  const { at } = MACHINE.hitch;
+  const [s, c] = [Math.sin(swing), Math.cos(swing)];
+  return [at + (along - at) * c - right * s, (along - at) * s + right * c];
+};
+const TAIL = -3.9;
 /** La machine ; les bouts de la lame et de la fraise dépassent, et n'accrochent que ce qui est en dur. */
-const BODY: Body = { round: 1.95, rounds: [3.1, 1, -1, -2.9], brush: 0.3, sides: [...ends(4.4, MACHINE.blade.half), ...ends(-3.9, MACHINE.tiller.half)] };
+const bodyOf = (swing: number): Body => ({
+  round: 1.95,
+  rounds: [3.1, 1, -1, -2.9],
+  brush: 0.3,
+  sides: [...ends(4.4, MACHINE.blade.half), ...ends(TAIL, MACHINE.tiller.half).map(([a, b, r]) => [...swung(swing, a, b), r] as const)],
+});
+const BODY = bodyOf(0);
 /** Un flap déplié, du côté `k` : le petit rond qui dit s'il touche quelque chose. */
-const FLAP: Body[] = [-1, 1].map((k) => ({ round: 0, rounds: [], brush: 0, sides: [[-3.9, k * (MACHINE.tiller.half + 0.35), 0.35]] }));
+const flapOf = (k: number, swing: number): Body => ({ round: 0, rounds: [], brush: 0, sides: [[...swung(swing, TAIL, k * (MACHINE.tiller.half + 0.35)), 0.35]] });
 /**
  * Le bout de la lame : là où il n'entre pas (au pied d'un canon, contre un mur), la neige peut rester.
  * En mode simple (le second), pas besoin de s'approcher autant.
@@ -116,6 +133,7 @@ export class GroomMode {
   private anchorsFor?: World;
   private model?: GroomerModel;
   private mesh?: PackMesh;
+  private pushed?: BladeSnow;
   private tex?: THREE.DataTexture;
   private posts3d?: THREE.InstancedMesh;
   private rope = new Rope();
@@ -130,6 +148,8 @@ export class GroomMode {
   private throttle = new Throttle();
   /** Mode simple : la lame et la fraise se règlent seules ; `atWork` : on dame, ou l'on roule. */
   private easy = false;
+  /** Fraise libre, en mode complet (en mode simple, elle l'est toujours). */
+  private loose = false;
   private atWork = true;
   /** Le treuil demandé en roulant : il s'accroche, ou se décroche, dès l'arrêt (temps qui reste, s). */
   private ropeSoon = 0;
@@ -171,6 +191,7 @@ export class GroomMode {
     (key, on) => (this.held[key] = on),
     () => this.straighten(),
     () => this.toggleFlaps(),
+    () => this.toggleFree(),
   );
   private gauge = el('i');
   private hint = el('div', { class: 'groom-hint', hidden: '' });
@@ -183,13 +204,11 @@ export class GroomMode {
   readonly pads = el('div', { class: 'game-pads groom-pads' });
   /** Ce qui est damé, sur le petit plan. */
   private mapLayer?: HTMLCanvasElement;
-  /** La touche écrite sur le bouton Lame : celle du pavé, ou Espace. */
-  private bladeKey = 'Espace';
 
   constructor(private host: GroomHost) {
-    const tool = (key: string, glyph: IconName, label: string, run: () => void) => {
+    const tool = (act: ActId, glyph: IconName, label: string, run: () => void) => {
       const sub = el('small', {}, '');
-      const b = el('button', { type: 'button', class: `groom-tool${key.length > 1 ? ' long' : ''}`, title: `${label} (${key})` }, icon(glyph, 22), el('span', {}, label), sub, el('kbd', {}, key)) as HTMLButtonElement;
+      const b = el('button', { type: 'button', class: 'groom-tool', 'data-tip': label }, icon(glyph, 22), el('span', {}, label), sub, keyCap(act)) as HTMLButtonElement;
       b.addEventListener('click', () => {
         // Le bouton ne garde pas le clavier : Espace doit rester la lame.
         b.blur();
@@ -199,13 +218,13 @@ export class GroomMode {
       return { b, sub };
     };
     this.buttons = {
-      work: tool('Espace', 'tractor', 'Damer', () => this.toggleBlade()),
-      blade: tool(this.bladeKey, 'shovel', 'Lame', () => this.toggleBlade()),
-      set: tool('G', 'sliders', 'Réglages', () => this.toggleSet()),
-      tiller: tool('F', 'fan', 'Fraise', () => this.toggleTiller()),
-      rope: tool('T', 'cable', 'Treuil', () => this.toggleRope()),
-      radar: tool('V', 'radar', 'Radar', () => this.toggleRadar()),
-      park: tool('P', 'hammer', 'Snowpark', () => this.toggleTools()),
+      work: tool('blade', 'tractor', 'Damer', () => this.toggleBlade()),
+      blade: tool('blade', 'shovel', 'Lame', () => this.toggleBlade()),
+      set: tool('set', 'sliders', 'Réglages', () => this.toggleSet()),
+      tiller: tool('tiller', 'fan', 'Fraise', () => this.toggleTiller()),
+      rope: tool('rope', 'cable', 'Treuil', () => this.toggleRope()),
+      radar: tool('radar', 'radar', 'Radar', () => this.toggleRadar()),
+      park: tool('park', 'hammer', 'Snowpark', () => this.toggleTools()),
     };
     this.buttons.blade.b.append(el('i', { class: 'groom-load' }, this.gauge));
     this.buttons.work.b.hidden = true;
@@ -232,7 +251,16 @@ export class GroomMode {
     this.atWork = true;
     const s = this.s;
     if (!s || on) return;
-    Object.assign(s, { easy: false, set: straight(), keep: BLADE.usual, working: false });
+    Object.assign(s, { easy: false, set: straight(), keep: BLADE.usual, working: false, free: this.loose });
+  }
+
+  /** Fraise libre : elle pivote et suit la machine ; sinon, elle reste dans l'axe. */
+  get freeTiller(): boolean {
+    return this.loose;
+  }
+  set freeTiller(on: boolean) {
+    this.loose = on;
+    if (this.s && !this.easy) this.s.free = on;
   }
 
   // ---------- Début et fin ----------
@@ -269,6 +297,8 @@ export class GroomMode {
 
   /** Tout ce que le mode a mis dans la scène. */
   private clearView(): void {
+    this.pushed?.dispose();
+    this.pushed = undefined;
     this.mesh?.dispose();
     this.mesh = undefined;
     this.tex?.dispose();
@@ -305,7 +335,9 @@ export class GroomMode {
     this.tex = workTexture(n.map);
     host.work.workMap.value = this.tex;
     const reach = host.touch() || host.step() > 1 ? 130 : 190;
-    this.mesh = new PackMesh(n.pack, n.piles, w, host.layer(), (x, y) => meshHeight(w, x, y, host.step()), reach);
+    const snow = host.layer();
+    this.mesh = new PackMesh(n.pack, n.piles, w, snow, (x, y) => meshHeight(w, x, y, host.step()), reach);
+    this.pushed = new BladeSnow(w, snow, (x, y) => this.ground.height(x, y));
     host.work.reach.value = reach - 5;
     this.posts3d = anchorPosts(this.anchors, (x, y) => meshHeight(w, x, y, host.step()));
     this.far = [Infinity, Infinity];
@@ -323,7 +355,7 @@ export class GroomMode {
 
   private show(on: boolean): void {
     const { scene, work } = this.host;
-    for (const o of [this.model?.root, this.mesh?.group, this.posts3d, this.rope.mesh, this.build?.mesh]) if (o) on ? scene.add(o) : scene.remove(o);
+    for (const o of [this.model?.root, this.mesh?.group, this.pushed?.mesh, this.posts3d, this.rope.mesh, this.build?.mesh]) if (o) on ? scene.add(o) : scene.remove(o);
     if (this.ghost) on ? scene.add(this.ghost.mesh) : scene.remove(this.ghost.mesh);
     work.work.value = on ? 1 : 0;
     if (!on) work.radar.value = this.glowing = 0;
@@ -380,7 +412,7 @@ export class GroomMode {
   private place(x: number, y: number, heading: number): void {
     const had = this.s;
     this.layAround(x, y);
-    this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller, flaps: had.flaps, set: had.set, now: had.now });
+    this.s = Object.assign(startGroomer(x, y, heading, this.ground), had && { keep: had.keep, tiller: had.tiller, flaps: had.flaps, set: had.set, now: had.now }, { free: this.easy || this.loose });
     this.throttle.set(0);
     this.ropeSoon = this.stuck = 0;
     this.camHeading = heading;
@@ -420,6 +452,7 @@ export class GroomMode {
     const m = w.cell * 4;
     return {
       height: (x, y) => this.host.parks().over(x, y, meshHeight(w, x, y, this.host.step()), -Infinity) + (this.night?.pack.depth(x, y) ?? 0),
+      snow: (x, y) => this.night?.pack.depth(x, y) ?? 0,
       surface: (x, y) => {
         const i = cellIndex(w, x, y);
         const s = i < 0 ? 0 : w.surf[i];
@@ -431,9 +464,9 @@ export class GroomMode {
   }
 
   /** Ce que la machine touche ici : de combien la repousser, et quoi (les box des snowparks en plus). */
-  private touching(s: { x: number; y: number; heading: number }, room = 0): Push | undefined {
+  private touching(s: { x: number; y: number; heading: number; swing?: number }, room = 0): Push | undefined {
     const w = this.w!;
-    return touching(w, this.host, BODY, s, room, (x, y) => this.gates.some(([a, b]) => a === x && b === y), (x, y, R, push) => {
+    return touching(w, this.host, s.swing ? bodyOf(s.swing) : BODY, s, room, (x, y) => this.gates.some(([a, b]) => a === x && b === y), (x, y, R, push) => {
       for (const p of w.parks)
         for (const m of p.modules) {
           if (m.type !== 'box' || Math.hypot(m.x - x, m.y - y) > 22) continue;
@@ -450,7 +483,7 @@ export class GroomMode {
   /** Un obstacle arrête la machine, ou la fait glisser le long. */
   private bump(s: Groomer): void {
     // Un flap qui touche un pylône ou un mur se replie tout seul.
-    if (s.flaps && s.tiller) for (const i of [0, 1] as const) s.pinched[i] = !!touching(this.w!, this.host, FLAP[i], s, s.pinched[i] ? 0.25 : 0);
+    if (s.flaps && s.tiller) for (const i of [0, 1] as const) s.pinched[i] = !!touching(this.w!, this.host, flapOf(i ? 1 : -1, s.swing), s, s.pinched[i] ? 0.25 : 0);
     const t = this.touching(s);
     if (!t) return;
     const l = Math.hypot(t.dx, t.dy) || 1;
@@ -489,7 +522,7 @@ export class GroomMode {
   // ---------- Les commandes ----------
 
   /** Une touche du clavier ; renvoie `true` si elle sert à la dameuse. */
-  key(e: KeyboardEvent, down: boolean): boolean {
+  key(e: Press, down: boolean): boolean {
     // Majuscule tenue, les flèches poussent le curseur de vitesse.
     const way = e.shiftKey && down ? (GROOM_KEYS.go.includes(e.code) ? 1 : GROOM_KEYS.back.includes(e.code) ? -1 : 0) : 0;
     if (way) {
@@ -498,9 +531,10 @@ export class GroomMode {
       return true;
     }
     const known = Object.values(GROOM_KEYS).some((k) => k.includes(e.code));
-    // L'écran montre les touches dont on se sert : le pavé, ou les lettres.
-    if (e.code.startsWith('Numpad')) this.bladePanel.keypad = true;
-    else if (LETTERS.has(e.code)) this.bladePanel.keypad = false;
+    // L'écran montre les touches dont on se sert : le pavé, ou les autres.
+    const raw = e.raw ?? e.code;
+    if (raw.startsWith('Numpad')) this.bladePanel.keypad = true;
+    else if (HAND.has(e.code) && !/^(Mouse|Wheel|Page)/.test(raw)) this.bladePanel.keypad = false;
     if (known) {
       if (down && this.easy && !DRIVING.has(e.code)) this.itself();
       else if (down) this.keys.add(e.code);
@@ -512,17 +546,20 @@ export class GroomMode {
       blade: () => this.toggleBlade(),
       straight: () => this.straighten(),
       flaps: () => this.toggleFlaps(),
+      free: () => this.toggleFree(),
       set: () => this.toggleSet(),
       tiller: () => this.toggleTiller(),
       rope: () => this.toggleRope(),
       radar: () => this.toggleRadar(),
       park: () => this.toggleTools(),
       confirm: () => this.confirm(),
+      faster: () => this.throttle.nudge(1),
+      slower: () => this.throttle.nudge(-1),
     };
     const digit = /^Digit([1-5])$/.exec(e.code);
-    const tap = (GROOM_TAPS as Record<string, keyof typeof does | undefined>)[e.code];
+    const tap = GROOM_TAPS[e.code];
     if (!digit && !tap) return false;
-    if (e.repeat) return true;
+    if (e.repeat && tap !== 'faster' && tap !== 'slower') return true;
     if (this.easy && (digit || !EASY_TAPS.has(tap!))) this.itself();
     else if (digit) this.panelAct(Number(digit[1]) - 1);
     else does[tap!]();
@@ -539,10 +576,11 @@ export class GroomMode {
     this.held = {};
   }
 
-  /** La molette de la souris règle la lame. */
-  turnWheel(dy: number): void {
-    if (this.easy) return;
-    this.wheel = Math.max(-0.4, Math.min(0.4, this.wheel - Math.sign(dy) * 0.12));
+  /** Un cran de molette règle la hauteur de la lame (1 : vers le bas). Renvoie `true` s'il a servi. */
+  turnWheel(way: number): boolean {
+    if (this.easy) return false;
+    this.wheel = Math.max(-0.4, Math.min(0.4, this.wheel - way * 0.12));
+    return true;
   }
 
   drag(dx: number, dy: number): void {
@@ -652,6 +690,13 @@ export class GroomMode {
     if (!s) return;
     s.flaps = !s.flaps;
     this.host.toast(s.flaps ? (s.tiller ? 'Flaps sortis : le passage de fraise est plus large, sans cordon.' : 'Flaps prêts : ils sortiront avec la fraise.') : 'Flaps repliés.');
+  }
+
+  /** Fraise libre (elle suit la machine) ou fixe (dans l'axe). */
+  private toggleFree(): void {
+    this.freeTiller = !this.loose;
+    this.host.keepTiller(this.loose);
+    this.host.toast(this.loose ? 'Fraise libre : elle pivote et suit la machine dans les virages.' : 'Fraise fixe : elle reste dans l’axe de la machine.');
   }
 
   toggleRadar(): void {
@@ -942,6 +987,7 @@ export class GroomMode {
       }
     }
     this.model.update(s, paused ? 0 : dt);
+    this.pushed!.update(s);
     this.layerUpdate(s, n, dt);
     if (!paused) this.placeCamera(false, dt);
     this.updateRope(s, w);
@@ -996,7 +1042,7 @@ export class GroomMode {
   private check(s: Groomer, n: Night): void {
     this.layAround(s.x, s.y);
     // Les murs de neige laissés par la lame s'éboulent peu à peu.
-    if (Math.abs(s.speed) > 0.1) n.pack.settle({ x: s.x, y: s.y, dir: s.heading, a0: -7, a1: 8, half: 6.5 }, 2);
+    if (Math.abs(s.speed) > 0.1) n.pack.settle({ x: s.x, y: s.y, dir: s.heading, a0: -7, a1: 8, half: 6.5 }, 2, covers(s));
     for (const p of n.piles) {
       if (p.flat || !p.laid || Math.hypot(p.x - s.x, p.y - s.y) > 40) continue;
       const r = n.pack.survey(p.x, p.y, p.wide, (x, y) => !!touching(this.w!, this.host, TIP[this.easy ? 1 : 0], { x, y, heading: 0 }));
@@ -1172,16 +1218,16 @@ export class GroomMode {
     const full = s.load / holdsOf(s.now, s.easy);
     this.gauge.style.width = `${Math.min(100, full * 100).toFixed(0)}%`;
     set(turn, this.bladePanel.open, bladeText(s.set));
-    const key0 = this.bladePanel.keypad ? PAD_BLADE : 'Espace';
-    if (this.bladeKey !== key0) {
-      this.bladeKey = key0;
-      blade.b.querySelector('kbd')!.textContent = key0;
-      blade.b.classList.toggle('long', key0.length > 1);
+    const cap = blade.b.querySelector('kbd')!;
+    if (cap.hasAttribute('data-pad') !== this.bladePanel.keypad) {
+      cap.toggleAttribute('data-pad', this.bladePanel.keypad);
+      refreshCaps(blade.b);
     }
     this.bladePanel.update(s.set, s.now, full, s.keep, s.working);
     this.bladePanel.light((k) => this.on(k));
-    this.bladePanel.flaps(s.flaps, !s.flaps ? 'repliés' : !s.tiller ? 'attendent la fraise' : s.pinched.some(Boolean) ? 'obstacle' : 'sortis');
-    set(tiller, s.tiller, s.tilling ? 'au travail' : s.tiller ? 'prête' : 'levée');
+    this.bladePanel.flaps(s.flaps, !s.flaps ? 'repliés' : !s.tiller ? 'en attente' : s.pinched.some(Boolean) ? 'obstacle' : 'sortis');
+    this.bladePanel.tiller(s.free);
+    set(tiller, s.tiller, !s.tiller ? 'levée' : s.free ? 'libre' : 'fixe');
     const near = s.rope ? undefined : nearestAnchor(this.anchors, s.x, s.y);
     const close = !!near && near.d <= MACHINE.rope.reach;
     set(rope, !!s.rope, s.rope ? `${num(s.rope.out)} m · ${num(s.rope.pull / 9810, 1)} t` : close ? 'accrocher' : near ? `à ${near.d < 1000 ? `${Math.round(near.d)} m` : `${num(near.d / 1000, 1)} km`}` : '—');
@@ -1223,18 +1269,18 @@ export class GroomMode {
     if (this.build && this.park && !this.build.t) return this.build.have >= this.build.p.need ? 'Reculez : la bosse va se former.' : `Préforme : encore ${num(Math.max(1, this.build.p.need - this.build.have))} m³ à pousser.`;
     if (s.rope) return s.rope.out > MACHINE.rope.length * 0.9 ? 'Bientôt au bout du câble.' : '';
     if (this.easy) return this.guide(s, n);
-    if (anchor) return Math.abs(s.speed) < 1 ? `Ancrage à portée : ${t ? 'touchez Treuil' : 'T'} pour accrocher le câble.` : 'Ancrage à portée : arrêtez-vous pour accrocher.';
-    if (this.park && !this.tools) return `${t ? 'Touchez Snowpark' : 'P'} : outils du snowpark (casser, former, déplacer).`;
+    if (anchor) return Math.abs(s.speed) < 1 ? `Ancrage à portée : ${t ? 'touchez Treuil' : key('rope')} pour accrocher le câble.` : 'Ancrage à portée : arrêtez-vous pour accrocher.';
+    if (this.park && !this.tools) return `${t ? 'Touchez Snowpark' : key('park')} : outils du snowpark (casser, former, déplacer).`;
     if (!s.working) {
       const [x, y] = spot(s, 9);
-      if (n.pack.depth(x, y) > 0.5) return `Un tas : baissez la lame (${t ? 'touchez Lame' : this.bladePanel.keypad ? '0' : 'Espace'}).`;
+      if (n.pack.depth(x, y) > 0.5) return `Un tas : baissez la lame (${t ? 'touchez Lame' : key('blade', this.bladePanel.keypad)}).`;
     }
     return '';
   }
 
   /** Mode simple : où aller, et quoi faire. */
   private guide(s: Groomer, n: Night): string {
-    if (!this.atWork) return `On roule. ${this.host.touch() ? 'Touchez Damer' : 'Espace'} pour se remettre au travail.`;
+    if (!this.atWork) return `On roule. ${this.host.touch() ? 'Touchez Damer' : key('blade')} pour se remettre au travail.`;
     const next = this.nextPile(s, n);
     if (!next) return 'Tous les tas sont étalés : passez sur les pistes pour les damer.';
     if (next.d < next.p.long + 9) return 'Passez et repassez sur le tas pour l’étaler.';
@@ -1306,10 +1352,10 @@ export class GroomMode {
 
 /** Mode simple : les touches qui conduisent, et les outils qui restent. */
 const DRIVING = new Set([...GROOM_KEYS.left, ...GROOM_KEYS.right, ...GROOM_KEYS.go, ...GROOM_KEYS.back]);
-const EASY_TAPS = new Set<string>(EASY_TOOLS);
+const EASY_TAPS = new Set<ActId>(EASY_TOOLS);
 
-/** Les lettres qui règlent la lame : s'en servir les affiche à la place du pavé. */
-const LETTERS = new Set([...Object.values(BLADE_KEYS), STRAIGHT_KEY].map((c) => `Key${c}`));
+/** Ce qui règle la lame : s'en servir sans le pavé numérique affiche les autres touches. */
+const HAND = new Set([...BLADE_ACTS.flatMap((k) => GROOM_KEYS[k]), ...ACTS.straight.keys.flat()]);
 
 /** Couleur de ce qui est damé, sur le petit plan. */
 const DONE = 'rgba(0, 150, 110, 0.75)';

@@ -20,7 +20,7 @@ import { VertexPalette } from './editor/vertexPalette';
 import { ViewSection } from './ui/viewSection';
 import { StyleSection } from './ui/styleSection';
 import { askImport } from './ui/importDialog';
-import { forgetProject, loadSavedProject, makeProject, parseProject, saveProject } from './editor/project';
+import { forgetProject, loadSavedProject, makeProject, parseProject, saveProject, type GameEdits } from './editor/project';
 import { OpsModel } from './ops/opsModel';
 import { BubbleLayer } from './ops/bubbles';
 import { StatusCard } from './ops/statusCard';
@@ -64,8 +64,9 @@ import { EQUIPMENT, POI_CATEGORIES } from './osm/categories';
 import { icon } from './ui/glyphs';
 import { OrientSection } from './orienteering/orientSection';
 import { adminSession, logOut } from './auth/admin';
-import { can, isAdmin, userKey, type Part } from './auth/space';
+import { can, canAll, isAdmin, profileName, userKey, type Part } from './auth/space';
 import { openUsers } from './auth/usersDialog';
+import { newsCount, unread } from './game/news';
 import type { GamePiste, GameSource } from './game/world';
 import { type HomeCard, HomeView, openingText, startsAtHome } from './ui/home';
 import { LazyTab } from './ui/lazyTab';
@@ -87,39 +88,43 @@ let lastSaved: number | undefined;
 
 /** Sans accès à l'Éditeur, on lit le plan du tableur mais on n'y envoie rien. */
 const mayEdit = can('editor');
+/** La carte du jeu est la même pour tous les joueurs : seul un compte qui a accès à tout la change. */
+const mayMap = canAll();
 
 /** Ce qui attend d'être envoyé au tableur (barre du haut), et les fichiers de la version Windows. */
 let chip: SyncChip | undefined;
 let files: BackupFiles | undefined;
 
-/** Ce que le jeu change : snowparks refaits à la dameuse, canons du nivoculteur. Ils voyagent avec le projet, donc aussi dans le tableur. */
-type FromGame = Record<string, unknown>;
-let snowparks: FromGame = {};
-let guns: FromGame = {};
-/** Sans accès à l'Éditeur, ils restent sur cet appareil : le plan du tableur ne les efface pas. */
-const ownGameKey = (what: 'snowparks' | 'canons') => userKey(`plan-des-pistes:jeu-${what}:${station.id}`);
-function readGame(project?: { snowparks?: FromGame; guns?: FromGame }): void {
-  const own = (what: 'snowparks' | 'canons', plan: FromGame = {}): FromGame => {
-    if (mayEdit) return plan;
+/** Ce que le jeu change (snowparks, canons du nivoculteur, carte). Cela voyage avec le projet, donc aussi dans le tableur. */
+type GamePart = keyof GameEdits;
+const GAME_PARTS: Record<GamePart, string> = { snowparks: 'snowparks', guns: 'canons', gameMap: 'carte' };
+const fromGame: Required<GameEdits> = { snowparks: {}, guns: {}, gameMap: {} };
+/** Sans accès à l'Éditeur, cela reste sur cet appareil : le plan du tableur ne l'efface pas. */
+const ownGameKey = (part: GamePart) => userKey(`plan-des-pistes:jeu-${GAME_PARTS[part]}:${station.id}`);
+function readGame(project: GameEdits = {}): void {
+  for (const part of Object.keys(GAME_PARTS) as GamePart[]) {
+    fromGame[part] = project[part] ?? {};
+    if (mayEdit || part === 'gameMap') continue;
     try {
-      return (JSON.parse(localStorage.getItem(ownGameKey(what)) ?? 'null') as FromGame | null) ?? plan;
+      fromGame[part] = (JSON.parse(localStorage.getItem(ownGameKey(part)) ?? 'null') as GameEdits[GamePart] | null) ?? fromGame[part];
     } catch {
-      return plan; // illisible : ceux du plan
+      /* illisible : ce que dit le plan */
     }
-  };
-  snowparks = own('snowparks', project?.snowparks);
-  guns = own('canons', project?.guns);
+  }
 }
-/** Le jeu a changé quelque chose : enregistré avec le projet, ou sur cet appareil. */
-function keepGame(what: 'snowparks' | 'canons', edits: FromGame): void {
-  if (mayEdit) {
+/** Le jeu lit et change cette partie : enregistrée avec le projet, ou sur cet appareil. */
+const gamePart = (part: GamePart) => ({
+  read: () => fromGame[part],
+  write: (edits: Record<string, unknown>) => {
+    fromGame[part] = edits;
+    if (!mayEdit) localStorage.setItem(ownGameKey(part), JSON.stringify(edits));
     // La page se ferme ou passe derrière : pas le temps d'attendre.
-    if (document.hidden) void saveNow();
+    else if (document.hidden) void saveNow();
     else scheduleSave();
-  } else localStorage.setItem(ownGameKey(what), JSON.stringify(edits));
-}
+  },
+});
 
-const currentProject = () => makeProject(station.id, store.serialize(), viewSection.current, styleSection.current, snowparks, guns);
+const currentProject = () => makeProject(station.id, store.serialize(), viewSection.current, styleSection.current, fromGame);
 
 async function saveNow(): Promise<void> {
   window.clearTimeout(saveTimer);
@@ -796,7 +801,7 @@ brand.addEventListener('click', () => setMode('home'));
 const tabs = el('nav', { id: 'tabs', role: 'tablist', 'aria-label': 'Onglets' });
 const domainChip = el('span', { class: 'domain-chip', title: 'Domaine skiable géré' }, icon('map-pin', 15), el('span', {}, station.name));
 const session = adminSession();
-const logout = button('', `Se déconnecter${session ? ` (${session.name ?? session.id})` : ''}`, () => {
+const logout = button('', `Se déconnecter${session ? ` (${session.name ?? session.id}${session.rights ? `, ${profileName(session.rights)}` : ''})` : ''}`, () => {
   const waits = chip?.waiting && !linked() ? ' Ce qui n’est pas encore envoyé au tableur reste sur cet appareil et partira à votre prochaine connexion.' : '';
   if (!confirm(`Se déconnecter de cet appareil ? Il faudra l’identifiant et le mot de passe pour revenir.${waits}`)) return;
   void (async () => {
@@ -1331,20 +1336,10 @@ const game = new LazyTab(
     return () => new GameView(document.getElementById('game')!, {
       source: gameSource,
       stationId: () => station.id,
-      snowparks: {
-        read: () => snowparks,
-        write: (edits) => {
-          snowparks = edits;
-          keepGame('snowparks', edits);
-        },
-      },
-      guns: {
-        read: () => guns,
-        write: (edits) => {
-          guns = edits;
-          keepGame('canons', edits);
-        },
-      },
+      snowparks: gamePart('snowparks'),
+      guns: gamePart('guns'),
+      map: { read: gamePart('gameMap').read, ...(mayMap ? { write: gamePart('gameMap').write } : {}) },
+      newsRead: () => flagNews(),
     });
   },
   'Le jeu se prépare…',
@@ -1469,7 +1464,13 @@ const homeCards: Record<Exclude<Mode, 'home'>, Omit<HomeCard, 'id' | 'icon' | 't
       return { text: `Dernière sortie ${whenText(last.start, false)}${km}` };
     },
   },
-  game: { text: 'Skier ou surfer en 3D sur tout le domaine, avec ses remontées et ses défis.' },
+  game: {
+    text: 'Skier, damer ou produire la neige en 3D, sur tout le domaine et ses remontées.',
+    info: () => {
+      const n = unread().length;
+      return n ? { text: `${newsCount(n)} à découvrir`, fresh: true } : undefined;
+    },
+  },
 };
 
 /** « aujourd'hui à 14:32 », « hier », « le 24 décembre ». */
@@ -1513,6 +1514,15 @@ const home = new HomeView(document.getElementById('home')!, {
   cards: myModes.map(([id, title, , glyph]) => ({ id, title, icon: glyph, ...homeCards[id] })),
 });
 opsModel.onChange(() => home.refresh());
+/** Un point sur l'onglet du jeu tant que ses nouveautés ne sont pas lues. */
+function flagNews(): void {
+  const b = tabButtons.get('game');
+  if (!b) return;
+  const n = unread().length;
+  b.classList.toggle('fresh', n > 0);
+  b.setAttribute('aria-label', n ? `Jeu, ${newsCount(n)}` : 'Jeu');
+}
+flagNews();
 
 function setMode(mode: Mode): void {
   if (!tabButtons.has(mode)) return;

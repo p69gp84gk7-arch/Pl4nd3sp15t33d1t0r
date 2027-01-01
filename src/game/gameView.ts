@@ -53,7 +53,7 @@ import { buildTrees, treeSpots, trunkRadius, type Tree } from './trees';
 import { DEFAULT_LOOK, SkierModel, type SkierLook } from './skierModel';
 import { buildBuildings } from './buildings';
 import { buildFences, buildSigns, crosses, fenceSegments, type FenceSegment } from './planDetails';
-import { CAMERAS, CROWDS, DRIVES, loadSettings, QUALITIES, saveSettings, SIZES, SLOPES, TURNS, type CameraId, type GameSettings } from './settings';
+import { CAMERAS, CROWDS, DRIVES, loadSettings, MICE, QUALITIES, saveSettings, SIZES, SLOPES, TILLERS, TURNS, type CameraId, type GameSettings } from './settings';
 import { SkiTracks, SnowSpray } from './effects';
 import { CLIENT_POINTS, Crowd, Ways } from './clients';
 import { CrowdView } from './clientModel';
@@ -61,7 +61,10 @@ import { FigurePad } from './figurePad';
 import { Film, FILM } from './film';
 import { buildParks, moduleLength, onModule, ParkGround, traceParks } from './park';
 import { groundImage, wholePlan, type PlanImage } from './plan';
+import type { BigMap } from './bigMap';
 import { spotAt, freeHeading, freePlace, StartMap, type Spot } from './startMap';
+import { markRead, unread } from './news';
+import { newsCard } from './newsCard';
 import { LIGHT, streetLamps, type LightId } from './night';
 import { buildParkModels, gatePosts } from './parkModels';
 import { depot } from './groomer';
@@ -72,11 +75,17 @@ import { applyGuns, editsOf, gunRounds, headings, isFan, parseGuns, type GunEdit
 import { plantDoors } from './plantRoom';
 import type { Level, Report } from './faults';
 import { clockText } from './snowmaking';
+import { isEdited, keptMap, parseMap, toldMap } from './mapEdit';
+import { MapEditor, type MapTool } from './mapEditor';
 import { applyEdits, parseEdits, specsOf, type ParkEdits } from './parkEdit';
 import { snowMaterial, workUniforms } from './snow';
 import { Solids } from './solids';
 import { buildAround, loadAround, type Around } from './surround';
-import { GRAB_KEYS, keyHelp, SKI_KEYS, type KeyMode } from './keys';
+import { mine } from './bindings';
+import { key, refreshCaps } from './keyCaps';
+import { keyHelp, type KeyMode } from './keyHelp';
+import { ACTS, codeOf, GRAB_KEYS, SKI_KEYS, type ActId, type Board } from './keys';
+import { keysCard, type KeyTab } from './keysCard';
 import { buildLifts, LiftCarriers, liftSolids, pylonRadius, SEAT_DROP } from './liftModels';
 import { HAZE, makeSky, reflect, skyReflection, SUN_DIR, tintSky } from './sky';
 import { loadWorldTerrain } from './terrainLoad';
@@ -115,6 +124,10 @@ export interface GameOptions {
   snowparks: { read(): unknown; write(edits: ParkEdits): void };
   /** Les canons déplacés, orientés et leurs tas (mode Nivoculteur), gardés avec le projet. */
   guns: { read(): unknown; write(edits: GunEdits): void };
+  /** La carte du jeu : plats, largeur des pistes, canons et ancrages, gardés avec le projet. */
+  map: { read(): unknown; write?(edits: Record<string, unknown>): void };
+  /** Les nouveautés viennent d'être lues : plus rien à signaler ailleurs. */
+  newsRead?(): void;
 }
 
 const LOOK_KEY = 'plan-des-pistes:jeu-tenue';
@@ -152,7 +165,7 @@ function loadLook(): SkierLook {
   }
 }
 
-type MenuTab = 'departs' | 'damage' | 'nivoculteur' | 'defis' | 'decouverte' | 'tenue' | 'reglages';
+type MenuTab = 'departs' | 'damage' | 'nivoculteur' | 'defis' | 'decouverte' | 'carte' | 'tenue' | 'reglages';
 
 /** Une descente en cours (pour le bilan en bas de la piste). */
 interface Run {
@@ -355,6 +368,10 @@ export class GameView {
     env: () => this.env,
     step: () => this.fine.step,
     layer: () => snowMaterial(this.snowTex!.map, this.snowTex!.edges, this.world!, this.work, true),
+    keepTiller: (free) => {
+      this.settings = { ...this.settings, tiller: free ? 'free' : 'fixed' };
+      saveSettings(this.settings);
+    },
     parks: () => this.park,
     posts: () => this.posts,
     trunks: () => this.trunks,
@@ -448,6 +465,7 @@ export class GameView {
     this.mini.hidden = this.hud.hidden;
     this.pads.hidden = true;
     this.noZoom();
+    refreshCaps(this.root);
     window.addEventListener('keydown', (e) => this.onKey(e, true));
     window.addEventListener('keyup', (e) => this.onKey(e, false));
     window.addEventListener('blur', () => {
@@ -472,15 +490,21 @@ export class GameView {
     for (const ev of ['touchstart', 'touchend']) this.root.addEventListener(ev, (e) => !free(e) && stop(e), { passive: false });
   }
 
-  /** Au volant, le doigt (ou la souris) sur l'image tourne la vue, et la molette règle la lame ou le canon. */
+  /** Au volant, le doigt (ou la souris) sur l'image tourne la vue. */
   private groomView(): void {
     let from: [number, number, number] | undefined;
     const live = () => (this.paused ? undefined : this.crew);
+    const hold = (on: boolean) => {
+      for (const c of [this.groom, this.snow]) {
+        c.pointer = on && c === this.crew;
+        if (!on) c.drop();
+      }
+    };
     this.stage.addEventListener('pointerdown', (e) => {
-      if (!live() || from) return;
+      if (!live() || from || e.pointerType === 'mouse') return;
       from = [e.pointerId, e.clientX, e.clientY];
       this.stage.setPointerCapture?.(e.pointerId);
-      live()!.pointer = true;
+      hold(true);
     });
     this.stage.addEventListener('pointermove', (e) => {
       if (!from || e.pointerId !== from[0]) return;
@@ -491,17 +515,78 @@ export class GameView {
       this.stage.addEventListener(ev, (e) => {
         if (e.pointerId !== from?.[0]) return;
         from = undefined;
-        for (const c of [this.groom, this.snow]) {
-          c.pointer = false;
-          c.drop();
-        }
+        hold(false);
       });
+    this.mouse(live, hold);
+  }
+
+  /** La souris : chaque bouton et chaque cran de molette fait ce que le joueur a choisi. */
+  private mouse(live: () => GroomMode | SnowMode | undefined, hold: (on: boolean) => void): void {
+    let turn: { button: number; x: number; y: number } | undefined;
+    const down = new Set<number>();
+    const playing = () => this.active && this.playing && !this.paused && !this.onMap;
+    this.stage.addEventListener('mousedown', (e) => {
+      if (!playing()) return;
+      const raw = `Mouse${e.button}`;
+      if (live() && !turn && mine.owner(this.rules, raw)?.id === 'look') {
+        turn = { button: e.button, x: e.clientX, y: e.clientY };
+        hold(true);
+      } else if (this.press(raw, true, { shiftKey: e.shiftKey })) down.add(e.button);
+      // Le clic de la molette ferait défiler la page.
+      if (e.button) e.preventDefault();
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!turn) return;
+      const k = MICE[this.settings.mouse].rate;
+      live()?.drag((e.clientX - turn.x) * k, (e.clientY - turn.y) * k * (this.settings.flip ? -1 : 1));
+      Object.assign(turn, { x: e.clientX, y: e.clientY });
+    });
+    const up = (button: number) => {
+      if (turn?.button === button) {
+        turn = undefined;
+        hold(false);
+      }
+      if (down.delete(button)) this.press(`Mouse${button}`, false);
+    };
+    window.addEventListener('mouseup', (e) => {
+      // Les boutons de côté feraient quitter la page.
+      if (e.button > 2 && playing()) e.preventDefault();
+      up(e.button);
+    });
+    window.addEventListener('blur', () => [0, 1, 2, 3, 4].forEach(up));
+    this.stage.addEventListener('contextmenu', (e) => playing() && e.preventDefault());
+
+    // La molette : un cran règle la lame ou le canon ; pour le reste, il vaut un appui bref.
+    const notches = new Map<string, number>();
+    let last = 0;
     this.stage.addEventListener(
       'wheel',
       (e) => {
-        if (!live()) return;
+        if (!playing() || !e.deltaY) return;
+        const raw = e.deltaY > 0 ? 'WheelDown' : 'WheelUp';
+        const own = mine.owner(this.rules, raw);
+        if (own || this.crew) e.preventDefault();
+        const way = own && ({ up: -1, down: 1, turnLeft: -1, turnRight: 1 } as Partial<Record<ActId, number>>)[own.id];
+        if (way && this.crew!.turnWheel(way)) return;
+        const id = (way ? undefined : own?.id) ?? (this.wheel ? undefined : mine.owner('ski', raw)?.id);
+        if (!id) return;
         e.preventDefault();
-        live()!.turnWheel(e.deltaY);
+        if (!ACTS[id].hold) {
+          // Un pavé tactile envoie des dizaines de crans : un outil ne bascule qu'une fois.
+          if (e.timeStamp - last < (id === 'faster' || id === 'slower' ? 40 : 300)) return;
+          last = e.timeStamp;
+          if (this.press(raw, true)) this.press(raw, false);
+          return;
+        }
+        if (notches.has(raw)) window.clearTimeout(notches.get(raw));
+        else this.press(raw, true);
+        notches.set(
+          raw,
+          window.setTimeout(() => {
+            notches.delete(raw);
+            this.press(raw, false);
+          }, 140),
+        );
       },
       { passive: false },
     );
@@ -510,7 +595,12 @@ export class GameView {
   /** Le plan a changé (pistes, forêts, remontées) : le domaine sera repeint. */
   invalidate(): void {
     this.stale = true;
-    if (this.active && !this.building) void this.build();
+    this.refresh();
+  }
+
+  /** Prépare le domaine s'il a changé ; pas sous l'éditeur de carte, qui le demande en se fermant. */
+  private refresh(): void {
+    if (this.stale && this.active && !this.building && !this.editing) void this.build();
   }
 
   setActive(on: boolean): void {
@@ -520,10 +610,14 @@ export class GameView {
     if (!on) {
       cancelAnimationFrame(this.raf);
       this.keys.clear();
+      // Parti sans « Terminé » : au retour, le domaine est refait avec ce qui a changé.
+      const edited = this.editing;
+      if (edited) this.shutEditor();
       if (this.playing) this.openPause();
+      else if (edited) this.openMenu();
       return;
     }
-    if (this.stale && !this.building) void this.build();
+    this.refresh();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -569,7 +663,7 @@ export class GameView {
         // On repart du relief de l'IGN : pistes damées, gares à plat, puis pentes accentuées.
         if (this.raw) w.h.set(this.raw);
         w.relief = 1;
-        paintWorld(w, src);
+        paintWorld(w, src, parseMap(this.opts.map.read()));
         // Les snowparks : leur axe d'abord (il est damé), leurs modules une fois le relief prêt.
         const world = w;
         const base = (x: number, y: number) => heightAt(world, x, y);
@@ -602,8 +696,16 @@ export class GameView {
         this.groom.setWorld(w);
         this.snow.setWorld(w);
         this.foldGates();
-        if (this.playing && (this.skier || this.crew)) this.openPause();
-        else this.openMenu();
+        const visit = this.visit;
+        this.visit = undefined;
+        if (visit) this.goSpot(spotAt(w, ...visit));
+        else if (this.playing && (this.skier || this.crew)) this.openPause();
+        else if (unread().length) this.openNews(() => this.openMenu());
+        else {
+          // Qui découvre le jeu n'a rien à rattraper.
+          markRead();
+          this.openMenu();
+        }
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         this.showLoading(`Le jeu n’a pas pu se préparer : ${err instanceof Error ? err.message : String(err)}`);
@@ -613,7 +715,7 @@ export class GameView {
     this.building = run;
     await run;
     this.building = undefined;
-    if (this.stale && this.active) void this.build();
+    this.refresh();
   }
 
   /** Les réglages de finesse choisis. */
@@ -776,6 +878,7 @@ export class GameView {
       ['nivoculteur', 'Nivoculteur'],
       ['defis', 'Défis'],
       ['decouverte', 'Découverte'],
+      ...(this.opts.map.write ? ([['carte', 'Carte']] as const) : []),
       ['tenue', 'Équipement'],
       ['reglages', 'Réglages'],
     ] as const) {
@@ -799,21 +902,56 @@ export class GameView {
         ? this.challengesTab()
         : this.menuTab === 'decouverte'
           ? this.discoveryTab()
+          : this.menuTab === 'carte'
+          ? this.mapTab()
           : this.menuTab === 'tenue'
             ? this.gearTab()
             : this.menuTab === 'reglages'
-              ? this.settingsPanel(() => this.openMenu())
+              ? el('div', {}, this.settingsPanel(() => this.openMenu()), el('div', { class: 'game-set' }, el('h3', {}, 'Touches et souris'), this.keysButton(() => this.openMenu(), 'tous'), coarse() ? el('p', { class: 'hint' }, 'Utile si un clavier ou une souris est branché.') : ''))
               : this.departuresTab();
     this.menu.replaceChildren(
       el(
         'div',
         { class: 'game-card' },
-        el('h2', {}, icon('gamepad', 22), 'Jeu : découvre la station'),
+        el('h2', {}, icon('gamepad', 22), el('span', {}, 'Jeu', el('span', { class: 'game-motto' }, ' : découvre la station')), this.newsButton(() => this.openMenu())),
         this.playing ? el('div', { class: 'game-actions' }, resume, again) : '',
         tabs,
         body,
       ),
     );
+    // Sur un téléphone, les onglets débordent : celui qui est ouvert reste visible.
+    const [all, on] = [tabs, tabs.querySelector('.on')].map((e) => e?.getBoundingClientRect());
+    if (all && on) tabs.scrollLeft = on.left - all.left - (all.width - on.width) / 2;
+  }
+
+  /** Les nouveautés : d'elles-mêmes à l'ouverture du jeu s'il y en a, ou par le bouton des menus. */
+  private openNews(back: () => void): void {
+    this.paused = true;
+    this.keys.clear();
+    this.pads.hidden = true;
+    this.menu.hidden = false;
+    const leave = (then: () => void) => {
+      markRead();
+      this.opts.newsRead?.();
+      then();
+    };
+    const card = newsCard({
+      fresh: unread(),
+      close: () => leave(back),
+      open: (mode) =>
+        leave(() => {
+          this.menuTab = mode === 'ski' ? 'departs' : mode;
+          this.openMenu();
+        }),
+    });
+    this.menu.replaceChildren(card);
+  }
+
+  private newsButton(back: () => void): HTMLElement {
+    const n = unread().length;
+    const b = el('button', { type: 'button', class: 'game-news-btn' }, icon('sparkles', 15), 'Nouveautés', n ? el('b', { 'aria-label': `${n} à lire` }, String(n)) : '');
+    b.addEventListener('click', () => this.openNews(back));
+    return b;
   }
 
   /** Le menu pause : reprendre, recommencer, changer de départ, et tous les réglages. */
@@ -834,7 +972,7 @@ export class GameView {
     const card = el(
       'div',
       { class: 'game-card game-pause' },
-      el('h2', {}, icon('pause', 22), 'Pause'),
+      el('h2', {}, icon('pause', 22), 'Pause', this.newsButton(() => this.openPause())),
       el(
         'div',
         { class: 'game-actions' },
@@ -842,6 +980,7 @@ export class GameView {
         act('rotate-ccw', this.crew ? 'Repartir du départ' : 'Recommencer', () => this.restart()),
         this.crew ? '' : act('map-pin', 'Départ sur la carte', () => this.openMap(() => this.openPause())),
         act('menu', this.crew ? 'Changer de départ' : 'Autres départs', () => this.openMenu()),
+        this.opts.map.write ? act('map', 'Modifier la carte', () => this.openEditor(() => this.openPause())) : '',
         this.grooming ? act('tractor', 'Damage', () => ((this.menuTab = 'damage'), this.openMenu())) : '',
         this.crew === this.snow ? act('snowflake', 'Nivoculteur', () => ((this.menuTab = 'nivoculteur'), this.openMenu())) : '',
       ),
@@ -863,13 +1002,63 @@ export class GameView {
         { class: 'keys-group' },
         el('h4', {}, g.title),
         ...g.rows.map((r) =>
-          el('p', {}, el('span', {}, r.what, r.note ? el('small', {}, r.note) : ''), el('span', { class: 'caps' }, ...r.caps.flatMap((list, i) => [i ? el('i', {}, 'ou') : '', ...list.map((c) => el('kbd', {}, c.text))]))),
+          el('p', {}, el('span', {}, r.what, r.note ? el('small', {}, r.note) : ''), el('span', { class: 'caps' }, ...(r.caps.length ? r.caps.flatMap((list, i) => [i ? el('i', {}, 'ou') : '', ...list.map((c) => el('kbd', {}, c.text))]) : [el('i', {}, 'sans touche')]))),
         ),
       );
     const open = this.keysOpen ?? (!coarse() || this.root.classList.contains('keyed'));
-    const box = el('details', { class: 'game-keys', ...(open ? { open: '' } : {}) }, el('summary', {}, icon('keyboard', 18), 'Touches du clavier'), el('div', { class: 'game-keys-list' }, ...keyHelp(mode).map(group))) as HTMLDetailsElement;
+    const own = this.grooming ? 'damage' : this.crew ? 'nivoculteur' : 'ski';
+    const box = el(
+      'details',
+      { class: 'game-keys', ...(open ? { open: '' } : {}) },
+      el('summary', {}, icon('keyboard', 18), 'Touches et souris'),
+      this.keysButton(() => this.openPause(), own),
+      el('div', { class: 'game-keys-list' }, ...keyHelp(mode, mine).map(group)),
+    ) as HTMLDetailsElement;
     box.addEventListener('toggle', () => (this.keysOpen = box.open));
     return box;
+  }
+
+  private keysTab: KeyTab = 'tous';
+  private keysButton(back: () => void, tab: KeyTab): HTMLElement {
+    const b = el('button', { type: 'button', class: 'game-keys-btn' }, icon('sliders', 16), 'Changer les touches et la souris');
+    b.addEventListener('click', () => {
+      this.keysTab = tab;
+      this.openKeys(back);
+    });
+    return b;
+  }
+
+  /** La fenêtre où le joueur choisit ses touches et ses boutons de souris. */
+  private openKeys(back: () => void): void {
+    this.paused = true;
+    this.keys.clear();
+    this.crew?.release();
+    const row = (title: string, control: HTMLElement) => el('div', { class: 'keys-row' }, el('span', {}, title), control);
+    this.menu.hidden = false;
+    this.menu.replaceChildren(
+      keysCard({
+        tab: this.keysTab,
+        seen: (tab) => (this.keysTab = tab),
+        changed: () => refreshCaps(this.root),
+        close: back,
+        mouse: (redraw) => {
+          const set = (change: Partial<GameSettings>) => {
+            this.settings = { ...this.settings, ...change };
+            saveSettings(this.settings);
+            redraw();
+          };
+          return [
+            row('Vitesse de la vue', seg(MICE, this.settings.mouse, (mouse) => set({ mouse }))),
+            row('De haut en bas', seg({ no: { label: 'Normale' }, yes: { label: 'Inversée' } }, this.settings.flip ? 'yes' : 'no', (v) => set({ flip: v === 'yes' }))),
+          ];
+        },
+      }),
+    );
+  }
+
+  /** Les touches qui dirigent, dans une phrase. */
+  private steers(): string {
+    return mine.changed('left', 'right', 'go', 'back') ? (['left', 'right', 'go', 'back'] as const).map((id) => mine.cap(id) || '—').join(', ') : 'flèches ou ZQSD';
   }
 
   /** Caméra et réglages (menu pause et onglet Réglages). `redraw` : rouvre le même écran. */
@@ -889,20 +1078,21 @@ export class GameView {
     return el(
       'div',
       { class: 'game-settings' },
-      row('Caméra', seg(this.cameraNames(), s.camera, (camera) => set({ camera })), coarse() ? 'Le bouton caméra, en haut de l’écran, la change aussi en skiant.' : 'La touche C la change aussi en jouant.'),
-      this.crew === this.snow ? row('Se déplacer', seg(MOUNTS, this.mount, (id) => (this.setMount(id), redraw())), `${MOUNTS[this.mount].what}${coarse() ? '' : ' En jouant, à l’arrêt : la touche X.'}`) : '',
+      row('Caméra', seg(this.cameraNames(), s.camera, (camera) => set({ camera })), coarse() ? 'Le bouton caméra, en haut de l’écran, la change aussi en skiant.' : `${mine.cap('camera') ? `La touche ${mine.cap('camera')}` : 'Le bouton caméra'} la change aussi en jouant.`),
+      this.crew === this.snow ? row('Se déplacer', seg(MOUNTS, this.mount, (id) => (this.setMount(id), redraw())), `${MOUNTS[this.mount].what}${coarse() || !mine.cap('swap') ? '' : ` En jouant, à l’arrêt : ${key('swap')}.`}`) : '',
       this.wheel ? '' : row('Taille du skieur', seg(SIZES, s.size, (size) => (this.model.resize(SIZES[size].scale), set({ size })))),
       this.crew ? '' : row('Clients sur les pistes', seg(CROWDS, s.clients, (clients) => (set({ clients }), this.openSlopes())), `Les toucher rapporte ${CLIENT_POINTS} points chacun. Une chute remet les points à zéro.`),
       this.wheel ? '' : row('Virages', seg(TURNS, s.turns, (turns) => set({ turns }))),
       row('Pentes', seg(SLOPES, s.slopes, (slopes) => set({ slopes }, true)), 'Les altitudes affichées restent les vraies.'),
       row('Finesse du dessin', seg(QUALITIES, s.quality, (quality) => set({ quality }, true)), 'Si le jeu saccade ou si l’appareil chauffe, choisissez une finesse plus basse.'),
       this.grooming ? row('Conduite', seg(DRIVES, s.drive, (drive) => ((this.groom.simple = drive === 'simple'), set({ drive }))), DRIVES[s.drive].what) : '',
+      this.grooming && s.drive === 'full' ? row('Fraise', seg(TILLERS, s.tiller, (tiller) => ((this.groom.freeTiller = tiller === 'free'), set({ tiller }))), TILLERS[s.tiller].what) : '',
       this.grooming ? row('Lumière', seg({ night: { label: 'Nuit' }, day: { label: 'Jour' } }, s.night ? 'night' : 'day', (v) => (set({ night: v === 'night' }), this.setLight())), 'La nuit, la dameuse allume ses projecteurs et son gyrophare.') : '',
       row('Petit plan des pistes', seg(yesNo, s.map ? 'on' : 'off', (v) => set({ map: v === 'on' }))),
     );
   }
 
-  /** Caméra suivante (touche C, bouton caméra). */
+  /** Caméra suivante. */
   private nextCamera(): void {
     const ids = Object.keys(CAMERAS) as CameraId[];
     const camera = ids[(ids.indexOf(this.settings.camera) + 1) % ids.length];
@@ -975,6 +1165,7 @@ export class GameView {
     this.trickEl.hidden = true;
     this.tracks.clear();
     this.film.clear();
+    this.updateFilm();
     this.skier = undefined;
     this.boardBtn.hidden = true;
     this.crew = crew;
@@ -990,12 +1181,13 @@ export class GameView {
 
   private startGroom(at: { x: number; y: number; heading?: number; label: string }): void {
     const simple = (this.groom.simple = this.settings.drive === 'simple');
+    this.groom.freeTiller = this.settings.tiller === 'free';
     this.drive(this.groom, at);
     const how = coarse()
       ? `Poussez le curseur de droite pour avancer : il tient la vitesse.${simple ? '' : ' Touchez Lame pour pousser la neige.'}`
       : simple
-        ? 'Flèches pour conduire, ou le curseur de droite, qui tient la vitesse. La lame et la fraise se règlent seules.'
-        : '0 du pavé (ou Espace) : lame. F : fraise. T : treuil. À droite, le curseur tient la vitesse. Échap : toutes les touches.';
+        ? `Pour conduire : ${this.steers()}, ou le curseur de droite, qui tient la vitesse. La lame et la fraise se règlent seules.`
+        : `${mine.say('blade')} : lame. ${key('tiller')} : fraise. ${key('rope')} : treuil. À droite, le curseur tient la vitesse. Échap : toutes les touches.`;
     this.toast(`Dameuse en haut de ${at.label}. ${how}`);
   }
 
@@ -1047,29 +1239,31 @@ export class GameView {
       this.openMenu();
     });
     const row = (what: string, how: string) => el('li', {}, el('b', {}, what), el('span', {}, how));
+    const k = (id: ActId) => key(id, true);
+    const look = `${mine.cap('look') || 'Souris'} tenu sur l’image : tourner la vue.`;
     const common = [
-      row('Conduire', t ? 'à gauche, tourner : la machine pivote sur place. Un doigt sur l’image tourne la vue.' : 'flèches ou ZQSD ; elle pivote sur place. Souris tenue sur l’image : tourner la vue.'),
-      row('Vitesse', `le curseur de droite reste où on le met, et la machine tient cette vitesse : vers le haut elle avance, vers le bas elle recule, Stop l’arrête.${t ? '' : ' Au clavier : Maj avec ↑ ou ↓ ; freiner l’arrête.'}`),
+      row('Conduire', t ? 'à gauche, tourner : la machine pivote sur place. Un doigt sur l’image tourne la vue.' : `${this.steers()} ; elle pivote sur place. ${look}`),
+      row('Vitesse', `le curseur de droite reste où on le met, et la machine tient cette vitesse : vers le haut elle avance, vers le bas elle recule, Stop l’arrête.${t ? '' : ` Au clavier : Maj avec ${key('go')} ou ${key('back')} ; freiner l’arrête.`}`),
     ];
     const easy = [
       ...common,
-      row('Damer', `passez sur les tas, puis sur toute la piste. ${t ? 'Le bouton Damer' : 'Espace'} relève tout, pour rouler sans toucher la neige.`),
+      row('Damer', `passez sur les tas, puis sur toute la piste. ${t ? 'Le bouton Damer' : key('blade')} relève tout, pour rouler sans toucher la neige.`),
       row('Tas', 'le message en haut de l’écran dit où est le prochain ; les points orange du petit plan les montrent tous.'),
-      row('Radar', `${t ? 'touchez Radar' : 'V'} : la neige en trop en orange et rouge, les creux en bleu.`),
+      row('Radar', `${t ? 'touchez Radar' : k('radar')} : la neige en trop en orange et rouge, les creux en bleu.`),
       row('Treuil', 'le bouton apparaît près d’un poteau orange. Il aide dans les murs les plus raides.'),
       row('Canons', 'un canon heurté tombe et casse, dans tous les modes ; le nivoculteur devra le relever.'),
     ];
     const full = [
       ...common,
-      row('Lame', t ? 'touchez Lame pour la baisser ou la lever ; Lame + et Lame − règlent sa hauteur.' : 'au pavé numérique : 0 la pose ou la relève, 8 et 2 (ou la molette) règlent sa hauteur. Sans pavé : Espace, U et J.'),
-      row('Réglages', t ? 'touchez Réglages : des curseurs pour orienter la lame, la gaver (penchée devant, elle mord ; derrière, elle glisse) et ouvrir ou fermer ses oreilles.' : '4 et 6 orientent la lame ; + et − règlent son gavage (penchée devant, elle mord ; derrière, elle glisse) ; 7 et 1 ouvrent et ferment l’oreille gauche, 9 et 3 la droite ; 5 remet la lame droite. Les touches sont écrites en bas de l’écran (les lettres, si vous vous servez des lettres) ; G ajoute un dessin et des curseurs.'),
-      row('Fraise', `${t ? 'touchez Fraise' : 'F'} : baissée, elle lisse et couche la neige en marche avant.`),
-      row('Flaps', `${t ? 'touchez Réglages, puis « replier » ou « sortir »' : 'le point du pavé, ou E'} : les volets de chaque côté de la fraise élargissent la bande damée. Ils se replient tout seuls contre un obstacle.`),
-      row('Treuil', `${t ? 'touchez Treuil' : 'T'}, machine arrêtée, à moins de 30 m d’un poteau orange : pour tenir et remonter les fortes pentes. ${this.world?.anchors.length ? `Les ${this.world.anchors.length} ancrages de votre plan sont là, avec leur numéro.` : 'Pour avoir vos vrais ancrages, importez leur KMZ dans l’Éditeur (bouton Importer).'}`),
+      row('Lame', t ? 'touchez Lame pour la baisser ou la lever ; Lame + et Lame − règlent sa hauteur.' : mine.changed('blade', 'up', 'down') ? `${mine.say('blade')} : la poser ou la relever. ${k('up')} et ${k('down')} : sa hauteur.` : 'au pavé numérique : 0 la pose ou la relève, 8 et 2 (ou la molette) règlent sa hauteur. Sans pavé : Espace, U et J.'),
+      row('Réglages', t ? 'touchez Réglages : des curseurs pour orienter la lame, la gaver (penchée devant, elle mord ; derrière, elle glisse) et ouvrir ou fermer ses oreilles.' : `${k('angleLeft')} et ${k('angleRight')} orientent la lame ; ${k('bite')} et ${k('glide')} règlent son gavage (penchée devant, elle mord ; derrière, elle glisse) ; ${k('leftOpen')} et ${k('leftShut')} ouvrent et ferment l’oreille gauche, ${k('rightOpen')} et ${k('rightShut')} la droite ; ${k('straight')} remet la lame droite. Les touches sont écrites en bas de l’écran (les lettres, si vous vous servez des lettres) ; ${k('set')} ajoute un dessin et des curseurs.`),
+      row('Fraise', `${t ? 'touchez Fraise' : k('tiller')} : baissée, elle lisse et couche la neige en marche avant.`),
+      row('Flaps', `${t ? 'touchez Réglages, puis « replier » ou « sortir »' : mine.say('flaps')} : les volets de chaque côté de la fraise élargissent la bande damée. Ils se replient tout seuls contre un obstacle.`),
+      row('Treuil', `${t ? 'touchez Treuil' : k('rope')}, machine arrêtée, à moins de 30 m d’un poteau orange : pour tenir et remonter les fortes pentes. ${this.world?.anchors.length ? `Les ${this.world.anchors.length} ancrages de votre plan sont là, avec leur numéro.` : 'Pour avoir vos vrais ancrages, importez leur KMZ dans l’Éditeur (bouton Importer).'}`),
       row('Nuit', 'la machine éclaire la piste avec ses projecteurs. Pour damer de jour : menu pause, Lumière.'),
       row('Canons', 'un canon heurté tombe et casse, dans tous les modes ; le nivoculteur devra le relever.'),
-      row('Radar', `${t ? 'touchez Radar' : 'V'} : la neige en trop en orange et rouge, les creux en bleu, avec les volumes.`),
-      row('Snowpark', `${t ? 'touchez Snowpark' : 'P'}, dans sa zone : casser une bosse, en former une nouvelle, déplacer un box.`),
+      row('Radar', `${t ? 'touchez Radar' : k('radar')} : la neige en trop en orange et rouge, les creux en bleu, avec les volumes.`),
+      row('Snowpark', `${t ? 'touchez Snowpark' : k('park')}, dans sa zone : casser une bosse, en former une nouvelle, déplacer un box.`),
     ];
     return el(
       'div',
@@ -1173,7 +1367,7 @@ export class GameView {
     this.snow.mount(id !== 'moto');
   }
 
-  /** La touche X et le bouton : au suivant, sans quitter la montagne. */
+  /** Au suivant, sans quitter la montagne. */
   private swapMount(): void {
     const why = this.ride ? 'Attendez d’être en haut de la remontée.' : this.snow.stuck;
     if (why) return this.toast(why);
@@ -1338,7 +1532,7 @@ export class GameView {
       }),
     );
     const row = (what: string, how: string) => el('li', {}, el('b', {}, what), el('span', {}, how));
-    const mine = best[level];
+    const record = best[level];
     const others = this.deps.filter((d) => d.type !== 'piste');
     const depButton = (label: string, small: string, color: string, run: () => void) => {
       const b = el('button', { type: 'button', class: 'game-dep' }, el('i', { class: 'game-dot', style: `background:${color}` }), el('span', {}, label), el('small', {}, small));
@@ -1355,19 +1549,19 @@ export class GameView {
       this.fallen() ? el('p', { class: 'game-note' }, this.fallen() > 1 ? `${this.fallen()} canons ont été renversés par une machine : allez les relever et les réparer.` : 'Un canon a été renversé par une machine : allez le relever et le réparer.') : '',
       day ? el('h3', {}, day.over ? 'Votre dernière journée' : 'Jusqu’ici') : '',
       day ? this.dayResult(day) : '',
-      mine ? el('p', { class: 'hint' }, `Meilleure journée en ${levels[level].label} : ${mine.stars} étoile${mine.stars > 1 ? 's' : ''}, ${mine.fixed} panne${mine.fixed > 1 ? 's' : ''} réparée${mine.fixed > 1 ? 's' : ''}, ${mine.snow.toLocaleString('fr')} m³ de neige.`) : '',
+      record ? el('p', { class: 'hint' }, `Meilleure journée en ${levels[level].label} : ${record.stars} étoile${record.stars > 1 ? 's' : ''}, ${record.fixed} panne${record.fixed > 1 ? 's' : ''} réparée${record.fixed > 1 ? 's' : ''}, ${record.snow.toLocaleString('fr')} m³ de neige.`) : '',
       el(
         'ul',
         { class: 'groom-help' },
         mount === 'moto'
-          ? row('Conduire', t ? 'à gauche : le guidon ; à droite : les gaz et le frein (gardé à l’arrêt, il recule). Un doigt sur l’image tourne la vue.' : 'flèches ou ZQSD. Souris tenue sur l’image : tourner la vue.')
-          : row('Glisser', `${t ? 'les mêmes boutons qu’en ski libre' : 'les mêmes touches qu’en ski libre (flèches ou ZQSD, Espace pour sauter)'}, avec les figures et le retour en arrière. En bas d’une remontée, ${t ? 'touchez « Monter »' : 'E'} pour la prendre.`),
-        row('Changer', `${t ? 'le bouton aux deux flèches' : 'X'}, à l’arrêt : motoneige, skis, snowboard.`),
-        row('Trouver', `la flèche rouge et le petit plan mènent à la panne. ${t ? 'Alarmes' : 'V'} : passer à la suivante.`),
-        row('Agir', `${t ? 'arrêtez-vous tout près d’un canon : ses boutons apparaissent.' : 'E, arrêté tout près d’un canon : l’allumer, ou le réparer. O : l’orienter (B et N, I et K).'} Un rond au sol montre où tombe la neige.`),
-        row('Canons renversés', `une dameuse ou une motoneige qui heurte un canon le couche et le casse, dans tous les modes. Il devient une mission : allez le relever (${t ? 'bouton tenu' : 'E tenu'}), puis réparez ce qui a cassé.`),
-        row('Déplacer', `en motoneige, ${t ? 'touchez Remorque' : 'T'} pour accrocher le canon, roulez jusqu’au bord d’une piste, et recommencez pour le poser.`),
-        row('Ordinateur', `${t ? 'touchez Ordinateur' : 'P'} : toute l’installation, avec l’eau, l’air, les machines et les alarmes.`),
+          ? row('Conduire', t ? 'à gauche : le guidon ; à droite : les gaz et le frein (gardé à l’arrêt, il recule). Un doigt sur l’image tourne la vue.' : `${this.steers()}. ${mine.cap('look') || 'Souris'} tenu sur l’image : tourner la vue.`)
+          : row('Glisser', `${t ? 'les mêmes boutons qu’en ski libre' : `les mêmes touches qu’en ski libre (${this.steers()}, ${key('jump')} pour sauter)`}, avec les figures et le retour en arrière. En bas d’une remontée, ${t ? 'touchez « Monter »' : key('lift')} pour la prendre.`),
+        row('Changer', `${t ? 'le bouton aux deux flèches' : key('swap')}, à l’arrêt : motoneige, skis, snowboard.`),
+        row('Trouver', `la flèche rouge et le petit plan mènent à la panne. ${t ? 'Alarmes' : key('next')} : passer à la suivante.`),
+        row('Agir', `${t ? 'arrêtez-vous tout près d’un canon : ses boutons apparaissent.' : `${key('act')}, arrêté tout près d’un canon : l’allumer, ou le réparer. ${key('aim')} : l’orienter (${key('turnLeft')} et ${key('turnRight')}, ${key('raise')} et ${key('lower')}).`} Un rond au sol montre où tombe la neige.`),
+        row('Canons renversés', `une dameuse ou une motoneige qui heurte un canon le couche et le casse, dans tous les modes. Il devient une mission : allez le relever (${t ? 'bouton tenu' : `${key('act')} tenu`}), puis réparez ce qui a cassé.`),
+        row('Déplacer', `en motoneige, ${t ? 'touchez Remorque' : key('tow')} pour accrocher le canon, roulez jusqu’au bord d’une piste, et recommencez pour le poser.`),
+        row('Ordinateur', `${t ? 'touchez Ordinateur' : key('pc')} : toute l’installation, avec l’eau, l’air, les machines et les alarmes.`),
         doors.length ? row('Salles des machines', `${doors.length > 1 ? 'les deux salles sont' : 'la salle est'} sur le plan (carré bleu) : arrêtez-vous devant la porte et entrez à pied. Les pompes et les compresseurs aussi tombent en panne.`) : '',
       ),
       others.length || doors.length ? el('h3', {}, 'Partir de…') : '',
@@ -1398,9 +1592,10 @@ export class GameView {
     const parks = list('park');
     const lifts = list('lift');
     const pistes = list('piste');
+    const both = (id: ActId) => mine.say(id) || '(sans touche)';
     const help = coarse()
       ? `À gauche : tourner. À droite : accélérer, freiner, et sauter (tenir pour s’élancer, lâcher pour sauter). Dès que le skieur est en l’air, les boutons changent : Vrille pour tourner sur soi, Salto avant ou arrière (avec une vrille : un cork), et les neuf boutons des figures s’affichent ; tenez-en un, glissez le doigt pour en changer. Touchez le petit plan pour ouvrir la carte et placer le départ. Tenez « Rembobiner » pour revenir en arrière (jusqu’à ${FILM} secondes). Le bouton pause ouvre les réglages et le choix de la caméra. Au départ d’une remontée, touchez « Monter ».`
-      : `Flèches ← → (ou Q / D) pour tourner, ↑ (ou Z) pour accélérer (pousser, puis se mettre en boule), ↓ (ou S) pour freiner, Espace pour sauter (tenir pour s’élancer, lâcher pour sauter). B ou Retour arrière, tenu, pour rembobiner (jusqu’à ${FILM} secondes). E pour prendre une remontée, M pour ouvrir la carte et placer le départ, C pour changer de caméra, Échap pour la pause et les réglages. Une manette marche aussi.`;
+      : `${both('left')} et ${both('right')} pour tourner, ${both('go')} pour accélérer (pousser, puis se mettre en boule), ${both('back')} pour freiner, ${both('jump')} pour sauter (tenir pour s’élancer, lâcher pour sauter). ${both('rewind')}, tenu, pour rembobiner (jusqu’à ${FILM} secondes). ${both('lift')} pour prendre une remontée, ${both('map')} pour ouvrir la carte et placer le départ, ${both('camera')} pour changer de caméra, Échap pour la pause. Une manette marche aussi, et toutes ces touches se changent dans Réglages.`;
     return el(
       'div',
       {},
@@ -1443,15 +1638,15 @@ export class GameView {
       el(
         'ul',
         {},
-        row('180, 360, 540…', t ? 'Vrille (à gauche de l’écran), en l’air' : '← ou → en l’air'),
-        row('Salto avant / arrière', t ? 'les boutons Salto, en l’air' : '↑ / ↓ en l’air'),
+        row('180, 360, 540…', t ? 'Vrille (à gauche de l’écran), en l’air' : `${key('left')} ou ${key('right')} en l’air`),
+        row('Salto avant / arrière', t ? 'les boutons Salto, en l’air' : `${key('go')} ou ${key('back')} en l’air`),
         row('Rodeo, misty, cork', 'vrille et salto en même temps'),
         ...(board ? BOARD_GRABS : SKI_GRABS).map((g, i) => {
           const name = grabName(g, board);
           return row(name.charAt(0).toUpperCase() + name.slice(1), `${t ? 'son bouton, en l’air' : `touche ${i + 1}`} : ${grabHow(g, board)}`);
         }),
         row('Kick (snowpark)', 'filer droit sur la rampe ; tenir Sauter jusqu’au bord donne plus d’élan'),
-        row('Box (snowpark)', `le prendre par sa rampe, bien en face ; dessus, ${t ? 'Travers' : '← ou →'} met les skis en travers`),
+        row('Box (snowpark)', `le prendre par sa rampe, bien en face ; dessus, ${t ? 'Travers' : `${key('left')} ou ${key('right')}`} met les skis en travers`),
         row('Switch', 'un 180 (ou 540) fait continuer en marche arrière ; repartir d’un saut ainsi rapporte plus'),
         row('Clients', `en toucher un rapporte ${CLIENT_POINTS} points ; une chute remet tous les points à zéro`),
         row('Série', `une nouvelle figure (ou un client touché) dans les ${COMBO_TIME} secondes multiplie les points (jusqu’à 4 fois)`),
@@ -1460,7 +1655,7 @@ export class GameView {
         'p',
         { class: 'hint' },
         'Le saut suit la pente : c’est sur un kick du snowpark, une bosse ou une rupture de pente, bien lancé, qu’on reste le plus longtemps en l’air. Tourner déjà en lâchant le saut lance la vrille. ',
-        t ? 'On peut aussi tenir le bouton Figure et glisser le doigt. ' : 'Les figures se prennent aussi avec Espace (en l’air) et les flèches, ou avec le stick droit d’une manette. ',
+        t ? 'On peut aussi tenir le bouton Figure et glisser le doigt. ' : `Les figures se prennent aussi avec ${key('jump')} (en l’air) et une direction, ou avec le stick droit d’une manette. `,
         'Lâchez tout avant la réception : le skieur finit de s’aligner et tend les jambes.',
       ),
     );
@@ -1502,7 +1697,7 @@ export class GameView {
   }
 
   /** La carte en plein écran ; `back` : où l'on revient en la fermant. */
-  private map?: StartMap;
+  private map?: BigMap;
   private get onMap(): boolean {
     return !!this.map?.root.isConnected && !this.menu.hidden;
   }
@@ -1513,13 +1708,12 @@ export class GameView {
     this.keys.clear();
     this.hud.hidden = this.mini.hidden = this.pads.hidden = true;
     const ground = groundOf(w);
-    this.map = new StartMap({
+    const map = new StartMap({
       world: w,
       ground: this.ground(w),
       lifts: this.lines,
       who: this.playing ? (this.crew ? this.crew.s : this.skier) : undefined,
       point: this.ownStart(w),
-      near,
       free: (x, y) => this.freeAt(w, x, y),
       heading: (x, y) => downhill(ground, x, y, 8),
       placed: ([x, y]) => localStorage.setItem(startKey(this.opts.stationId()), JSON.stringify(w.frame.toLngLat(x, y).map((v) => +v.toFixed(7)))),
@@ -1527,9 +1721,107 @@ export class GameView {
       close: back,
       touch: coarse(),
     });
+    this.showMap(map, near);
+  }
+  private showMap(map: BigMap, near?: [number, number]): void {
+    this.map = map;
     this.menu.hidden = false;
-    this.menu.replaceChildren(this.map.root);
-    this.map.start();
+    this.menu.replaceChildren(map.root);
+    map.start(near);
+  }
+
+  // ---------- La carte du jeu ----------
+
+  /** L'éditeur de carte est ouvert. */
+  private get editing(): boolean {
+    return this.map instanceof MapEditor && this.map.root.isConnected;
+  }
+  /** Où aller une fois le domaine refait. */
+  private visit?: [number, number];
+  /** Les retouches à l'ouverture de l'éditeur. */
+  private before = '';
+  private keptEdits(): string {
+    return JSON.stringify(this.opts.map.read() ?? {});
+  }
+  private shutEditor(): void {
+    this.map = undefined;
+    if (this.keptEdits() !== this.before) this.stale = true;
+  }
+
+  private openEditor(back: () => void, near?: [number, number], tool?: MapTool): void {
+    const w = this.world;
+    const source = this.opts.source();
+    const { write } = this.opts.map;
+    if (!w || !source || !write) return;
+    this.paused = true;
+    this.keys.clear();
+    this.hud.hidden = this.mini.hidden = this.pads.hidden = true;
+    if (this.crew === this.snow) this.snow.save();
+    const who = this.playing ? (this.crew ? this.crew.s : this.skier) : undefined;
+    this.before = this.keptEdits();
+    const leave = (then: () => void) => {
+      this.shutEditor();
+      if (!this.stale) return then();
+      this.showLoading('Le domaine se refait avec vos changements…');
+      this.invalidate();
+    };
+    const map = new MapEditor({
+      world: w,
+      ground: this.ground(w),
+      lifts: this.lines,
+      who,
+      touch: coarse(),
+      source,
+      edits: parseMap(this.opts.map.read()),
+      guns: parseGuns(this.opts.guns.read()),
+      tool,
+      save: (e) => write(keptMap(e)),
+      close: () => leave(back),
+      visit: (x, y) => {
+        this.visit = [x, y];
+        leave(() => {
+          this.visit = undefined;
+          this.goSpot(spotAt(w, x, y));
+        });
+      },
+    });
+    this.showMap(map, near ?? (who ? [who.x, who.y] : undefined));
+  }
+
+  /** L'onglet Carte : ce qu'on peut refaire, et ce qui l'a été. */
+  private mapTab(): HTMLElement {
+    const w = this.world;
+    const edits = parseMap(this.opts.map.read());
+    const toMenu = () => this.openMenu();
+    const open = el('button', { type: 'button', class: 'primary' }, icon('map'), 'Modifier la carte');
+    open.toggleAttribute('disabled', !w);
+    open.addEventListener('click', () => this.openEditor(toMenu));
+    const undo = el('button', { type: 'button' }, icon('undo'), 'Remettre la carte d’origine');
+    undo.addEventListener('click', () => {
+      if (!confirm('Effacer toutes vos retouches de la carte (plats, largeurs, canons et ancrages) et revenir au plan ?')) return;
+      this.opts.map.write?.({});
+      this.showLoading('Le domaine se refait…');
+      this.invalidate();
+    });
+    const row = (what: string, how: string) => el('li', {}, el('b', {}, what), el('span', {}, how));
+    const told = toldMap(edits);
+    return el(
+      'div',
+      {},
+      el('p', {}, 'Refaites le domaine du jeu comme vous le voulez. Le plan de l’Éditeur, lui, ne change pas.'),
+      el('div', { class: 'game-actions' }, open, isEdited(edits) ? undo : ''),
+      told ? el('p', { class: 'hint' }, `Déjà retouché : ${told}.`) : '',
+      w ? this.mapPicture(w, 'Modifier la carte ici', [], (x, y) => this.openEditor(toMenu, [x, y])) : '',
+      el(
+        'ul',
+        { class: 'groom-help' },
+        row('Plats', 'mettre une zone à plat, ou régler celui d’une gare : taille, pente gardée, hauteur, talus.'),
+        row('Pistes', 'élargir ou rétrécir, à un endroit ou partout. Les jalons et la neige damée suivent.'),
+        row('Canons', 'les déplacer, en ajouter (perche ou ventilateur), en enlever.'),
+        row('Ancrages', 'déplacer, ajouter ou enlever les points où la dameuse accroche son treuil.'),
+      ),
+      el('p', { class: 'hint' }, 'Tout s’enregistre au fur et à mesure, pour le ski, le damage et le nivoculteur. Les autres joueurs jouent sur cette carte ; seuls les comptes qui ont accès à toute l’application peuvent la modifier.'),
+    );
   }
 
   private goSpot(s: Spot): void {
@@ -1549,12 +1841,18 @@ export class GameView {
       b.addEventListener('click', () => this.goSpot(s));
       again.push(b);
     }
+    return el('div', {}, el('div', { class: 'game-actions' }, place, ...again), this.mapPicture(w, 'Placer le départ ici', own ? [[...own, '#1f6fd1']] : [], (x, y) => this.openMap(toMenu, [x, y])));
+  }
+
+  /** Le plan du domaine dans un menu, avec l'endroit où l'on est ; `pick` : on l'a touché là (m). */
+  private mapPicture(w: World, tip: string, dots: [x: number, y: number, color: string][], pick: (x: number, y: number) => void): HTMLElement {
     const base = this.mapBase(w);
-    const canvas = el('canvas', { class: 'game-map', width: String(base.width), height: String(base.height), title: 'Placer le départ ici' }) as HTMLCanvasElement;
+    const canvas = el('canvas', { class: 'game-map', width: String(base.width), height: String(base.height), title: tip }) as HTMLCanvasElement;
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.drawImage(base, 0, 0);
-      const dot = (x: number, y: number, color: string) => {
+      const who = this.playing ? (this.crew ? this.crew.s : this.skier) : undefined;
+      for (const [x, y, color] of [...(who ? [[who.x, who.y, '#d62828'] as const] : []), ...dots]) {
         ctx.fillStyle = color;
         ctx.strokeStyle = '#fff';
         ctx.lineWidth = 3;
@@ -1562,23 +1860,20 @@ export class GameView {
         ctx.arc(((x - w.west) / (w.cols * w.cell)) * base.width, ((w.north - y) / (w.rows * w.cell)) * base.height, 8, 0, Math.PI * 2);
         ctx.stroke();
         ctx.fill();
-      };
-      const who = this.playing ? (this.crew ? this.crew.s : this.skier) : undefined;
-      if (who) dot(who.x, who.y, '#d62828');
-      if (own) dot(...own, '#1f6fd1');
+      }
     }
     canvas.addEventListener('click', (e) => {
       const r = canvas.getBoundingClientRect();
       // Sans le bord de l'image, qui n'en fait pas partie.
       const fx = (e.clientX - r.left - canvas.clientLeft) / canvas.clientWidth;
       const fy = (e.clientY - r.top - canvas.clientTop) / canvas.clientHeight;
-      this.openMap(toMenu, [w.west + fx * w.cols * w.cell, w.north - fy * w.rows * w.cell]);
+      pick(w.west + fx * w.cols * w.cell, w.north - fy * w.rows * w.cell);
     });
-    return el('div', {}, el('div', { class: 'game-actions' }, place, ...again), canvas);
+    return canvas;
   }
 
   /** Le petit plan des pistes en jeu : autour du skieur (ou tout le domaine si on l'agrandit). */
-  private mini = el('canvas', { class: 'game-minimap', 'aria-label': 'Plan des pistes (toucher pour l’agrandir)', title: 'Ouvrir la carte et placer le départ (M)' }) as HTMLCanvasElement;
+  private mini = el('canvas', { class: 'game-minimap', 'aria-label': 'Plan des pistes (toucher pour l’agrandir)', 'data-tip': 'Ouvrir la carte et placer le départ', 'data-act': 'map' }) as HTMLCanvasElement;
   private miniBig = false;
   private miniClock = 0;
   private growMap(big: boolean): void {
@@ -1857,16 +2152,16 @@ export class GameView {
   private hudButtons(): HTMLElement {
     const pause = el('button', { type: 'button', title: 'Pause, caméra et réglages (Échap)' }, icon('pause'), 'Pause');
     pause.addEventListener('click', () => this.openPause());
-    const cam = el('button', { type: 'button', title: 'Changer de caméra (C)', 'aria-label': 'Changer de caméra' }, icon('camera'));
+    const cam = el('button', { type: 'button', 'data-tip': 'Changer de caméra', 'data-act': 'camera', 'aria-label': 'Changer de caméra' }, icon('camera'));
     cam.addEventListener('click', () => !this.paused && this.nextCamera());
-    const again = el('button', { type: 'button', title: 'Repartir du même départ (R)', 'aria-label': 'Repartir du même départ' }, icon('rotate-ccw'));
+    const again = el('button', { type: 'button', 'data-tip': 'Repartir du même départ', 'data-act': 'restart', 'aria-label': 'Repartir du même départ' }, icon('rotate-ccw'));
     again.addEventListener('click', () => this.restart());
     return el('div', { class: 'game-hud-buttons' }, this.backButton('game-back'), cam, again, pause);
   }
 
   /** « Rembobiner » : on tient le bouton, la descente repasse à l'envers ; on relâche, elle repart de là. */
   private backButton(cls: string, size?: number): HTMLElement {
-    const b = el('button', { type: 'button', class: cls, title: 'Rembobiner : tenir pour revenir en arrière (touche B ou Retour arrière)' }, icon('rewind', size), el('span', {}, 'Rembobiner'));
+    const b = el('button', { type: 'button', class: cls, 'data-tip': 'Rembobiner : tenir pour revenir en arrière', 'data-act': 'rewind' }, icon('rewind', size), el('span', {}, 'Rembobiner'));
     const set = (on: boolean) => (e: Event) => {
       e.preventDefault();
       this.backHeld = on && !this.paused;
@@ -1940,59 +2235,74 @@ export class GameView {
     this.pads.classList.toggle('air', mode === 'air');
   }
 
+  /** Les touches tenues : leur place sur le clavier, et celle qu'on a lue en les appuyant. */
+  private pressed = new Map<string, string>();
   private onKey(e: KeyboardEvent, down: boolean): void {
     if (!this.active) return;
+    // La touche relâchée est celle qu'on avait appuyée, même si Maj a changé entre-temps.
+    const code = (!down && this.pressed.get(e.code)) || codeOf(e);
+    if (down) this.pressed.set(e.code, code);
+    else this.pressed.delete(e.code);
     // Une touche relâchée l'est toujours, quoi qui se soit ouvert entre-temps.
-    if (!down) this.keys.delete(e.code);
+    if (!down) this.keys.delete(mine.read('ski', code));
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
     if (this.onMap) {
-      if (down && !e.ctrlKey && !e.metaKey && this.map!.key(e)) e.preventDefault();
+      if (down && this.map!.key(e)) e.preventDefault();
       return;
     }
     // Un clavier est branché, même à une tablette : les boutons montrent leur lettre.
     if (down) this.root.classList.add('keyed');
-    // La lettre M, où qu'elle soit sur le clavier.
-    if (down && !e.repeat && e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.metaKey && this.playing && !this.paused && !this.crew) {
-      this.openMap(() => this.resume());
-      return;
-    }
-    if (down && e.code === 'Escape') {
+    if (down && code === 'Escape') {
       if (!this.playing) return;
       if (this.paused) this.resume();
       else if (this.crew !== this.snow || !this.snow.escape()) this.openPause();
       return;
     }
-    if (down && e.code === 'KeyR' && (this.start || this.crew) && this.playing) {
+    if (this.press(code, down, { repeat: e.repeat, shiftKey: e.shiftKey, mod: e.ctrlKey || e.metaKey })) e.preventDefault();
+  }
+
+  /** Les commandes du moment. À skis, le nivoculteur a aussi celles du ski. */
+  private get rules(): Board {
+    return this.grooming ? 'damage' : this.crew ? 'nivoculteur' : 'ski';
+  }
+
+  /** Une touche, un bouton de la souris ou un cran de molette (`raw`) : fait ce que le joueur lui a donné à faire. Renvoie `true` si elle a servi. */
+  private press(raw: string, down: boolean, { repeat = false, shiftKey = false, mod = false } = {}): boolean {
+    const own = mine.owner(this.rules, raw);
+    if (down && !repeat && own?.id === 'map' && !mod && this.playing && !this.paused) {
+      this.openMap(() => this.resume());
+      return true;
+    }
+    if (down && own?.id === 'restart' && !mod && (this.start || this.crew) && this.playing) {
       this.restart();
-      return;
+      return true;
     }
-    if (this.crew && !this.paused && e.code !== 'KeyC' && !e.ctrlKey && !e.metaKey) {
-      // À skis, devant un canon, E s'occupe du canon : Entrée prend quand même la remontée.
-      const lift = down && e.code === 'Enter' && !this.wheel && this.nearLift >= 0;
-      if (!lift && this.crew.key(e, down)) return e.preventDefault();
+    const ski = this.wheel ? undefined : mine.owner('ski', raw);
+    if (this.crew && !this.paused && own?.id !== 'camera' && !mod) {
+      const code = mine.read(this.rules, raw);
+      // À skis, devant un canon, la touche « Agir » s'occupe du canon : l'autre prend quand même la remontée.
+      const lift = down && ski?.id === 'lift' && !(own?.id === 'act' && own.slot === 0) && this.nearLift >= 0;
+      if (!lift && code && this.crew.key({ code, raw, repeat, shiftKey }, down)) return true;
       // À skis ou en snowboard, les autres touches font skier.
-      if (this.wheel || this.snow.desk) return;
+      if (this.wheel || this.snow.desk) return false;
     }
-    if (down && !this.wheel && (e.code === 'KeyE' || e.code === 'Enter') && !this.paused) {
-      e.preventDefault();
+    if (down && ski?.id === 'lift' && !this.paused) {
       if (this.ride) this.arrive();
       else this.board();
-      return;
+      return true;
     }
-    if (down && !e.repeat && e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && !this.paused) {
+    if (down && !repeat && own?.id === 'camera' && !mod && !this.paused) {
       this.nextCamera();
-      return;
+      return true;
     }
-    const known = GRAB_KEYS.includes(e.code) || Object.values(SKI_KEYS).some((k) => k.includes(e.code));
-    if (e.code === 'Space' && down && e.repeat) {
-      e.preventDefault();
-      return;
-    }
-    if (!known || this.paused) return;
-    e.preventDefault();
-    if (down) this.keys.add(e.code);
-    else this.keys.delete(e.code);
+    const code = mine.read('ski', raw);
+    if (ski?.id === 'jump' && down && repeat) return true;
+    const known = !!ski || GRAB_KEYS.includes(code);
+    if (!known || this.paused || this.wheel) return false;
+    if (down) this.keys.add(code);
+    else this.keys.delete(code);
+    return true;
   }
 
   private input(dt: number): Input {
@@ -2794,16 +3104,19 @@ export class GameView {
     return l.name ? `${type} ${l.name}` : type;
   }
 
-  private liftKey = 'E';
+  private liftKey = '';
   /** Près du départ d'une remontée, lentement : on propose de la prendre. */
   private updateBoard(s: Skier): void {
     const i = s.speed < 9 && !s.air ? boardable(this.lines, s.x, s.y) : -1;
-    const key = this.crew === this.snow && this.snow.near ? 'Entrée' : 'E';
+    // Devant un canon, la touche « Agir » est prise : on écrit l'autre.
+    const taken = this.crew === this.snow && this.snow.near ? mine.slots('act')[0] : undefined;
+    const slot = mine.slots('lift').find((x) => !taken?.includes(x[0]));
+    const key = slot ? mine.text(slot[0]) : '';
     if (i === this.nearLift && key === this.liftKey) return;
     this.nearLift = i;
     this.liftKey = key;
     this.boardBtn.hidden = i < 0;
-    if (i >= 0) this.boardBtn.replaceChildren(icon('chair-lift'), `Monter : ${this.liftLabel(this.lines[i])}`, el('kbd', {}, key));
+    if (i >= 0) this.boardBtn.replaceChildren(icon('chair-lift'), `Monter : ${this.liftLabel(this.lines[i])}`, key ? el('kbd', {}, key) : '');
   }
 
   private board(): void {

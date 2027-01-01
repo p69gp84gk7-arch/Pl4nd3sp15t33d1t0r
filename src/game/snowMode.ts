@@ -14,7 +14,9 @@ import type { SnowSpray } from './effects';
 import { alarmOf, CHECKS, fixesFor, nameOf, Shift, TIMES, type Fault, type Level, type Report } from './faults';
 import type { GunModels, Lamp } from './gunModels';
 import { growPile, headings, heapFor, heapMax, isFan, landing, MOST_HEAPS, pileOfHeap, pisteOf, pisteOn, throwOf, TILT, tiltOf, whyNotHere, type Heap } from './guns';
-import { SNOW_KEYS, SNOW_TAPS } from './keys';
+import { mine } from './bindings';
+import { keyCap } from './keyCaps';
+import { SNOW_KEYS, SNOW_TAPS, type ActId, type Press } from './keys';
 import { Labels, type Label } from './labels';
 import { PackMesh } from './packMesh';
 import type { ParkGround } from './park';
@@ -27,7 +29,7 @@ import { compass, SitePanel, type SiteView } from './sitePanel';
 import { around, rideSled, SLED, startSled, towed, type Sled, type SledGround } from './sled';
 import { SledModel } from './sledModel';
 import { reflect } from './sky';
-import { clockText, DAY, firstGuns, makeNet, runNet, SPEC, tempAt, weatherAt, wetBulb, type Gun, type Net, type Weather } from './snowmaking';
+import { clockText, DAY, firstGuns, type Gun, makeNet, type Net, type NewGun, replaceGuns, runNet, SPEC, tempAt, type Weather, weatherAt, wetBulb } from './snowmaking';
 import { layPile, SnowPack, type Pile } from './snowpack';
 import { buildingAt, cellIndex, FOREST, heightAt, PISTE, pisteAt, trueAltitude, type Cannon, type World } from './world';
 
@@ -174,9 +176,9 @@ export class SnowMode {
   private pc: PlantPc;
 
   constructor(private host: SnowHost) {
-    const tool = (key: string, glyph: IconName, label: string, run: () => void) => {
+    const tool = (act: ActId, glyph: IconName, label: string, run: () => void, tip = label) => {
       const sub = el('small', {}, '');
-      const b = el('button', { type: 'button', class: 'groom-tool', title: `${label} (${key})` }, icon(glyph, 22), el('span', {}, label), sub, el('kbd', {}, key)) as HTMLButtonElement;
+      const b = el('button', { type: 'button', class: 'groom-tool', 'data-tip': tip }, icon(glyph, 22), el('span', {}, label), sub, keyCap(act)) as HTMLButtonElement;
       b.addEventListener('click', () => {
         b.blur();
         run();
@@ -185,13 +187,12 @@ export class SnowMode {
       return { b, sub };
     };
     this.tools = {
-      pc: tool('P', 'monitor', 'Ordinateur', () => this.togglePc()),
-      next: tool('V', 'alert', 'Alarmes', () => this.nextFault()),
-      tow: tool('T', 'cable', 'Remorque', () => this.toggleTow()),
-      ride: tool('X', 'swap', 'Changer', () => this.host.swap()),
+      pc: tool('pc', 'monitor', 'Ordinateur', () => this.togglePc()),
+      next: tool('next', 'alert', 'Alarmes', () => this.nextFault()),
+      tow: tool('tow', 'cable', 'Remorque', () => this.toggleTow()),
+      ride: tool('swap', 'swap', 'Changer', () => this.host.swap(), 'Motoneige, skis ou snowboard'),
     };
     this.tools.ride.b.querySelector('span')!.replaceWith(this.rideLabel);
-    this.tools.ride.b.title = 'Motoneige, skis ou snowboard (X)';
     this.guide.append(this.arrow, el('span', {}, this.guideName, this.guideText));
     this.guide.addEventListener('click', () => {
       this.guide.blur();
@@ -223,17 +224,30 @@ export class SnowMode {
 
   // ---------- Début et fin ----------
 
-  /** Le domaine vient d'être (re)préparé : la journée continue si les canons sont les mêmes. */
+  /** Les canons du domaine, dans l'ordre : la journée en cours les connaît par leur rang. */
+  private known: string[] = [];
+
+  /** Le domaine vient d'être (re)préparé : la journée continue, avec les canons qu'il a maintenant. */
   setWorld(w: World): void {
-    const same = this.day && this.w && this.w.cannons.length === w.cannons.length && this.w.cannons.every((c, i) => c.key === w.cannons[i].key);
+    // Le domaine est le même objet d'une préparation à l'autre : on compare avec la liste d'avant.
+    const was = this.known;
+    this.known = w.cannons.map((c, n) => `${c.key ?? n}|${isFan(c)}`);
     this.w = w;
     this.doors = plantDoors(w);
     this.ground.relief = w.relief;
     this.tow = undefined;
     this.gun = undefined;
     this.clearView();
-    if (this.day && !same) this.day = undefined;
+    // Un autre plan : une autre journée.
+    if (!this.known.some((k) => was.includes(k))) this.day = undefined;
     if (this.day) {
+      const { net, shift } = this.day;
+      for (const g of replaceGuns(net, was, this.known, (n) => this.newGun(n))) {
+        shift.forget(g);
+        if (this.target?.gun === g) this.target = undefined;
+      }
+      net.guns.forEach((g, n) => (g.name = gunName(w.cannons[n], n)));
+      this.day.counted = net.guns.map((g) => g.snow);
       // Même journée, nouveau relief (une autre pente, une autre finesse) : les tas sont reposés.
       Object.assign(this.day, { w, pack: new SnowPack(), piles: [], of: new Map() });
       this.day.net.guns.forEach((g) => {
@@ -261,18 +275,22 @@ export class SnowMode {
     return d && { ...d.shift.report(d.net), min: d.min, over: d.over, guns: d.net.guns.filter((g) => g.state === 'run').length, all: d.net.guns.length };
   }
 
+  private newGun(n: number): NewGun {
+    const w = this.w!;
+    const c = w.cannons[n];
+    const aim = this.host.aims()[n];
+    return { n, kind: isFan(c) ? 'tr8' : 'rubis', name: gunName(c, n), piste: pisteOf(w, c, aim), alt: trueAltitude(w, heightAt(w, c.x, c.y)), on: false, good: landing(w, c, aim).piste > 0 };
+  }
+
   private newDay(): void {
     const w = this.w!;
-    const aims = this.host.aims();
     const real = (d: PlantDoor | undefined) => d && trueAltitude(w, heightAt(w, d.x, d.y));
-    const alts = w.cannons.map((c) => trueAltitude(w, heightAt(w, c.x, c.y)));
+    const guns = w.cannons.map((_, n) => this.newGun(n));
+    const alts = guns.map((g) => g.alt);
     const [low, high] = [Math.min(...alts, 1e5), Math.max(...alts, 0)];
     const one = real(this.doors.find((d) => d.which === 1)) ?? low - 20;
     const two = real(this.doors.find((d) => d.which === 2)) ?? Math.max(one + 100, high - 200);
-    const net = makeNet(
-      w.cannons.map((c, n) => ({ n, kind: isFan(c) ? 'tr8' : 'rubis', name: gunName(c, n), piste: pisteOf(w, c, aims[n]), alt: alts[n], on: false, good: landing(w, c, aims[n]).piste > 0 })),
-      [one, two],
-    );
+    const net = makeNet(guns, [one, two]);
     const seed = Math.floor(Math.random() * 1000);
     const weather = weatherAt(seed, 0);
     firstGuns(net, seed, weather);
@@ -778,7 +796,7 @@ export class SnowMode {
 
   // ---------- Les commandes ----------
 
-  key(e: KeyboardEvent, down: boolean): boolean {
+  key(e: Press, down: boolean): boolean {
     const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
     if (this.pc.open) {
       if (down && e.code === 'KeyP' && !e.repeat) this.togglePc();
@@ -806,7 +824,7 @@ export class SnowMode {
       list: () => this.act('list', true),
       swap: () => this.host.swap(),
     };
-    const tap = (SNOW_TAPS as Record<string, keyof typeof does | undefined>)[e.code];
+    const tap = SNOW_TAPS[e.code];
     const run = digit ? () => this.digit(+digit[1]) : tap && does[tap];
     if (!run) return false;
     if (!e.repeat) run();
@@ -822,7 +840,7 @@ export class SnowMode {
     return !!n && !!this.view?.groups.some((g) => g.acts.some((a) => a.key === n));
   }
 
-  /** La touche E : ce qu'il y a de plus utile ici. */
+  /** La touche « Agir » : ce qu'il y a de plus utile ici. */
   private main(down: boolean): void {
     const acts = this.view?.groups.flatMap((g) => g.acts);
     const a = acts?.find((q) => q.id === this.picked) ?? acts?.find((q) => q.primary);
@@ -850,8 +868,11 @@ export class SnowMode {
     this.pressed = false;
   }
 
-  turnWheel(dy: number): void {
-    if (this.aiming && this.gun) this.turnTo('dir', this.host.aims()[this.gun.n] * DEG + Math.sign(dy) * 4);
+  /** Un cran de molette tourne le canon qu'on oriente (1 : vers la droite). Renvoie `true` s'il a servi. */
+  turnWheel(way: number): boolean {
+    if (!this.aiming || !this.gun) return false;
+    this.turnTo('dir', this.host.aims()[this.gun.n] * DEG + way * 4);
+    return true;
   }
 
   drag(dx: number, dy: number): void {
@@ -1340,18 +1361,18 @@ export class SnowMode {
     if (this.room) {
       const at = this.room.near();
       if (!at) return undefined;
-      if (at.kind === 'door') return { title: 'La porte', state: { text: 'dehors', cls: 'off' }, groups: [{ acts: [{ id: 'exit', label: 'Sortir', glyph: 'door', key: 'E', primary: true }] }] };
-      if (at.kind === 'pc') return { title: 'L’ordinateur', state: { text: 'allumé', cls: 'run' }, groups: [{ acts: [{ id: 'pc', label: 'S’asseoir et l’ouvrir', glyph: 'monitor', key: 'E', primary: true }] }] };
+      if (at.kind === 'door') return { title: 'La porte', state: { text: 'dehors', cls: 'off' }, groups: [{ acts: [{ id: 'exit', label: 'Sortir', glyph: 'door', key: mine.cap('act'), primary: true }] }] };
+      if (at.kind === 'pc') return { title: 'L’ordinateur', state: { text: 'allumé', cls: 'run' }, groups: [{ acts: [{ id: 'pc', label: 'S’asseoir et l’ouvrir', glyph: 'monitor', key: mine.cap('act'), primary: true }] }] };
       const m = at.machine!;
       if (m.fault) return this.repairView(m.fault, d.shift, busy);
-      return { title: nameOf({ machine: m }), state: machineState(m), text: d.net.auto ? 'L’automate la commande : il la remettra comme il faut.' : undefined, groups: [{ acts: [{ id: 'machine', label: m.on ? 'Arrêter' : 'Démarrer', glyph: 'power', key: 'E', primary: true, on: m.on }] }] };
+      return { title: nameOf({ machine: m }), state: machineState(m), text: d.net.auto ? 'L’automate la commande : il la remettra comme il faut.' : undefined, groups: [{ acts: [{ id: 'machine', label: m.on ? 'Arrêter' : 'Démarrer', glyph: 'power', key: mine.cap('act'), primary: true, on: m.on }] }] };
     }
     if (this.tow) {
       if (Math.abs(s.speed) > 1.5) return undefined;
       const g = d.net.guns[this.tow.n];
       const [x, y] = towed(s);
       const why = whyNotHere(this.w!, this.tow.n, x, y);
-      return { title: g.name, state: { text: 'sur remorque', cls: 'wait' }, text: why ? `Impossible de le poser ici : ${why}.` : `Il enneigera ${pisteNamed(pisteOf(this.w!, { ...this.w!.cannons[this.tow.n], x, y }, 0))}.`, groups: [{ acts: [{ id: 'tow', label: 'Poser le canon ici', glyph: 'arrow-down-to-line', key: 'T', primary: !why }] }] };
+      return { title: g.name, state: { text: 'sur remorque', cls: 'wait' }, text: why ? `Impossible de le poser ici : ${why}.` : `Il enneigera ${pisteNamed(pisteOf(this.w!, { ...this.w!.cannons[this.tow.n], x, y }, 0))}.`, groups: [{ acts: [{ id: 'tow', label: 'Poser le canon ici', glyph: 'arrow-down-to-line', key: mine.cap('tow'), primary: !why }] }] };
     }
     // Le plus proche l'emporte : le canon, ou la porte de la salle des machines.
     const door = this.doorHere(s);
@@ -1371,15 +1392,15 @@ export class SnowMode {
         groups: [
           {
             acts: [
-              { id: 'power', label: g.on ? 'Arrêter' : 'Allumer', glyph: 'power', key: 'E', primary: true, on: g.on },
-              { id: 'aim', label: 'Orienter', glyph: 'compass', key: 'O', on: this.aiming },
-              ...(this.gliding ? [] : [{ id: 'tow', label: 'Déplacer', glyph: 'cable' as IconName, key: 'T' }]),
+              { id: 'power', label: g.on ? 'Arrêter' : 'Allumer', glyph: 'power', key: mine.cap('act'), primary: true, on: g.on },
+              { id: 'aim', label: 'Orienter', glyph: 'compass', key: mine.cap('aim'), on: this.aiming },
+              ...(this.gliding ? [] : [{ id: 'tow', label: 'Déplacer', glyph: 'cable' as IconName, key: mine.cap('tow') }]),
             ],
           },
         ],
       };
     }
-    if (door) return { title: door.name, state: { text: 'ouverte', cls: 'run' }, text: door.which === 1 ? 'Cinq pompes, cinq compresseurs et l’ordinateur.' : 'Deux pompes, pour les canons du haut.', groups: [{ acts: [{ id: `enter:${door.which}`, label: 'Entrer', glyph: 'door', key: 'E', primary: true }] }] };
+    if (door) return { title: door.name, state: { text: 'ouverte', cls: 'run' }, text: door.which === 1 ? 'Cinq pompes, cinq compresseurs et l’ordinateur.' : 'Deux pompes, pour les canons du haut.', groups: [{ acts: [{ id: `enter:${door.which}`, label: 'Entrer', glyph: 'door', key: mine.cap('act'), primary: true }] }] };
     return undefined;
   }
 
@@ -1388,11 +1409,11 @@ export class SnowMode {
   }
 
   private repairView(f: Fault, shift: Shift, busy: SiteView['busy']): SiteView {
-    if (f.down) return { title: nameOf(f), state: { text: 'renversé', cls: 'fault' }, text: 'Une machine l’a couché. Relevez-le, puis réparez ce qui a cassé.', busy, groups: [{ acts: [{ id: 'raise', label: 'Relever le canon (rester appuyé)', glyph: 'arrow-big-up', key: 'E', primary: true, hold: true }] }] };
+    if (f.down) return { title: nameOf(f), state: { text: 'renversé', cls: 'fault' }, text: 'Une machine l’a couché. Relevez-le, puis réparez ce qui a cassé.', busy, groups: [{ acts: [{ id: 'raise', label: 'Relever le canon (rester appuyé)', glyph: 'arrow-big-up', key: mine.cap('act'), primary: true, hold: true }] }] };
     const state = { text: 'en panne', cls: 'fault' };
     if (shift.level === 'debutant') {
       const sign = Object.values(f.cause.signs)[0];
-      return { title: nameOf(f), state, text: `${f.cause.name}. ${sign}`, busy, groups: [{ acts: [{ id: 'fix', label: `${f.cause.fix} (rester appuyé)`, glyph: 'wrench', key: 'E', primary: true, hold: true }] }] };
+      return { title: nameOf(f), state, text: `${f.cause.name}. ${sign}`, busy, groups: [{ acts: [{ id: 'fix', label: `${f.cause.fix} (rester appuyé)`, glyph: 'wrench', key: mine.cap('act'), primary: true, hold: true }] }] };
     }
     const seen = this.seen.filter((q) => q.fault === f);
     const looks = CHECKS[f.cause.on].map((c, i) => ({ id: `look:${c.id}`, label: c.label, glyph: 'eye' as IconName, key: this.fixing ? undefined : String(i + 1), done: seen.some((q) => q.id === c.id) }));
@@ -1404,8 +1425,8 @@ export class SnowMode {
       seen: seen.map(({ text, bad }) => ({ text, bad })),
       busy,
       groups: this.fixing
-        ? [{ title: 'Que réparer ? Une erreur fait perdre du temps.', cls: 'fixes', acts: [...fixes, { id: 'list', label: 'Regarder encore', glyph: 'eye', key: 'F', on: true }] }]
-        : [{ title: 'Que regarder ?', cls: 'looks', acts: looks }, { acts: [{ id: 'list', label: 'Réparer…', glyph: 'hammer', key: 'F', primary: seen.some((q) => q.bad) }] }],
+        ? [{ title: 'Que réparer ? Une erreur fait perdre du temps.', cls: 'fixes', acts: [...fixes, { id: 'list', label: 'Regarder encore', glyph: 'eye', key: mine.cap('list'), on: true }] }]
+        : [{ title: 'Que regarder ?', cls: 'looks', acts: looks }, { acts: [{ id: 'list', label: 'Réparer…', glyph: 'hammer', key: mine.cap('list'), primary: seen.some((q) => q.bad) }] }],
     };
   }
 

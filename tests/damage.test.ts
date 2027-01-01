@@ -30,6 +30,7 @@ function domain(pistes: Piste[], fall: (y: number) => number = (y) => 2000 + y *
 
 const ground = (w: World, pack: SnowPack): GroomGround => ({
   height: (x, y) => heightAt(w, x, y) + pack.depth(x, y),
+  snow: (x, y) => pack.depth(x, y),
   surface: () => 'piste',
   inside: (x, y) => Math.abs(x) < 380 && Math.abs(y) < 380,
   relief: 1,
@@ -285,7 +286,7 @@ describe('damage : refaire un snowpark', () => {
     const near = nearestModule(park, box.x, box.y, 'box', 4)!;
     expect(near).toBe(box);
     park.modules = park.modules.filter((m) => m !== gone);
-    const kept = parseProject(JSON.stringify(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, { [park.name]: specsOf(frame, park) })));
+    const kept = parseProject(JSON.stringify(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, { snowparks: { [park.name]: specsOf(frame, park) } })));
     const edits = parseEdits(kept.snowparks);
     const fresh = made();
     const [again] = applyEdits(fresh, fresh.parks, edits, base(fresh));
@@ -304,7 +305,7 @@ describe('damage : refaire un snowpark', () => {
     // Rien d'enregistré, ou illisible : les snowparks d'origine.
     expect(applyEdits(fresh, fresh.parks, parseEdits('{'), base(fresh))).toEqual(fresh.parks);
     expect(parseEdits({ A: [{ type: 'kick', size: 'XXL', at: [0, 0], dir: 0 }, null, { type: 'box' }], B: 3 })).toEqual({ A: [] });
-    expect(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, {})).not.toHaveProperty('snowparks');
+    expect(makeProject('s', { features: [], deletedOsm: [] }, undefined, undefined, { snowparks: {} })).not.toHaveProperty('snowparks');
   });
 });
 

@@ -190,43 +190,67 @@ export class SnowPack {
   }
 
   /**
-   * Un coup de lame : la neige plus haute que `keep` (m) est prise dans la lame, les creux sont
-   * comblés jusqu'à `keep` tant qu'elle a de la neige. `most` : l'épaisseur qu'elle prend au plus en
-   * un coup (m). Renvoie ce qu'il y a dans la lame après (m³).
+   * Un coup de lame : la neige plus haute que `level` (m) est prise dans la lame, et les creux sont
+   * comblés jusque-là tant qu'elle a de la neige juste devant eux. `snow` : ce qu'il y a dans la lame,
+   * par bandes de gauche à droite (m³). `most` : l'épaisseur prise au plus en un coup (m) ; `kept` : la
+   * part du volume qui reste une fois la neige tassée.
    */
-  cut(p: Patch, keep: number, load: number, most = Infinity): number {
-    this.each(p, (i, j) => {
+  scrape(p: Patch, level: number, snow: number[], most = Infinity, kept = 1): void {
+    const n = snow.length;
+    this.each(p, (i, j, _a, b) => {
+      const c = Math.min(n - 1, Math.floor(((b + p.half) / (2 * p.half)) * n));
       const d = this.get(i, j);
-      if (d > keep) {
-        const off = Math.min(most, d - keep);
-        load += off * AREA;
+      if (d > level) {
+        const off = Math.min(most, d - level);
+        snow[c] += off * AREA * kept;
         this.set(i, j, d - off);
-      } else if (load > 0 && d < keep - 0.004) {
-        const add = Math.min(keep - d, load / AREA);
-        load -= add * AREA;
+      } else if (snow[c] > 0 && d < level - 0.004) {
+        const add = Math.min(level - d, snow[c] / AREA);
+        snow[c] -= add * AREA;
         this.set(i, j, d + add);
       }
     });
-    return Math.max(0, load);
+  }
+
+  /** Épaisseur moyenne de la neige plus haute que `level` dans un rectangle (m). */
+  over(p: Patch, level: number): number {
+    let [v, n] = [0, 0];
+    this.each(p, (i, j) => {
+      v += Math.max(0, this.get(i, j) - level);
+      n++;
+    });
+    return n ? v / n : 0;
   }
 
   /** Pose `volume` m³ répartis dans un rectangle, plus haut au milieu. */
   drop(p: Patch, volume: number): void {
-    if (volume <= 0) return;
     const [mid, long] = [(p.a0 + p.a1) / 2, (p.a1 - p.a0) / 2];
+    this.pour(p, volume, (a, b) => Math.max(0.05, 1 - ((a - mid) / (long || 1)) ** 2) * Math.max(0.05, 1 - (b / p.half) ** 2));
+  }
+
+  /** Pose `volume` m³ dans un rectangle, selon une forme (`a` en long, `b` en travers). La neige posée est brute. */
+  pour(p: Patch, volume: number, shape: (a: number, b: number) => number): void {
+    if (volume <= 0) return;
     const nodes: [number, number, number][] = [];
     let sum = 0;
     this.each(p, (i, j, a, b) => {
-      const k = Math.max(0.05, 1 - ((a - mid) / (long || 1)) ** 2) * Math.max(0.05, 1 - (b / p.half) ** 2);
+      const k = shape(a, b);
+      if (k <= 0) return;
       nodes.push([i, j, k]);
       sum += k;
     });
-    if (!nodes.length) return;
-    for (const [i, j, k] of nodes) this.set(i, j, this.get(i, j) + ((volume / AREA) * k) / sum);
+    for (const [i, j, k] of nodes) {
+      const add = ((volume / AREA) * k) / sum;
+      this.set(i, j, this.get(i, j) + add);
+      if (add > 0.01) this.rough(i, j);
+    }
   }
 
-  /** La neige trop raide s'éboule : elle descend vers le nœud voisin plus bas, sans rien perdre. */
-  settle(p: Patch, times = 1): void {
+  /**
+   * La neige trop raide s'éboule : elle descend vers le nœud voisin plus bas, sans rien perdre.
+   * `shut` : là où elle ne peut pas entrer (sous la machine).
+   */
+  settle(p: Patch, times = 1, shut?: (x: number, y: number) => boolean): void {
     const most = REPOSE * CELL;
     for (let n = 0; n < times; n++)
       this.each(p, (i, j) => {
@@ -238,6 +262,7 @@ export class SnowPack {
           const over = Math.abs(a - b) - most;
           if (over <= 0.002) continue;
           const move = over * 0.38 * Math.sign(a - b);
+          if (shut && (move > 0 ? shut((i + di) * CELL, (j + dj) * CELL) : shut(i * CELL, j * CELL))) continue;
           this.set(i, j, a - move);
           this.set(i + di, j + dj, b + move);
           this.rough(i, j);
@@ -258,8 +283,26 @@ export class SnowPack {
     this.each(p, (i, j) => this.stamp(i, j, RAW, 0, 0));
   }
 
-  /** Les chenilles tassent la neige et y laissent leurs barrettes ; `odo` : chemin parcouru (m). */
+  /** Échange de la neige entre voisins, `times` fois : les bosses se fondent dans les creux, sans rien perdre. */
+  private smooth(p: Patch, share: number, times: number): void {
+    for (let n = 0; n < times; n++)
+      this.each(p, (i, j) => {
+        for (const [di, dj] of [
+          [1, 0],
+          [0, 1],
+        ]) {
+          const [a, b] = [this.get(i, j), this.get(i + di, j + dj)];
+          if (Math.abs(a - b) < 0.004) continue;
+          const move = (a - b) * share;
+          this.set(i, j, a - move);
+          this.set(i + di, j + dj, b + move);
+        }
+      });
+  }
+
+  /** Les chenilles écrasent les bosses, tassent la neige et y laissent leurs barrettes ; `odo` : chemin parcouru (m). */
   press(p: Patch, odo: number): void {
+    this.smooth(p, 0.16, 1);
     this.each(p, (i, j, a, b) => this.stamp(i, j, TRACKED, b, odo + a));
   }
 
@@ -269,20 +312,7 @@ export class SnowPack {
    * rainures, quand les flaps élargissent le passage et effacent son cordon.
    */
   till(p: Patch, odo: number, squeeze = 1): [low: number, high: number] {
-    // On échange de la neige entre voisins : les bosses se fondent dans les creux.
-    for (let n = 0; n < 2; n++)
-      this.each(p, (i, j) => {
-        for (const [di, dj] of [
-          [1, 0],
-          [0, 1],
-        ]) {
-          const [a, b] = [this.get(i, j), this.get(i + di, j + dj)];
-          if (Math.abs(a - b) < 0.004) continue;
-          const move = (a - b) * 0.22;
-          this.set(i, j, a - move);
-          this.set(i + di, j + dj, b + move);
-        }
-      });
+    this.smooth(p, 0.22, 2);
     let [low, high] = [Infinity, -Infinity];
     this.each(p, (i, j, a, b) => {
       const d = this.get(i, j);

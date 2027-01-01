@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BLADE, MACHINE, PANEL, reachOf, type Groomer } from './groomer';
+import { BLADE, MACHINE, PANEL, type Groomer } from './groomer';
 import { painted } from './liftModels';
 import { MachineLights } from './night';
 import { bar, both, box, curved, decal, glow, hose, merged, sheet, side, wheel, type FY, type Geo } from './parts';
@@ -436,32 +436,6 @@ function shaft(): Geo[] {
 /** Une lampe ronde tournée vers l'avant ou l'arrière. */
 const lamp = (x: number, y: number, f: number, r: number, back = false) => new THREE.CircleGeometry(r, 14).rotateY(back ? 0 : Math.PI).translate(x, y, -f);
 
-/** Le tas de neige devant la lame : une langue plus épaisse au milieu, à l'échelle 1 pour une lame pleine. */
-function heap(): Geo {
-  const pos: number[] = [];
-  const idx: number[] = [];
-  const [N, M] = [36, 14];
-  for (let i = 0; i <= N; i++)
-    for (let j = 0; j <= M; j++) {
-      const u = -1 + (2 * i) / N;
-      const t = j / M;
-      const wide = Math.max(0, 1 - Math.abs(u) ** 3) ** 0.6;
-      const lump = 1 + 0.05 * Math.sin(u * 9 + t * 4) + 0.05 * Math.sin(u * 17 - t * 9);
-      const ahead = Math.abs(u) > 0.63 ? ((Math.abs(u) - 0.63) / 0.37) * 0.42 : 0;
-      pos.push(u * 2.28, Math.max(-0.05, 0.92 * wide * (1 - t) ** 1.25 * lump), -(0.24 + ahead * (1 - t) + t * 1.75 * wide));
-      if (i < N && j < M) {
-        const a = i * (M + 1) + j;
-        const b = a + M + 1;
-        idx.push(a, b, a + 1, b, b + 1, a + 1);
-      }
-    }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
 // ---------- La machine entière ----------
 
 /** Un groupe tenu par une charnière (f, y) : on le tourne autour d'elle. */
@@ -488,7 +462,6 @@ export class GroomerModel {
   private shaft: THREE.Mesh;
   private flaps: THREE.Mesh[] = [];
   private turret = new THREE.Group();
-  private heap: THREE.Mesh;
   private cleats: THREE.InstancedMesh;
   private rollers: THREE.InstancedMesh;
   private sprockets: THREE.InstancedMesh;
@@ -545,7 +518,7 @@ export class GroomerModel {
     this.turret.position.set(0, TURRET[1], -TURRET[0]);
     this.root.add(this.turret);
 
-    // La lame et son tas de neige.
+    // La lame (la neige qu'elle pousse est dessinée à part : bladeSnow.ts).
     this.blade.rotation.order = 'YXZ';
     this.blade.add(merged(blade(), dull));
     for (const s of [-1, 1]) {
@@ -554,9 +527,6 @@ export class GroomerModel {
       this.ears.push(e);
       this.blade.add(e);
     }
-    this.heap = new THREE.Mesh(heap(), new THREE.MeshLambertMaterial({ color: '#f2f6fd', side: THREE.DoubleSide }));
-    this.heap.castShadow = this.heap.receiveShadow = true;
-    this.blade.add(this.heap);
     this.arms = hinged([merged(arms(), dull)], ARMS.f, ARMS.y);
     this.root.add(this.blade, this.arms);
 
@@ -569,6 +539,7 @@ export class GroomerModel {
       this.flaps.push(f);
     }
     this.tillerArm = hinged([merged(tiller(), dull), this.shaft, ...this.flaps], -2.35, 0.8);
+    this.tillerArm.rotation.order = 'YXZ';
     this.root.add(this.tillerArm);
 
     // Les projecteurs et les gyrophares.
@@ -643,23 +614,22 @@ export class GroomerModel {
     });
     this.cleats.instanceMatrix.needsUpdate = this.rollers.instanceMatrix.needsUpdate = this.sprockets.instanceMatrix.needsUpdate = true;
 
-    // La lame : posée à sa hauteur, un peu relevée du nez quand elle est haute.
-    const up = Math.min(1, s.blade / BLADE.up);
-    this.blade.position.set(0, Math.max(0.02, s.blade), -(MACHINE.blade.at - 0.32));
-    // Penchée vers l'avant par le gavage, tournée par l'orientation ; les oreilles sur leur axe.
-    this.blade.rotation.set(up * 0.12 - s.now.bite * 0.24, -s.now.angle, 0);
+    // La lame : là où les vérins la tiennent, un peu relevée du nez quand elle est haute.
+    const up = Math.max(0, Math.min(1, s.blade / BLADE.up));
+    this.blade.position.set(0, s.blade + 0.02, -(MACHINE.blade.at - 0.32));
+    // Penchée vers l'avant par le gavage, tournée par l'orientation, à plat sur la piste ; les oreilles sur leur axe.
+    this.blade.rotation.set((s.working ? 0 : up * 0.12) - s.now.bite * 0.24 - (s.working ? s.pitch * 0.8 : 0), -s.now.angle, s.lean);
     this.ears[0].rotation.y = -s.now.left * PANEL.fold;
     this.ears[1].rotation.y = s.now.right * PANEL.fold;
     this.arms.rotation.x = Math.atan2(this.blade.position.y + 0.42 - ARMS.y, ARMS.long);
-    const full = Math.cbrt(Math.min(1, s.load / MACHINE.blade.holds));
-    this.heap.visible = s.load > 0.15;
-    // Le tas s'élargit avec les oreilles, et glisse du côté où la neige file.
-    const [l, r] = [reachOf(s.now.left), reachOf(s.now.right)];
-    this.heap.scale.set(((0.55 + full * 0.45) * (l + r)) / 4.6, full, 0.35 + full * 0.65);
-    this.heap.position.x = (r - l) / 2 + Math.sin(s.now.angle) * 1.1 * (1.2 - full * 0.6);
 
-    // La fraise descend au sol, ou se relève.
-    this.tillerArm.rotation.x += ((s.tilling || (s.tiller && Math.abs(s.speed) < 0.2) ? 0 : -0.26) - this.tillerArm.rotation.x) * Math.min(1, dt * 4);
+    // La fraise : posée sur la neige derrière la machine, ou relevée au-dessus ; libre, elle pivote sur son attache.
+    const arm = MACHINE.hitch.arm;
+    const low = s.tilling || (s.tiller && Math.abs(s.speed) < 0.2);
+    const tilt = -Math.atan2(low ? s.rear : Math.max(0.42, s.rear + 0.3), arm);
+    this.tillerArm.rotation.x += (tilt - this.tillerArm.rotation.x) * Math.min(1, dt * (low ? 9 : 4));
+    this.tillerArm.rotation.y = -s.swing;
+    this.tillerArm.rotation.z += ((low ? s.cant : 0) - this.tillerArm.rotation.z) * Math.min(1, dt * 9);
     if (s.tilling) this.shaft.rotation.x -= dt * 22;
     // Les flaps : à plat au travail, dressés contre la fraise une fois repliés.
     this.flaps.forEach((f, i) => (f.rotation.z = (i ? 1 : -1) * 1.72 * (1 - s.flap[i] * s.flap[i] * (3 - 2 * s.flap[i]))));

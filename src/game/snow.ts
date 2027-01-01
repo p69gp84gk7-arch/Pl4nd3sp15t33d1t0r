@@ -242,7 +242,7 @@ export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World,
             way = mix(way, vec2(-fall.y, fall.x), far);
             #ifdef WORK_LAYER
               // Entre deux passages, la place en travers saute d'un bord à l'autre : pas de rainures là.
-              clean = 1.0 - smoothstep(1.3, 2.2, length(lay));
+              clean = smoothstep(0.55, 0.8, length(lay)) * (1.0 - smoothstep(1.3, 2.2, length(lay)));
               way = lay / max(length(lay), 1e-4);
             #endif
             clean *= fresh;
@@ -257,7 +257,7 @@ export function snowMaterial(map: THREE.Texture, edges: THREE.Texture, w: World,
             cordon = 1.0 - smoothstep(0.02, 0.05 + blur, abs(fract(lane + 0.5) - 0.5));
             #ifdef WORK_LAYER
               // Le bord d'un passage : un petit cordon ; et chaque passage couche la neige à sa façon.
-              cordon = smoothstep(2.5, 2.72, abs(across)) * step(length(lay), 4.0);
+              cordon = smoothstep(2.5, 2.72, abs(across)) * clean;
               side = 0.5;
               seen = (1.0 - smoothstep(60.0, 170.0, dist)) * fresh;
             #endif

@@ -5,7 +5,7 @@ import { layPile, SnowPack, SPREAD, type GroomMap, type Pile } from '../src/game
 import { BACKWARD, FORWARD, placeOf, speedAt } from '../src/game/throttle';
 
 /** Une piste qui descend vers le nord (`slope` : m par m), et sa neige à travailler. */
-const hill = (slope: number, pack = new SnowPack()): GroomGround => ({ height: (x, y) => y * -slope + pack.depth(x, y), surface: () => 'piste', inside: () => true, relief: 1 });
+const hill = (slope: number, pack = new SnowPack()): GroomGround => ({ height: (x, y) => y * -slope + pack.depth(x, y), snow: (x, y) => pack.depth(x, y), surface: () => 'piste', inside: () => true, relief: 1 });
 const map = { paint() {}, open() {} } as unknown as GroomMap;
 
 /** Conduit au curseur pendant `seconds`. */

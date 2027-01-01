@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { planLabels } from '../src/game/plan';
 import { onModule, type Kick } from '../src/game/park';
 import { downhill } from '../src/game/physics';
-import { clampView, freeHeading, freePlace, pistesBox, spotAt, toGround, toScreen, wholeScale, zoomAt, type MapView } from '../src/game/startMap';
+import { clampView, pistesBox, toGround, toScreen, wholeScale, zoomAt, type MapView } from '../src/game/bigMap';
+import { freeHeading, freePlace, spotAt } from '../src/game/startMap';
 import { emptyWorld, Frame, FOREST, groundOf, inRing, paintWorld, setRelief, worldBbox, type GameSource, type World } from '../src/game/world';
 
 const frame = new Frame(0.56, 42.77);
