@@ -450,7 +450,10 @@ export class GroomMode {
         const pile = this.night!.piles.some((p) => Math.hypot(p.x - x, p.y - y) < p.long + 6);
         const cost = r + Math.max(0, steep - 0.2) * 200 + (w.surf[i] === PISTE ? 0 : 25) + (pile ? 30 : 0);
         if (cost >= least || this.touching({ x, y, heading }, 0.8)) continue;
-        [best, least] = [[x, y, heading], cost];
+        // De la place devant : on ne part pas le nez contre la gare.
+        const ahead = [5, 10, 15, 20, 25].findIndex((d) => this.touching({ x: x + Math.sin(heading) * d, y: y + Math.cos(heading) * d, heading }, 0.4));
+        const all = cost + (ahead < 0 ? 0 : (5 - ahead) * 6);
+        if (all < least) [best, least] = [[x, y, heading], all];
       }
     return best ?? [at.x, at.y, at.heading ?? fall(at.x, at.y)];
   }
@@ -1259,7 +1262,7 @@ export class GroomMode {
     const part = i >= 0 && w.piste[i] ? n.map.part(w.piste[i]) : 0;
     const steep = Math.round(Math.hypot(s.slope, s.tilt) * 100);
     return {
-      speed: num(Math.abs(s.speed) * 3.6),
+      speed: num(Math.abs(s.speed) * 3.6, Math.abs(s.speed) * 3.6 < 9.95 ? 1 : 0),
       alt: `${Math.round(trueAltitude(w, s.z))} m · pente ${steep} %`,
       dot: park ? pisteColor('fun:snowpark') : p ? pisteColor(p.kind) : '',
       where: park ? park.name : p ? `${p.name || pisteLabel(p.kind)} · ${num(part * 100)} % damée` : i >= 0 && w.surf[i] === FOREST ? 'Forêt' : 'Hors-piste',

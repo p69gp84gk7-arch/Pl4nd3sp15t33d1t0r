@@ -327,15 +327,21 @@ export interface Round {
   charges: number;
   /** Le temps d'une bonne tournée, à pied (s). */
   par: number;
+  /** Au canon avalancheur : les flèches tombées à côté. */
+  lost: number;
+  gun: boolean;
 }
 
-export const startRound = (shots: Shot[], n: Night): Round => ({
+/** Au canon avalancheur, on ne marche pas d'un point à l'autre, mais il faut viser : une flèche de plus. */
+export const startRound = (shots: Shot[], n: Night, gun = false): Round => ({
   shots,
   state: shots.map(() => 'todo'),
   night: n,
   t: 0,
-  charges: shots.filter((s) => s.loaded).length + 1,
-  par: shots.reduce((t, s, i) => t + 55 + (i ? apart(s, shots[i - 1]) / 1.6 : 0), 0),
+  charges: shots.filter((s) => s.loaded).length + (gun ? 2 : 1),
+  par: shots.reduce((t, s, i) => t + (gun ? 65 : 55 + (i ? apart(s, shots[i - 1]) / 1.6 : 0)), 0),
+  lost: 0,
+  gun,
 });
 export const finished = (r: Round): boolean => r.state.every((s) => s === 'fired' || s === 'left');
 
@@ -344,6 +350,8 @@ export interface RoundNote {
   good: number;
   missed: number;
   wasted: number;
+  /** Flèches tombées à côté ; rien si l'on posait les charges à pied. */
+  lost?: number;
   all: number;
   t: number;
   stars: 0 | 1 | 2 | 3;
@@ -356,6 +364,7 @@ export function judgeRound(r: Round): RoundNote {
   const wasted = count((s, k) => !s.loaded && k === 'fired');
   const slow = r.t > r.par ? 1 : 0;
   // Une plaque oubliée au-dessus d'une piste, c'est le plus grave.
-  const stars = Math.max(0, 3 - missed * 2 - wasted - slow) as RoundNote['stars'];
-  return { good, missed, wasted, all: r.shots.length, t: r.t, stars };
+  const astray = r.lost > 1 ? 1 : 0;
+  const stars = Math.max(0, 3 - missed * 2 - wasted - slow - astray) as RoundNote['stars'];
+  return { good, missed, wasted, ...(r.gun ? { lost: r.lost } : {}), all: r.shots.length, t: r.t, stars };
 }

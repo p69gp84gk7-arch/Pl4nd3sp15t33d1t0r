@@ -6,11 +6,13 @@
  * Google Earth) en priorité, sinon une bande autour du tracé de la piste.
  */
 import type { Position } from 'geojson';
-import { bankRelief, type Bank } from './bank';
-import { axisOf, bendPiece, courseLine, pieces } from './course';
+import { bankRelief, toEdges, type Bank } from './bank';
+import type { Blaster } from './blaster';
+import { alongLine, axisOf, bendPiece, branchesOf, courseLine, footOn, lengthOf, pieces } from './course';
 import { courseOf, editSpots, flatOf, liftKey, NO_EDITS, touching, widening, type CourseEdit, type Flat, type MapEdits } from './mapEdit';
 import { ParkGround, type Park } from './park';
 import type { Ground, Surface } from './physics';
+import type { Shot } from './pida';
 import { crossAt, ovalDistance, ovalRing, reshape, type Point, type Ring } from './rings';
 
 export type Bbox = [number, number, number, number];
@@ -184,6 +186,12 @@ export interface World {
   /** Ancrages de treuil du plan et de la carte du jeu (m, repère local). Aucun et `guess` : le jeu les devine d'après le relief. */
   anchors: PlanAnchor[];
   guessAnchors: boolean;
+  /** Canons avalancheurs de la carte du jeu (voir `blastersOf`). Aucun et `guess` : le jeu en propose un. */
+  blasters: Blaster[];
+  guessBlasters: boolean;
+  /** Ce que le jeu a cherché sur ce relief, gardé jusqu'à ce que la carte change : les points de tir, et le canon proposé. */
+  shots?: Omit<Shot, 'cm' | 'loaded'>[];
+  likely?: Blaster[];
   /** Là où la neige est mise à plat : au bout de chaque remontée, et les plats de la carte du jeu. */
   flats: Flat[];
   /** Les dévers réglés sur la carte du jeu. */
@@ -227,6 +235,8 @@ export function emptyWorld(frame: Frame, bbox: Bbox, cell: number): World {
     cannons: [],
     anchors: [],
     guessAnchors: true,
+    blasters: [],
+    guessBlasters: true,
     flats: [],
     banks: [],
     redrawn: new Map(),
@@ -499,8 +509,9 @@ export function paintWorld(w: World, src: GameSource, edits: MapEdits = NO_EDITS
   w.pistes = src.pistes.map((p) => ({ name: p.name, kind: p.kind }));
   w.borders = [];
   w.parks = [];
-  w.banks = banksOf(w, src, edits);
+  w.banks = banksOf(w, src.pistes, edits);
   w.redrawn = new Map();
+  w.shots = w.likely = undefined;
   // Forêt : arbres mesurés par l'IGN, puis forêts dessinées sur le plan.
   if (w.canopy) for (let i = 0; i < w.canopy.length; i++) if (w.canopy[i] > TREE_MIN && trueAltitude(w, w.h[i]) < TREE_LINE) w.surf[i] = FOREST;
   for (const poly of src.forests) fillPolygon(w, poly.map(local), (i) => (w.surf[i] = FOREST));
@@ -570,6 +581,8 @@ export function paintWorld(w: World, src: GameSource, edits: MapEdits = NO_EDITS
   const spots = anchors.length ? edits.anchors.filter((a) => !a.guess) : edits.anchors;
   w.guessAnchors = !anchors.length && !spots.length;
   w.anchors = editSpots(frame, anchors, spots, ({ id, name = '' }, x, y) => ({ x, y, num: name.trim(), key: id })).filter((a) => inside([a.x, a.y]));
+  w.guessBlasters = !edits.blasters.length;
+  w.blasters = editSpots<Blaster>(frame, [], edits.blasters, ({ id, name = '' }, x, y) => ({ x, y, key: id, name: name.trim() })).filter((b) => inside([b.x, b.y]));
   w.fences = (src.fences ?? []).flatMap((f) => {
     const pts = local(f.line);
     return pts.length > 1 && pts.some(inside) ? [{ kind: f.kind, pts }] : [];
@@ -699,26 +712,77 @@ export function axisAt(rings: Ring[]): Ring {
   return axis;
 }
 
-/** Le milieu d'une piste là où l'on regarde : son tracé refait, sinon l'axe de ses contours. */
-function middleAt(w: Pick<World, 'frame'>, p: GamePiste, edits: MapEdits, x: number, y: number): Ring {
-  const parts = pisteParts(w, p, edits, true)!;
-  const part = parts.find((o) => o.now.some(([r]) => inRing(r, x, y))) ?? parts[0];
-  if (!part) return [];
-  return part.course ? courseLine(courseOf(w.frame, part.course)) : axisAt(part.plan);
+/** Une ligne au milieu de la neige, qu'on suit en descendant : l'axe d'un morceau de piste, ou une de ses branches. */
+export interface TiltLine {
+  line: Ring;
+  /** Le morceau de piste (voir `pisteParts`). */
+  part: number;
+  /** Le bout (0 ou 1) par où une branche rejoint la piste. */
+  join?: 0 | 1;
 }
 
-/** Les dévers de la carte du jeu, prêts à être posés sur le relief. */
-function banksOf(w: World, src: GameSource, edits: MapEdits): Bank[] {
-  if (!edits.tilts.length) return [];
-  return src.pistes.flatMap((p) => {
-    if (!edits.tilts.some((e) => e.name === p.name && e.kind === p.kind)) return [];
+/** Les branches d'un morceau de piste sont longues à trouver : on les garde tant que son tracé est le même. */
+const limbs = new WeakMap<object, Ring[]>();
+
+/**
+ * Les lignes d'une piste, d'un bord à l'autre de la neige : à elles toutes, elles la couvrent en entier.
+ * Son dévers se règle le long de ces lignes.
+ */
+export function tiltLines(w: World, p: GamePiste, edits: MapEdits, rings = pisteOutline(w, p, edits)): TiltLine[] {
+  const down = (line: Ring) => heightAt(w, ...line[0]) >= heightAt(w, ...line[line.length - 1]);
+  return pisteParts(w, p, edits, true)!.flatMap((o, part): TiltLine[] => {
+    const axis = o.course ? courseLine(courseOf(w.frame, o.course)) : axisAt(o.plan);
+    if (axis.length < 2) return [];
+    const key = o.course ?? o.plan;
+    let more = limbs.get(key);
+    if (!more) limbs.set(key, (more = o.now.flatMap((r) => branchesOf(r, axis))));
+    const main = toEdges(rings, axis);
+    return [
+      { line: down(main) ? main : [...main].reverse(), part },
+      ...more.map((limb): TiltLine => {
+        const line = toEdges(rings, limb, 1);
+        return down(line) ? { line, part, join: 1 } : { line: [...line].reverse(), part, join: 0 };
+      }),
+    ];
+  });
+}
+
+/** La ligne la plus proche d'un endroit, où il tombe dessus (m depuis son départ), et le côté droit à cet endroit. */
+export function nearestLine(lines: TiltLine[], x: number, y: number): { n: number; s: number; d: number; right: number } | undefined {
+  let best: { n: number; s: number; d: number } | undefined;
+  lines.forEach(({ line }, n) => {
+    const { s, d } = footOn(line, x, y);
+    if (!best || d < best.d - 0.01) best = { n, s, d };
+  });
+  return best && { ...best, right: alongLine(lines[best.n].line, best.s).dir + Math.PI / 2 };
+}
+
+/** Les dévers de la carte du jeu pour ces pistes, prêts à être posés sur le relief. */
+export function banksOf(w: World, pistes: GamePiste[], edits: MapEdits): Bank[] {
+  // Deux pistes peuvent passer au même endroit (une piste, et ses morceaux) : le dernier réglage l'emporte.
+  const last = new Map(pistes.map((p) => [p, edits.tilts.reduce((a, e, k) => (e.name === p.name && e.kind === p.kind ? k : a), -1)]));
+  const tilted = pistes.filter((p) => last.get(p)! >= 0).sort((a, b) => last.get(a)! - last.get(b)!);
+  return tilted.flatMap((p) => {
     const rings = pisteOutline(w, p, edits);
-    const list = touching(edits.tilts, p, () => true).filter(({ at }) => !!crossAt(rings, ...w.frame.toLocal(at[0], at[1])));
-    // D'abord toute la piste, puis les endroits réglés à part.
-    return [...list.filter((e) => e.reach === undefined), ...list.filter((e) => e.reach !== undefined)].map((e): Bank => {
-      const [x, y] = w.frame.toLocal(e.at[0], e.at[1]);
-      return { rings, line: middleAt(w, p, edits, x, y), x, y, dir: (e.dir * Math.PI) / 180, slope: e.tilt / 100, ...(e.reach === undefined ? {} : { reach: e.reach }) };
-    });
+    const list = touching(edits.tilts, p, () => true)
+      .map((e) => ({ e, at: w.frame.toLocal(e.at[0], e.at[1]) }))
+      .filter(({ at }) => !!crossAt(rings, ...at));
+    if (!list.length) return [];
+    const lines = tiltLines(w, p, edits, rings);
+    const seen = list.map(({ e, at }) => ({ e, at, on: nearestLine(lines, ...at), dir: (e.dir * Math.PI) / 180, slope: e.tilt / 100 }));
+    const whole = seen.filter(({ e }) => e.reach === undefined);
+    return [
+      // D'abord toute la piste, d'un bout à l'autre et dans ses branches ; puis les endroits réglés à part.
+      ...lines.flatMap(({ line, part, join }): Bank[] => {
+        // Une vieille retouche ne valait que pour son morceau de piste.
+        const b = whole.find(({ on }) => on && lines[on.n].part === part) ?? whole[whole.length - 1];
+        if (!b) return [];
+        const way = b.on && Math.cos(b.dir - b.on.right) < 0 ? -1 : 1;
+        const { x, y, dir } = alongLine(line, lengthOf(line) / 2);
+        return [{ rings, line, full: true, x, y, dir: dir + Math.PI / 2, slope: b.slope * way, ...(join === undefined ? {} : { join }) }];
+      }),
+      ...seen.flatMap(({ e, at: [x, y], on, dir, slope }): Bank[] => (e.reach === undefined ? [] : [{ rings, line: on ? lines[on.n].line : [], full: true, x, y, dir, slope, reach: e.reach }])),
+    ];
   });
 }
 

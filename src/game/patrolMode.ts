@@ -1,7 +1,8 @@
 /**
  * Le mode « Pisteur secouriste » : à skis, en snowboard ou en motoneige (fieldMode.ts), on répond aux
  * appels de secours (baliser, faire le bilan, conditionner la victime, l'évacuer en douceur), et le
- * matin, sur la crête, on déclenche les plaques qui menacent les pistes (PIDA).
+ * matin, on déclenche les plaques qui menacent les pistes (PIDA) : à la charge, sur la crête, ou de loin,
+ * au canon avalancheur (blasterDuty.ts).
  *
  * Ce fichier relie les règles (rescue.ts, pida.ts) aux commandes, au dessin et à l'écran ; l'onglet
  * Jeu (gameView.ts) lui prête sa scène, sa caméra et ses messages.
@@ -9,6 +10,9 @@
 import * as THREE from 'three';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
+import { blasterName, blastersOf, reachOf, shotsOf, type Blaster } from './blaster';
+import { BlasterDuty } from './blasterDuty';
+import type { BlasterModel } from './blasterModel';
 import { sweep, touching } from './bump';
 import { Footprints } from './effects';
 import type { Level } from './faults';
@@ -18,10 +22,10 @@ import { key, keyCap } from './keyCaps';
 import { PATROL_TAPS, type ActId } from './keys';
 import type { Label } from './labels';
 import type { CarrierType, LiftLine } from './lifts';
-import type { SkierLook } from './outfits';
+import { DEFAULT_LOOK, uniform, type SkierLook } from './outfits';
 import { Barquette, chargeModel, crossedSkis, disposeAll, Helicopter, looseSkis, Patient, PostRack, Powder, SlideMesh, Traineau } from './patrolModels';
 import { wrap } from './physics';
-import { findShots, finished, judgeRound, load, night, oneCrest, sheltered, Slide, startRound, type Night, type Round, type RoundNote } from './pida';
+import { finished, judgeRound, load, night, oneCrest, sheltered, Slide, startRound, type Night, type Round, type RoundNote } from './pida';
 import { assessed, bestWay, CARE_IDS, CARES, casualty, firstAid, HELI_TIME, HELI_WIND, jolt, judge, landingPad, LOOK_IDS, LOOKS, mateTime, missing, nextInjury, parTime, SLEDS, startRescue, WAY_IDS, WAYS, type Care, type Look, type Post, type Rescue, type RescueNote, type Way } from './rescue';
 import { meshHeight, pisteColor, pisteLabel } from './scene';
 import { compass, SitePanel, windFrom, type SiteAct, type SiteView } from './sitePanel';
@@ -33,6 +37,8 @@ import { landed, walk } from './walk';
 import { buildingAt, cellIndex, FOREST, heightAt, pisteAt, trueAltitude, type World } from './world';
 
 export type Mission = 'secours' | 'pida' | 'journee';
+/** Comment on fait le PIDA : la charge posée à pied, ou le canon avalancheur. */
+export type Means = 'charge' | 'canon';
 /** Secours dans une mission. */
 export const CALLS = 3;
 
@@ -52,10 +58,14 @@ export interface PatrolHost extends FieldHost {
   lift(): { type: CarrierType; x: number; y: number; z: number; heading: number } | undefined;
   /** Les remontées du domaine, du bas vers le haut. */
   lines(): readonly LiftLine[];
+  /** Le joueur a un snowboard plutôt que des skis. */
+  board(): boolean;
   /** Prend la motoneige, ou les skis (ou le snowboard). */
   take(glide: boolean): void;
   /** Assez de place ici pour qu'un client y soit tombé. */
   roomy(x: number, y: number): boolean;
+  /** Les canons avalancheurs, tels qu'ils sont dessinés. */
+  blasters(): readonly BlasterModel[];
   /** Un personnage de plus, à la taille du joueur. */
   person(look: SkierLook): SkierModel;
   /** Un secours est fini ; puis la mission. */
@@ -66,7 +76,7 @@ export interface PatrolHost extends FieldHost {
 const REACH = 9;
 const POST = 13;
 const DEG = 180 / Math.PI;
-const MATE: SkierLook = { board: false, cut: 'patrol', jacket: '#d62828', pants: '#22262c', helmet: '#f5f5f5', skis: '#f5f5f5', accent: '#fcbf49', head: 'helmet', eyes: 'goggles', skin: 1, pack: true };
+const MATE: SkierLook = uniform({ ...DEFAULT_LOOK, skis: '#f5f5f5' });
 const JACKETS = ['#1f8ac0', '#7b2cbf', '#2a9d8f', '#f08a24', '#e5658f', '#3b6e3a'];
 const PANTS = ['#2b2f38', '#39424d', '#5b4a3c', '#1d2a44'];
 const HELMETS = ['#f5f5f5', '#2b2b2b', '#fcbf49', '#4d9de0'];
@@ -147,8 +157,8 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   private round?: Round;
   private aimed = 0;
   private charge?: { n: number; mesh: THREE.Object3D; zone: 'none' | 'asked' | 'busy' | 'clear'; t: number };
-  private slides: { slide: Slide; mesh: SlideMesh; n: number; told: boolean }[] = [];
-  /** Au PIDA, on est à pied, les skis sur le dos : foulées faites, traces de pas, et ce que font les mains. */
+  private slides: { slide: Slide; mesh: SlideMesh; n: number; told: boolean; piste: string }[] = [];
+  /** À pied, les skis sur le dos (au PIDA, on les chausse pour aller d'un point à l'autre) : foulées faites, traces de pas, et ce que font les mains. */
   private afoot = false;
   private pace = 0;
   private prints = new Footprints();
@@ -156,6 +166,11 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   private turned = 0;
   /** Skis rechaussés en haut de la crête : il attend, sur ses carres, que le joueur parte. */
   private ready = false;
+  /** Au canon avalancheur : lequel, et ce qu'on y fait ; la zone demandée pour le point visé. */
+  private means: Means = 'charge';
+  private gun?: Blaster;
+  private duty?: BlasterDuty;
+  private request?: { n: number; zone: 'none' | 'asked' | 'busy' | 'clear'; t: number };
   /** On regarde la coulée descendre. */
   private filming = false;
   private gaze = new THREE.Vector3();
@@ -167,7 +182,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   private status = el('p', { class: 'nivo-status' });
   private goals = el('ul', { class: 'nivo-goals' });
   private rows: { li: HTMLElement; name: HTMLElement; bar: HTMLElement; part: HTMLElement }[] = [];
-  private site = new SitePanel((id, down) => this.act(id, down), () => undefined);
+  private site = new SitePanel((id, down) => this.act(id, down), (what, deg) => this.duty?.slide(what, deg));
 
   protected readonly taps = PATROL_TAPS;
   protected readonly always = ['KeyV', 'KeyT', 'KeyX'];
@@ -175,7 +190,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     next: () => this.nextJob(),
     tow: () => this.toggleHitch(),
     list: () => this.turnPage(),
-    swap: () => this.host.swap(),
+    swap: () => this.change(),
   };
 
   constructor(host: PatrolHost) {
@@ -193,7 +208,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     this.tools = {
       next: tool('next', 'siren', 'À faire', () => this.nextJob()),
       tow: tool('tow', 'sled', 'Matériel', () => this.toggleHitch(), 'Prendre ou poser la barquette, le traîneau'),
-      ride: tool('swap', 'swap', 'Changer', () => this.host.swap(), 'Motoneige, skis ou snowboard'),
+      ride: tool('swap', 'swap', 'Changer', () => this.change(), 'Motoneige, skis ou snowboard'),
     };
     this.tools.ride.b.querySelector('span')!.replaceWith(this.rideLabel);
     this.root.append(this.labels.root, el('div', { class: 'nivo-top' }, this.guide, this.goals, this.status), this.hint, el('div', { class: 'groom-low' }, this.site.root, this.bar), this.pads);
@@ -211,15 +226,21 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     // Les pentes ont changé : une tournée en cours repart avec les nouvelles.
     this.shots = undefined;
     this.clearSlides();
+    this.gun = this.gun && (blastersOf(w).find((b) => b.key === this.gun!.key) ?? blastersOf(w)[0]);
     if (this.round) this.startPida();
     this.makeDecor();
-    if (this.active && this.s && !(this.gliding && this.host.skier())) this.put(this.s.x, this.s.y, this.s.heading);
+    if (this.active && this.s && !(this.skiing && this.host.skier())) this.put(this.s.x, this.s.y, this.s.heading);
   }
 
-  private shots?: ReturnType<typeof findShots>;
+  private shots?: ReturnType<typeof shotsOf>;
   /** Les points de tir d'une crête, à faire à pied : cherchés une fois, à la première mission. */
-  get targets(): ReturnType<typeof findShots> {
-    return (this.shots ??= this.w ? oneCrest(this.w, findShots(this.w, 10)) : []);
+  get targets(): ReturnType<typeof shotsOf> {
+    return (this.shots ??= this.w ? oneCrest(this.w, shotsOf(this.w)) : []);
+  }
+  /** Les canons avalancheurs, et ce que chacun atteint. */
+  get guns(): { gun: Blaster; reach: number }[] {
+    const { w } = this;
+    return w ? blastersOf(w).map((gun) => ({ gun, reach: reachOf(w, gun).length })) : [];
   }
   get stations(): readonly Post[] {
     return this.posts;
@@ -243,14 +264,23 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   }
 
   /** Prépare une nouvelle mission ; `enter` la commence. */
-  plan(mission: Mission): void {
+  plan(mission: Mission, means: Means = 'charge', gun?: Blaster): void {
     this.mission = mission;
+    this.means = gun ? means : 'charge';
+    this.gun = gun;
     this.fresh = true;
   }
   private fresh = true;
 
-  /** D'où part la mission : la crête du premier tir, ou le poste. */
-  startOf(mission: Mission): Start | undefined {
+  /** D'où part la mission : le canon avalancheur, la crête du premier tir, ou le poste. */
+  startOf(mission: Mission, gun?: Blaster): Start | undefined {
+    if (mission !== 'secours' && gun) {
+      const to = reachOf(this.w!, gun);
+      if (!to.length) return undefined;
+      const s = to[Math.floor(to.length / 2)];
+      const h = Math.atan2(s.x - gun.x, s.y - gun.y);
+      return { x: gun.x - Math.sin(h) * 4.2, y: gun.y - Math.cos(h) * 4.2, heading: h, label: 'le canon avalancheur' };
+    }
     if (mission !== 'secours') {
       const [s] = this.targets;
       if (!s) return undefined;
@@ -344,14 +374,43 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   }
 
   private startPida(): void {
-    this.round = this.targets.length ? startRound(load(this.targets, this.night), this.night) : undefined;
+    const { gun } = this;
+    const targets = this.means === 'canon' && gun ? reachOf(this.w!, gun) : this.targets;
+    this.endDuty();
+    this.round = targets.length ? startRound(load(targets, this.night), this.night, !!gun) : undefined;
     this.aimed = 0;
     this.dropCharge();
+    if (this.round && gun) {
+      const { host } = this;
+      const at = blastersOf(this.w!).indexOf(gun);
+      this.duty = new BlasterDuty(
+        { camera: host.camera, ground: (x, y) => this.ground.height(x, y), powder: () => this.powderCloud!, toast: (m, big) => host.toast(m, big), landed: (n, _at, miss) => this.landed(n, miss) },
+        this.w!, gun, host.blasters()[at], this.round.shots, this.level, this.wind,
+      );
+      this.decor.add(this.duty.decor);
+      this.root.prepend(this.duty.glasses);
+    }
     this.walkOn(!!this.round);
     if (!this.round) this.pause = 3;
   }
 
-  /** À pied au PIDA ; ensuite, on rechausse. */
+  private endDuty(): void {
+    this.duty?.dispose();
+    this.duty = undefined;
+    this.request = undefined;
+  }
+
+  /** Se mettre au canon, ou le quitter. */
+  private man(on: boolean): void {
+    const d = this.duty;
+    if (!d || d.manned === on) return;
+    d.manned = on;
+    d.spying = false;
+    this.look = { yaw: 0, lift: 0, held: false, rest: 0 };
+    this.namePads();
+  }
+
+  /** Au PIDA, on travaille à pied et l'on se déplace à skis ; ensuite, on rechausse. */
   private walkOn(on: boolean): void {
     this.afoot = on;
     this.ready = false;
@@ -362,6 +421,42 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   }
   get onFoot(): boolean {
     return this.active && this.afoot;
+  }
+  /** Il est au canon avalancheur. */
+  get aiming(): boolean {
+    return !!this.duty?.manned;
+  }
+  /** L'image est prise de ses yeux : on ne le dessine pas. */
+  get unseen(): boolean {
+    return !!this.duty?.spying;
+  }
+  /** Le PIDA est en cours : la motoneige reste en bas. */
+  get blasting(): boolean {
+    return this.active && !!this.round;
+  }
+
+  /** « Changer » : au PIDA, chausser ou déchausser sur place ; sinon, skis, snowboard ou motoneige. */
+  private change(): void {
+    if (this.round) this.boots();
+    else this.host.swap();
+  }
+
+  /** Chausse les skis, ou les remet sur le dos. */
+  private boots(): void {
+    const s = this.s;
+    if (!s || this.busy || this.filming) return;
+    if (this.host.skier()?.riding) return this.host.toast('Attendez d’être en haut de la remontée.');
+    if (s.air || Math.abs(s.speed) > 2.5) return this.host.toast('Arrêtez-vous d’abord.');
+    const on = this.afoot;
+    if (this.duty?.flying) return;
+    this.man(false);
+    this.gesture = 'stoop';
+    this.do(`On ${on ? 'chausse' : 'déchausse'}…`, 0.9, () => {
+      this.walkOn(!on);
+      this.gliding = true;
+      this.put(s.x, s.y, s.heading);
+      this.ready = on;
+    });
   }
 
   leave(): void {
@@ -374,6 +469,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     this.dropHitch();
     this.clearSlides();
     this.dropCharge();
+    this.endDuty();
     this.round = undefined;
     this.walkOn(false);
     this.pause = Infinity;
@@ -390,7 +486,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   // ---------- Ce que demande fieldMode ----------
 
   protected blocked(): string {
-    if (this.afoot) return 'Au PIDA, on va à pied, les skis sur le dos.';
+    if (this.round) return 'Au PIDA, on va à pied ou à skis : la motoneige reste en bas.';
     if (this.host.skier()?.riding) return 'Attendez d’être en haut de la remontée.';
     if (this.rescue?.stage === 'move') return this.rescue.way === 'skis' ? 'La victime vous suit à skis : restez avec elle.' : 'La victime est à bord : allez jusqu’au poste.';
     return this.hitch?.on ? `${this.hitch.kind === 'barquette' ? 'Posez d’abord la barquette' : 'Dételez d’abord le traîneau'}${this.host.touch() ? '' : ` (${key('tow')})`}.` : '';
@@ -402,6 +498,19 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     this.pace = 0;
     this.host.me().setSeated(false);
     this.host.me().reset();
+  }
+
+  override drag(dx: number, dy: number): void {
+    if (!this.duty?.manned) return super.drag(dx, dy);
+    if (!this.still && !this.filming) this.duty.drag(dx, dy);
+  }
+  override turnWheel(way: number): boolean {
+    if (!this.duty?.manned) return false;
+    this.duty.wheel(way);
+    return true;
+  }
+  protected override get pedalNames(): [string, string] {
+    return this.duty?.manned ? ['Lever', 'Baisser'] : super.pedalNames;
   }
 
   protected padActs(): [number, (down: boolean) => void][] {
@@ -459,7 +568,11 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     }
     this.watched = false;
     const f = this.slides[this.slides.length - 1];
-    if (!this.filming || !f) return false;
+    if (!this.filming || !f) {
+      if (!this.duty?.camera(this.aimed, snap, dt)) return false;
+      this.camHeading = this.duty.aim.dir;
+      return true;
+    }
     if (snap) this.camPos.copy(camera.position);
     // La caméra suit la coulée d'en haut, un peu en arrière.
     const { slide } = f;
@@ -469,6 +582,12 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     const out = Math.max(0, 62 - slide.front) * 0.7;
     const want = new THREE.Vector3(back.x - Math.sin(back.dir) * out, 0, -(back.y - Math.cos(back.dir) * out));
     want.y = this.ground.height(want.x, -want.z) + over;
+    if (this.duty) {
+      // Tirée de loin, on la voit venir d'en face.
+      const a = Math.atan2(this.duty.gun.x - front.x, this.duty.gun.y - front.y) + 0.45;
+      want.set(front.x + Math.sin(a) * 110, 0, -(front.y + Math.cos(a) * 110));
+      want.y = Math.max(this.ground.height(front.x, front.y) + 30, this.ground.height(want.x, -want.z) + 10);
+    }
     this.camPos.lerp(want, 1 - Math.exp(-dt * 1.7));
     this.camPos.y = Math.max(this.camPos.y, this.ground.height(this.camPos.x, -this.camPos.z) + 3);
     const look = new THREE.Vector3(front.x, this.ground.height(front.x, front.y), -front.y);
@@ -715,6 +834,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   }
 
   private turnPage(): void {
+    if (this.duty?.manned) return this.duty.flying ? undefined : this.man(false);
     const r = this.rescue;
     if (!r || r.stage !== 'care' || !r.signed || !this.view) return;
     this.page = this.page === 'looks' ? 'cares' : this.page === 'cares' ? 'ways' : this.level === 'pro' ? 'looks' : 'cares';
@@ -852,12 +972,33 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   }
 
   private fire(): void {
-    const c = this.charge!;
-    const r = this.round!;
-    const shot = r.shots[c.n];
+    const { n } = this.charge!;
     this.dropCharge();
-    r.charges--;
-    this.settleShot(c.n, 'fired');
+    this.round!.charges--;
+    this.blast(n);
+  }
+
+  /** La flèche du canon avalancheur est tombée. */
+  private landed(n: number, miss: string): void {
+    const r = this.round!;
+    if (!miss) return this.blast(n);
+    r.lost++;
+    this.host.toast(`À côté : ${miss}. ${r.charges ? `Encore ${r.charges} flèche${r.charges > 1 ? 's' : ''}.` : 'Plus de flèche : la tournée s’arrête là.'}`);
+    if (!r.charges) this.noMore();
+  }
+
+  /** Plus de flèche : ce qui reste est laissé. */
+  private noMore(): void {
+    const r = this.round!;
+    r.state.forEach((k, n) => (k === 'todo' || k === 'seen') && this.settleShot(n, 'left'));
+  }
+
+  /** La charge (ou la flèche) saute sur ce point : la plaque part, s'il y en a une. */
+  private blast(n: number): void {
+    const r = this.round!;
+    const shot = r.shots[n];
+    this.request = undefined;
+    this.settleShot(n, 'fired');
     const z = this.ground.height(shot.x, shot.y);
     this.host.spray.emit(90, shot.x, shot.y, z, Math.sin(shot.dir) * 3, Math.cos(shot.dir) * 3, 7);
     for (let i = 0; i < 16; i++) {
@@ -866,17 +1007,19 @@ export class PatrolMode extends FieldMode<PatrolHost> {
       this.powderCloud!.puff(shot.x, shot.y, z + 1, Math.sin(a) * v, Math.cos(a) * v, 2 + Math.random() * 9, 2 + Math.random() * 2, 2.6);
     }
     if (!shot.loaded) {
-      this.host.toast('Rien ne part : la neige tenait. Une charge pour rien.');
+      this.host.toast(`Rien ne part : la neige tenait. Une ${r.gun ? 'flèche' : 'charge'} pour rien.`);
+      if (r.gun && !r.charges) this.noMore();
       return;
     }
     const slide = new Slide(this.w!, shot.path, shot.cm, this.host.touch() ? 180 : 420);
     const mesh = new SlideMesh(slide, (x, y) => this.ground.height(x, y));
     this.decor.add(mesh.root);
-    this.slides.push({ slide, mesh, n: c.n, told: false });
+    this.slides.push({ slide, mesh, n, told: false, piste: r.shots[n].piste });
     this.filming = true;
     this.gaze.set(0, 0, 0);
     this.camPos.copy(this.host.camera.position);
     this.host.toast('Ça part !', true);
+    if (r.gun && !r.charges) this.noMore();
   }
 
   private slideOn(dt: number): void {
@@ -895,10 +1038,9 @@ export class PatrolMode extends FieldMode<PatrolHost> {
       } else if (!q.told) {
         q.told = true;
         this.filming = false;
-        const shot = this.round?.shots[q.n];
         const end = slide.path[slide.path.length - 1];
         const on = pisteAt(this.w!, end[0], end[1]);
-        this.host.toast(`Coulée de ${Math.round(slide.length / 10) * 10} m, arrêtée ${on ? `sur la piste ${on.name || 'sans nom'} : la dameuse passera` : `au-dessus de la piste ${shot?.piste ?? ''}`}. Pente sûre.`);
+        this.host.toast(`Coulée de ${Math.round(slide.length / 10) * 10} m, arrêtée ${on ? `sur la piste ${on.name || 'sans nom'} : la dameuse passera` : `au-dessus de la piste ${q.piste}`}. Pente sûre.`);
       }
       q.mesh.update();
     }
@@ -910,6 +1052,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   protected nextJob(): void {
     const r = this.round;
     if (r) {
+      if (this.duty?.flying || this.busy) return;
       const left = r.shots.map((_, n) => n).filter((n) => r.state[n] === 'todo' || r.state[n] === 'seen');
       if (left.length) this.aimed = left[(left.indexOf(this.aimed) + 1) % left.length];
       return;
@@ -926,6 +1069,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     const hold = { hold: true };
     const run: Record<string, () => void> = {
       tow: () => this.toggleHitch(),
+      boots: () => this.boots(),
       page: () => (this.page = arg as typeof this.page),
       sign: () =>
         r &&
@@ -976,6 +1120,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
       leave: () => {
         const shot = this.round!.shots[+arg];
         this.settleShot(+arg, 'left');
+        this.request = undefined;
         this.host.toast(this.level === 'debutant' && shot.loaded ? 'Une plaque reste en place au-dessus de la piste !' : 'Point laissé : vous jugez que la neige tient.');
       },
       place: () => {
@@ -992,12 +1137,31 @@ export class PatrolMode extends FieldMode<PatrolHost> {
         }, hold);
       },
       zone: () => {
-        const c = this.charge;
+        if (this.duty) this.request ??= { n: this.aimed, zone: 'none', t: 0 };
+        const c = this.charge ?? this.request;
         if (!c || c.zone !== 'none') return;
         Object.assign(c, { zone: 'asked', t: 2.5 + Math.random() * 2 });
-        this.host.toast('Radio : « Sommet, je demande la zone. »');
+        this.host.toast(`Radio : « ${this.duty ? 'Avalancheur' : 'Sommet'}, je demande la zone. »`);
       },
       fire: () => this.charge?.zone === 'clear' && this.fire(),
+      // Au canon avalancheur.
+      spy: () => {
+        const [n, d] = [+arg, this.duty!];
+        this.man(true);
+        d.spying = true;
+        this.do('On observe aux jumelles…', 2, () => {
+          d.spying = false;
+          this.round!.state[n] = 'seen';
+          d.rough(n);
+        }, { hold: true, quit: () => (d.spying = false) });
+      },
+      shoot: () => {
+        if (this.request?.zone !== 'clear' || !this.round!.charges || this.duty!.flying) return;
+        this.round!.charges--;
+        this.duty!.fire(this.aimed);
+      },
+      bar: () => this.duty!.press(+arg),
+      man: () => this.man(arg === 'on'),
     };
     run[what]?.();
   }
@@ -1027,11 +1191,17 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     this.do(say[way], 2.6, () => this.board(way));
   }
 
+  /** La charge est posée et l'on est trop près : on s'éloigne sans s'arrêter tout seul. */
+  private fleeing = false;
+  override get near(): boolean {
+    return !!this.view && !this.fleeing;
+  }
+
   /** Tant qu'on ne pousse pas : on reste sur place quand on travaille ; avec une victime, on retient sa vitesse, skis en travers, sans à-coup. */
   hold(before: { speed: number }, s: { speed: number; air: boolean }, dt: number): void {
     const r = this.rescue;
     if (s.air) return;
-    if (this.filming || this.busy || this.ready || (this.view && Math.abs(s.speed) < 1.5)) s.speed = 0;
+    if (this.filming || this.busy || this.ready || (this.near && Math.abs(s.speed) < 1.5)) s.speed = 0;
     else if (this.caring) s.speed = Math.max(0, s.speed - 6 * dt);
     if (r?.stage !== 'move') return;
     const calm = (WAYS[r.way!].limit - 5) / 3.6;
@@ -1049,7 +1219,14 @@ export class PatrolMode extends FieldMode<PatrolHost> {
       const inp = this.input(dt);
       const { still } = this;
       if (this.on('go') && still) this.stopBusy();
-      if (this.afoot) this.march(s, still ? { go: 0, turn: 0 } : inp, dt);
+      const { duty } = this;
+      if (duty?.manned) {
+        // Au canon : les mêmes commandes pointent le tube, et il tourne avec lui.
+        if (!still) duty.steer(inp.turn, inp.go, { turn: inp.dir, up: inp.tilt }, dt);
+        Object.assign(s, duty.stand, { speed: 0 });
+        s.z = this.ground.height(s.x, s.y);
+        if (this.request && this.request.n !== this.aimed) this.request = undefined;
+      } else if (this.afoot) this.march(s, still ? { go: 0, turn: 0 } : inp, dt);
       else if (!this.gliding) {
         const [go, turn] = still ? [0, 0] : [inp.go, inp.turn];
         const from = { x: s.x, y: s.y };
@@ -1061,6 +1238,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
       if (Math.abs(s.speed) > 0.8) this.ready = false;
       if (this.filming && (Math.abs(s.speed) > 1 || (!this.skiing && (inp.go || inp.turn)))) this.filming = false;
       this.work(dt);
+      duty?.update(dt, this.aimed, this.round?.state[this.aimed] === 'seen' && !this.filming);
       this.passTime(dt, s);
     }
     if (this.afoot) this.drawWalker(s, paused ? 0 : dt);
@@ -1109,7 +1287,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
         x: s.x, y: s.y, z: s.z, heading: s.heading, ground: height, speed: s.speed, steer: this.turned,
         toFall: wrap(Math.atan2(-gx, -gy) - s.heading), steep: Math.hypot(gx, gy), sink: surface(s.x, s.y) === 'piste' ? 0.01 : 0.07,
         turnG: 0, air: false, spin: 0, flip: 0, fakie: false, charge: 0, brake: false, push: false, fallen: 0,
-        walk: { at: ((this.pace % 1) + 1) % 1, busy: this.busy?.hold ? this.gesture : undefined },
+        walk: { at: ((this.pace % 1) + 1) % 1, busy: this.busy ? this.gesture : undefined },
       },
       dt,
     );
@@ -1126,7 +1304,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
       }
       if (r.stage === 'move') this.feel(r, s, dt);
     }
-    const c = this.charge;
+    const c = this.charge ?? this.request;
     if (c && (c.zone === 'asked' || c.zone === 'busy') && (c.t -= dt) <= 0) {
       if (c.zone === 'asked' && Math.random() < 0.28) {
         Object.assign(c, { zone: 'busy', t: 4 + Math.random() * 3 });
@@ -1138,17 +1316,21 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     }
     if (this.round) {
       this.round.t += dt;
-      if (finished(this.round) && this.slides.every((q) => q.slide.still)) {
+      if (finished(this.round) && !this.duty?.flying && this.slides.every((q) => q.slide.still)) {
         this.pidaNote = judgeRound(this.round);
         if (this.mission === 'pida') return this.end();
         this.round = undefined;
         this.pause = 7;
-        this.walkOn(false);
-        // Il a ses skis sur le dos : il les chausse, même si le joueur préfère la motoneige.
-        if (this.gliding) this.put(...this.freeSpot(s));
-        else this.mount(true);
-        this.ready = true;
-        this.host.toast('Domaine sécurisé : les pistes ouvrent, et vous rechaussez. Rejoignez un poste, la radio peut appeler.', true);
+        const { afoot } = this;
+        this.endDuty();
+        if (afoot) {
+          this.walkOn(false);
+          // Il a ses skis sur le dos : il les chausse, même si le joueur préfère la motoneige.
+          if (this.gliding) this.put(...this.freeSpot(s));
+          else this.mount(true);
+          this.ready = true;
+        }
+        this.host.toast(`Domaine sécurisé : les pistes ouvrent${afoot ? ', et vous rechaussez' : ''}. Rejoignez un poste, la radio peut appeler.`, true);
       }
     }
   }
@@ -1321,7 +1503,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     }
     const shot = this.shotView(s, w);
     if (shot) return { ...shot, ...(busy ? { busy } : {}) };
-    if (!slow || Math.abs(s.speed) > 1.5 || this.afoot) return undefined;
+    if (!slow || Math.abs(s.speed) > 1.5 || this.round) return undefined;
     const post = this.postHere();
     const h = this.hitch;
     const act = (label: string): SiteAct => ({ id: 'tow', label, glyph: 'sled', key: mine.cap('act'), primary: true });
@@ -1398,13 +1580,16 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   /** Un point de tir : observer, décider, poser, s'éloigner, demander la zone, tirer. */
   private shotView(s: Sled, w: World): SiteView | undefined {
     const r = this.round;
+    this.fleeing = false;
     if (!r || this.filming) return undefined;
+    if (this.duty) return this.gunView(s, this.duty);
     const c = this.charge;
     if (c) {
       const shot = r.shots[c.n];
       const d = Math.hypot(shot.x - s.x, shot.y - s.y);
       if (d > 220) return undefined;
       const risk = sheltered(w, shot, s.x, s.y);
+      this.fleeing = !!risk;
       const zone: SiteAct = { id: 'zone', label: c.zone === 'none' ? 'Demander la zone (radio)' : c.zone === 'clear' ? 'Zone vide' : 'La radio vérifie…', glyph: 'radio', done: c.zone === 'clear', primary: c.zone === 'none', key: c.zone === 'none' ? mine.cap('act') : undefined };
       const ok = c.zone === 'clear' && !risk;
       return {
@@ -1419,6 +1604,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     if (n < 0) return undefined;
     const shot = r.shots[n];
     const title = `Point ${n + 1} sur ${r.shots.length}`;
+    if (!this.afoot) return { title, state: { text: r.state[n] === 'todo' ? 'à observer' : 'à juger', cls: 'wait' }, text: 'On observe et l’on pose la charge à pied.', groups: [{ acts: [{ id: 'boots', label: this.host.board() ? 'Enlever le snowboard' : 'Déchausser', glyph: 'footprints', key: mine.cap('act'), primary: true }] }] };
     if (r.state[n] === 'todo') return { title, state: { text: 'à observer', cls: 'wait' }, text: `Au-dessus de la piste ${shot.piste}.`, groups: [{ acts: [{ id: `probe:${n}`, label: 'Observer et sonder (rester appuyé)', glyph: 'eye', key: mine.cap('act'), primary: true, hold: true }] }] };
     const pro = this.level === 'pro';
     const facts = `${shot.deg}°, vers ${toward(shot.dir)}. ${shot.cm} cm de neige soufflée.`;
@@ -1433,6 +1619,42 @@ export class PatrolMode extends FieldMode<PatrolHost> {
             { id: `leave:${n}`, label: 'Laisser : ça tient', glyph: 'check', key: pro ? '2' : shot.loaded ? '2' : mine.cap('act'), primary: !pro && !shot.loaded },
           ],
         },
+      ],
+    };
+  }
+
+  /** Au canon avalancheur : observer aux jumelles, pointer le tube, demander la zone, tirer. */
+  private gunView(s: Sled, d: BlasterDuty): SiteView | undefined {
+    const r = this.round!;
+    const n = this.aimed;
+    const shot = r.shots[n];
+    if (!shot || d.flying || finished(r) || (!d.manned && (!d.near(s) || Math.abs(s.speed) > 2.4))) return undefined;
+    const title = d.manned ? `Point ${n + 1} sur ${r.shots.length}` : blasterName(d.gun);
+    const act = mine.cap('act');
+    if (!this.afoot) return { title, state: { text: 'prêt', cls: 'run' }, text: 'On tire à pied, debout derrière le tube.', groups: [{ acts: [{ id: 'boots', label: this.host.board() ? 'Enlever le snowboard' : 'Déchausser', glyph: 'footprints', key: act, primary: true }] }] };
+    const quit: SiteAct[] = d.manned ? [{ id: 'man:off', label: 'Quitter le canon', glyph: 'footprints', key: mine.cap('list') }] : [];
+    if (r.state[n] === 'todo') return { title, state: { text: 'à observer', cls: 'wait' }, text: `Au-dessus de la piste ${shot.piste}.`, groups: [{ acts: [{ id: `spy:${n}`, label: 'Observer aux jumelles (rester appuyé)', glyph: 'binoculars', key: act, primary: true, hold: true }, ...quit] }] };
+    if (!d.manned) return { title, state: { text: 'prêt', cls: 'run' }, groups: [{ acts: [{ id: 'man:on', label: 'Reprendre le tir', glyph: 'crosshair', key: act, primary: true }] }] };
+    const pro = this.level === 'pro';
+    const facts = `${shot.deg}°, vers ${toward(shot.dir)}. ${shot.cm} cm de neige soufflée.`;
+    const zone = this.request?.zone ?? 'none';
+    const aim = pro || shot.loaded ? d.aimView(n) : undefined;
+    const ready = zone === 'clear';
+    const acts: SiteAct[] = [
+      ready
+        ? { id: 'shoot', label: 'Tirer', glyph: 'zap', key: pro || aim?.lands.good ? act : undefined, primary: pro || !!aim?.lands.good }
+        : { id: 'zone', label: zone === 'none' ? 'Demander la zone (radio)' : 'La radio vérifie…', glyph: 'radio', key: zone === 'none' && (pro || shot.loaded) ? act : zone === 'none' ? '1' : undefined, primary: zone === 'none' && (pro || shot.loaded) },
+      { id: `leave:${n}`, label: 'Laisser : ça tient', glyph: 'check', key: !pro && !shot.loaded ? act : '2', primary: !pro && !shot.loaded },
+      ...quit,
+    ];
+    return {
+      title,
+      state: pro ? { text: 'à vous de juger', cls: 'wait' } : shot.loaded ? { text: 'plaque', cls: 'fault' } : { text: 'ça tient', cls: 'run' },
+      text: pro || !shot.loaded ? `${facts}${pro ? '' : ' La neige tient : rien à tirer.'}` : 'Une plaque menace la piste.',
+      ...(aim ? { aim } : {}),
+      groups: [
+        ...(pro ? [{ title: `Pression : ${d.aim.bar} bars`, acts: [{ id: 'bar:-1', label: 'Moins', glyph: 'minus' as IconName, key: '3' }, { id: 'bar:1', label: 'Plus', glyph: 'plus' as IconName, key: '4' }] }] : []),
+        { acts },
       ],
     };
   }
@@ -1469,7 +1691,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
   /** Où aller : la victime, le poste, ou le point de tir ; s'il faut monter, la remontée d'abord. */
   private goal(): { x: number; y: number; name: string; text: string; cls: string } | undefined {
     const g = this.target();
-    return g && !this.round && this.rescue?.stage !== 'care' ? this.byLift(g) : g;
+    return g && !this.afoot && this.rescue?.stage !== 'care' ? this.byLift(g) : g;
   }
   private target(): { x: number; y: number; name: string; text: string; cls: string } | undefined {
     const s = this.s!;
@@ -1478,6 +1700,9 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     if (this.round) {
       const shot = this.round.shots[this.aimed];
       if (!shot || this.charge || this.filming) return undefined;
+      const d = this.duty;
+      if (d && !d.manned) return { x: d.gun.x, y: d.gun.y, name: blasterName(d.gun), text: `le PIDA se tire de là · ${away(d.gun.x, d.gun.y)}`, cls: 'tune' };
+      if (d) return { x: shot.x, y: shot.y, name: `Point ${this.aimed + 1} sur ${this.round.shots.length}`, text: `au-dessus de ${shot.piste} · ${away(shot.x, shot.y)}`, cls: 'tune' };
       return { x: shot.crest[0], y: shot.crest[1], name: `Point ${this.aimed + 1} sur ${this.round.shots.length}`, text: `au-dessus de ${shot.piste} · ${away(...shot.crest)}`, cls: 'tune' };
     }
     if (!r) return undefined;
@@ -1498,7 +1723,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     if (this.picked && !this.view?.groups.some((g) => g.acts.some((q) => q.id === this.picked))) this.picked = '';
     this.site.show(this.view, this.picked);
     const r = this.rescue;
-    this.root.classList.toggle('at-fault', r?.stage === 'care' && !!this.view);
+    this.root.classList.toggle('at-fault', (r?.stage === 'care' || !!this.duty?.manned) && !!this.view);
     this.root.classList.toggle('gliding', this.skiing);
     const { next, tow, ride } = this.tools;
     const left = this.round ? this.round.state.filter((k) => k === 'todo' || k === 'seen').length : 0;
@@ -1509,13 +1734,13 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     tow.b.classList.toggle('on', !!h?.on);
     tow.b.classList.toggle('dim', !h && !this.postHere());
     tow.b.hidden = !!this.round;
-    set(this.rideLabel, this.host.rideName());
-    set(ride.sub, 'changer');
-    ride.b.hidden = this.afoot || r?.stage === 'move' || !!h?.on;
+    set(this.rideLabel, this.round ? (this.afoot ? 'Chausser' : 'Déchausser') : this.host.rideName());
+    set(ride.sub, this.round ? (this.host.board() ? 'le snowboard' : 'les skis') : 'changer');
+    ride.b.hidden = r?.stage === 'move' || !!h?.on || !!this.duty?.manned;
     const g = this.goal();
     this.point(g, g?.name, g?.text, g?.cls);
     this.drawGoals(r);
-    set(this.status, this.round ? `Cette nuit : ${this.night.snow} cm, vent ${num(this.night.wind * 3.6)} km/h ${windFrom(this.night.from)}` : `Vent ${num(this.wind.speed * 3.6)} km/h ${windFrom(this.wind.from)}`);
+    set(this.status, this.round ? `Cette nuit : ${this.night.snow} cm, vent ${num(this.night.wind * 3.6)} km/h ${windFrom(this.night.from)}${this.duty ? `. En ce moment : vent ${num(this.wind.speed * 3.6)} km/h ${windFrom(this.wind.from)}` : ''}` : `Vent ${num(this.wind.speed * 3.6)} km/h ${windFrom(this.wind.from)}`);
     const say = this.advice(s, w);
     set(this.hint, say);
     if (this.hint.hidden === !!say) this.hint.hidden = !say;
@@ -1526,7 +1751,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     if (this.round) {
       const all = this.round.shots.length;
       const did = this.round.state.filter((k) => k === 'fired' || k === 'left').length;
-      rows.push({ name: 'Points vus', part: `${did} sur ${all}`, k: did / all }, { name: 'Charges', part: String(this.round.charges - (this.charge ? 1 : 0)), k: (this.round.charges - (this.charge ? 1 : 0)) / Math.max(1, this.round.shots.filter((s) => s.loaded).length + 1) });
+      rows.push({ name: 'Points faits', part: `${did} sur ${all}`, k: did / all }, { name: this.round.gun ? 'Flèches' : 'Charges', part: String(this.round.charges - (this.charge ? 1 : 0)), k: (this.round.charges - (this.charge ? 1 : 0)) / Math.max(1, this.round.shots.filter((s) => s.loaded).length + (this.round.gun ? 2 : 1)) });
     } else if (this.pause < Infinity || r) {
       rows.push({ name: 'Secours', part: `${this.done.length + (r ? 1 : 0)} sur ${CALLS}`, k: this.done.length / CALLS });
       if (r?.stage === 'call') rows.push({ name: 'Arriver avant', part: clock(Math.max(0, r.par - r.t)), k: Math.max(0, 1 - r.t / r.par), bad: r.t > r.par });
@@ -1553,13 +1778,16 @@ export class PatrolMode extends FieldMode<PatrolHost> {
 
   private advice(s: Sled, w: World): string {
     if (this.view) return '';
+    if (this.busy) return this.busy.label;
     if (this.filming) return 'Avancez pour reprendre la main.';
     if (this.ready) return `${this.host.rideName()} aux pieds : avancez pour descendre.`;
     const r = this.rescue;
     const fast = Math.abs(s.speed) * 3.6;
     if (this.round) {
-      if (!this.round.shots[this.aimed] || this.charge) return '';
-      return Math.abs(s.speed) < 0.3 ? 'À pied, suivez la flèche le long de la crête.' : '';
+      if (!this.round.shots[this.aimed] || this.charge || this.duty?.manned) return '';
+      if (Math.abs(s.speed) >= 0.3) return '';
+      const how = this.host.touch() || !mine.cap('swap') ? '' : ` (${key('swap')})`;
+      return this.afoot ? `Suivez la flèche, à pied ou à skis${how}.` : this.via?.line ? 'Le point est plus haut : descendez jusqu’à la remontée.' : `Suivez la flèche. Si ça monte, déchaussez${how}.`;
     }
     if (!r) return this.pause < Infinity ? 'À l’écoute de la radio…' : '';
     if (r.stage === 'move') return fast > WAYS[r.way!].limit ? `Trop vite : ${WAYS[r.way!].limit} km/h au plus.` : this.via?.line && Math.abs(s.speed) < 1 && !this.host.skier()?.riding ? 'Le poste est plus haut : descendez jusqu’à la remontée.' : '';
@@ -1583,9 +1811,10 @@ export class PatrolMode extends FieldMode<PatrolHost> {
     }
     this.round?.shots.forEach((q, n) => {
       const k = this.round!.state[n];
-      const d = far(...q.crest);
+      const gun = !!this.duty?.manned;
+      const d = gun ? (n === this.aimed ? 20 : 200) : far(...q.crest);
       // Le point où il se tient est déjà dans le panneau : son nom lui cacherait le dos.
-      if (d < 700 && d > 6) out.push({ x: q.x, y: q.y, z: heightAt(w, q.x, q.y) + 2.2, d: n === this.aimed ? 0 : d * 0.5, text: `Point ${n + 1}`, small: k === 'fired' ? 'tiré' : k === 'left' ? 'laissé' : k === 'placed' ? 'charge posée' : meters(d), cls: k === 'fired' || k === 'left' ? 'module' : k === 'placed' ? 'fault' : 'over' });
+      if (d < 700 && d > 6) out.push({ x: q.x, y: q.y, z: heightAt(w, q.x, q.y) + 2.2, d: n === this.aimed ? 0 : d * 0.5, text: `Point ${n + 1}`, small: k === 'fired' ? 'tiré' : k === 'left' ? 'laissé' : k === 'placed' ? 'charge posée' : meters(gun ? far(q.x, q.y) : d), cls: k === 'fired' || k === 'left' ? 'module' : k === 'placed' ? 'fault' : 'over' });
     });
     const h = this.hitch;
     if (h && !h.on && !(r?.stage === 'care')) out.push({ x: h.x, y: h.y, z: heightAt(w, h.x, h.y) + 1.4, d: far(h.x, h.y), text: h.kind === 'barquette' ? 'Barquette' : 'Traîneau', small: meters(far(h.x, h.y)), cls: 'module' });
@@ -1618,10 +1847,22 @@ export class PatrolMode extends FieldMode<PatrolHost> {
       const k = this.round!.state[n];
       dot(q.x, q.y, n === this.aimed ? 4.4 : 3.2, k === 'fired' ? '#1f86e8' : k === 'left' ? '#26c165' : k === 'placed' ? '#ff2a1a' : '#ff7a1a');
     });
+    const d = this.duty;
+    if (d) {
+      // Le canon, et là où pointe le tube.
+      const a = d.aim.dir;
+      ctx.beginPath();
+      ctx.moveTo(...to(d.gun.x, d.gun.y));
+      ctx.lineTo(...to(d.gun.x + Math.sin(a) * 1600, d.gun.y + Math.cos(a) * 1600));
+      ctx.strokeStyle = 'rgba(232, 100, 27, 0.75)';
+      ctx.lineWidth = 1.4 * ratio;
+      ctx.stroke();
+      dot(d.gun.x, d.gun.y, 4, '#e8641b');
+    }
     const r = this.rescue;
     if (r && r.stage !== 'move') dot(r.x, r.y, 4.4, this.clock % 1 < 0.6 ? '#ff2a1a' : '#8e130b');
     const g = this.goal();
-    if (!g || !this.s) return;
+    if (!g || !this.s || d?.manned) return;
     ctx.beginPath();
     ctx.moveTo(...to(this.s.x, this.s.y));
     ctx.lineTo(...to(g.x, g.y));
@@ -1634,7 +1875,7 @@ export class PatrolMode extends FieldMode<PatrolHost> {
 
   /** Pour les essais. */
   debug() {
-    return { s: this.s, rescue: this.rescue, round: this.round, charge: this.charge, slides: this.slides, hitch: this.hitch, mate: this.mate, heli: this.heli, posts: this.posts, view: this.view, page: this.page, done: this.done, pause: this.pause, aimed: this.aimed, filming: this.filming, wind: this.wind };
+    return { s: this.s, rescue: this.rescue, round: this.round, charge: this.charge, slides: this.slides, hitch: this.hitch, mate: this.mate, heli: this.heli, posts: this.posts, view: this.view, page: this.page, done: this.done, pause: this.pause, aimed: this.aimed, filming: this.filming, wind: this.wind, duty: this.duty, request: this.request };
   }
 }
 

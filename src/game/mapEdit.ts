@@ -1,6 +1,6 @@
 /**
  * La carte du jeu telle que les joueurs l'ont refaite, en calcul pur : plats, tracé, largeur et dévers
- * des pistes, canons et ancrages. Rien ne change dans l'Éditeur : ce sont des retouches posées par-dessus le plan,
+ * des pistes, canons, ancrages et canons avalancheurs. Rien ne change dans l'Éditeur : ce sont des retouches posées par-dessus le plan,
  * gardées en longitude et latitude, et appliquées à chaque préparation du domaine.
  */
 import type { Position } from 'geojson';
@@ -54,7 +54,7 @@ export interface TiltEdit {
 }
 
 /**
- * Un canon ou un ancrage : déplacé (`from` et `at`), enlevé (`from` et `gone`) ou ajouté (`at` seul).
+ * Un canon, un ancrage ou un canon avalancheur : déplacé (`from` et `at`), enlevé (`from` et `gone`) ou ajouté (`at` seul).
  * `id` : ce qui le reconnaît dans le plan, ou « jeu-1 » s'il est ajouté.
  */
 export interface SpotEdit {
@@ -67,7 +67,7 @@ export interface SpotEdit {
   /** Vers où souffle le canon, et son inclinaison (degrés) ; sinon, le jeu le tourne vers la piste. */
   dir?: number;
   tilt?: number;
-  /** Ancrage deviné par le jeu, gardé (ou enlevé) faute d'ancrages sur le plan ; oublié dès que le plan a les vrais. */
+  /** Ancrage ou canon avalancheur proposé par le jeu, gardé (ou enlevé) ; un ancrage est oublié dès que le plan a les vrais. */
   guess?: true;
 }
 
@@ -78,9 +78,11 @@ export interface MapEdits {
   tilts: TiltEdit[];
   guns: SpotEdit[];
   anchors: SpotEdit[];
+  /** Les canons avalancheurs (PIDA) : le plan n'en a pas, ils sont tous à la carte du jeu. */
+  blasters: SpotEdit[];
 }
 
-export const NO_EDITS: MapEdits = { flats: [], courses: [], widths: [], tilts: [], guns: [], anchors: [] };
+export const NO_EDITS: MapEdits = { flats: [], courses: [], widths: [], tilts: [], guns: [], anchors: [], blasters: [] };
 
 export const isWhole = (e: WidthEdit): e is Extract<WidthEdit, { all: number }> => 'all' in e;
 
@@ -95,6 +97,8 @@ export const LIMITS = {
   /** Écart d'un bord à un endroit (m). */
   side: [-60, 60],
   reach: [10, 300],
+  /** Longueur de piste (m) penchée d'un coup de pinceau. */
+  run: [10, 9000],
   /** Dévers (%). */
   tilt: [-25, 25],
 } as const satisfies Record<string, readonly [number, number]>;
@@ -109,7 +113,7 @@ const many = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.fi
 /** Relit des retouches enregistrées ; ce qui est illisible est laissé de côté. */
 export function parseMap(raw: unknown): MapEdits {
   const o = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
-  const spots = (v: unknown, guns: boolean) =>
+  const spots = (v: unknown, what: 'gun' | 'anchor' | 'blaster') =>
     many(v).flatMap((s): SpotEdit[] => {
       const [id, at, from] = [text(s.id), place(s.at), place(s.from)];
       if (!id || (!at && !(from && s.gone))) return [];
@@ -117,11 +121,11 @@ export function parseMap(raw: unknown): MapEdits {
       if (at) e.at = at;
       if (from) e.from = from;
       if (s.gone && (from || s.guess)) e.gone = true;
-      if (guns && (s.kind === 'snow_lance' || s.kind === 'snow_cannon')) e.kind = s.kind;
+      if (what === 'gun' && (s.kind === 'snow_lance' || s.kind === 'snow_cannon')) e.kind = s.kind;
       if (text(s.name)) e.name = text(s.name);
-      if (guns && num(s.dir)) e.dir = s.dir;
-      if (guns && num(s.tilt)) e.tilt = within(s.tilt, [0, 45]);
-      if (!guns && s.guess) e.guess = true;
+      if (what !== 'anchor' && num(s.dir)) e.dir = s.dir;
+      if (what === 'gun' && num(s.tilt)) e.tilt = within(s.tilt, [0, 45]);
+      if (what !== 'gun' && s.guess) e.guess = true;
       return [e];
     });
   return {
@@ -161,10 +165,11 @@ export function parseMap(raw: unknown): MapEdits {
     tilts: many(o.tilts).flatMap((e): TiltEdit[] => {
       const at = place(e.at);
       if (!at || !num(e.dir) || !num(e.tilt)) return [];
-      return [{ name: text(e.name), kind: text(e.kind), at, dir: e.dir, tilt: within(e.tilt, LIMITS.tilt), ...(num(e.reach) ? { reach: within(e.reach, LIMITS.reach) } : {}) }];
+      return [{ name: text(e.name), kind: text(e.kind), at, dir: e.dir, tilt: within(e.tilt, LIMITS.tilt), ...(num(e.reach) ? { reach: within(e.reach, LIMITS.run) } : {}) }];
     }),
-    guns: spots(o.guns, true),
-    anchors: spots(o.anchors, false),
+    guns: spots(o.guns, 'gun'),
+    anchors: spots(o.anchors, 'anchor'),
+    blasters: spots(o.blasters, 'blaster').filter((e) => e.at),
   };
 }
 
@@ -183,6 +188,7 @@ export function toldMap(e: MapEdits): string {
     ...count(e.tilts.length, 'dévers', 'dévers'),
     ...count(e.guns.length, 'canon', 'canons'),
     ...count(e.anchors.filter((a) => !a.guess || a.gone).length, 'ancrage', 'ancrages'),
+    ...count(e.blasters.filter((a) => !a.guess || a.gone).length, 'canon avalancheur', 'canons avalancheurs'),
   ];
   return list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list[list.length - 1]}` : (list[0] ?? '');
 }

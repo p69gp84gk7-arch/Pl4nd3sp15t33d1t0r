@@ -47,10 +47,12 @@ import {
   pisteColor,
   pisteLabel,
 } from './scene';
+import { BLASTER, blasterName, blastersOf, type Blaster } from './blaster';
+import { BlasterModel } from './blasterModel';
 import { sweep, touching } from './bump';
 import { HARD_HIT, RoundIndex, slideAlong, type Round } from './collide';
 import { buildTrees, treeSpots, trunkRadius, type Tree } from './trees';
-import { CUTS, EYES, HEADS, PERSONAS, SKINS, parseLook, personaOf, type SkierLook } from './outfits';
+import { CUTS, EYES, HEADS, PERSONAS, SKINS, parseLook, personaOf, uniform, type SkierLook } from './outfits';
 import { Portraits } from './portrait';
 import { SkierModel } from './skierModel';
 import { buildBuildings } from './buildings';
@@ -73,7 +75,7 @@ import { depot } from './groomer';
 import { GroomMode } from './groomMode';
 import { SnowMode } from './snowMode';
 import { SLED_BODY, type FieldHost } from './fieldMode';
-import { PatrolMode, type Mission, type PatrolDay } from './patrolMode';
+import { PatrolMode, type Means, type Mission, type PatrolDay } from './patrolMode';
 import type { Rescue, RescueNote } from './rescue';
 import { GunModels } from './gunModels';
 import { applyGuns, editsOf, gunRounds, headings, isFan, parseGuns, type GunEdits } from './guns';
@@ -155,10 +157,15 @@ const MOUNT_TIPS = {
 
 /** Pisteur : difficulté et moyen de transport choisis, et meilleures étoiles de chaque mission. */
 const patrolKey = (station: string) => userKey(`plan-des-pistes:jeu-pisteur:${station}`);
+/** Comment le pisteur fait le PIDA. */
+const MEANS: Record<Means, { label: string; what: string }> = {
+  charge: { label: 'À la charge', what: 'Le long de la crête, à pied ou à skis ; à chaque point, on observe, on sonde et l’on pose la charge à pied.' },
+  canon: { label: 'Au canon avalancheur', what: 'De loin, sans marcher sur la crête : on observe aux jumelles, on pointe le tube, et la flèche fait partir la plaque.' },
+};
 const MISSIONS: Record<Mission, { label: string; what: string; glyph: Parameters<typeof icon>[0] }> = {
   secours: { label: 'Secours', what: 'La radio appelle : trois victimes à secourir, l’une après l’autre.', glyph: 'heart-pulse' },
-  pida: { label: 'Matin : PIDA', what: 'Avant l’ouverture, à pied sur la crête, skis sur le dos : déclenchez les plaques qui menacent les pistes.', glyph: 'zap' },
-  journee: { label: 'Journée complète', what: 'Le PIDA à pied au lever du jour, puis on rechausse pour les secours quand les pistes ouvrent.', glyph: 'siren' },
+  pida: { label: 'Matin : PIDA', what: 'Avant l’ouverture, déclenchez les plaques qui menacent les pistes.', glyph: 'zap' },
+  journee: { label: 'Journée complète', what: 'Le PIDA au lever du jour, puis on rechausse pour les secours quand les pistes ouvrent.', glyph: 'siren' },
 };
 /** Nivoculteur : difficulté choisie, et meilleure journée de chacune. */
 const snowKey = (station: string) => userKey(`plan-des-pistes:jeu-nivoculteur:${station}`);
@@ -403,6 +410,8 @@ export class GameView {
   });
   /** Les canons du domaine, vers où chacun souffle, et les autres obstacles. */
   private guns?: GunModels;
+  /** Les canons avalancheurs. */
+  private blasters: BlasterModel[] = [];
   private aims: number[] = [];
   private fixed: Round[] = [];
   /** Les gares des remontées, en dur. */
@@ -446,6 +455,8 @@ export class GameView {
     ...this.shared,
     lift: () => this.seatNow(),
     lines: () => this.lines,
+    board: () => this.look.board,
+    blasters: () => this.blasters,
     take: (glide) => this.setMount(glide ? (this.look.board ? 'snow' : 'skis') : 'moto'),
     roomy: (x, y) => {
       const w = this.world!;
@@ -565,8 +576,29 @@ export class GameView {
     let turn: { button: number; x: number; y: number } | undefined;
     const down = new Set<number>();
     const playing = () => this.active && this.playing && !this.paused && !this.onMap;
+    // Un canon qu'on déplace suit la souris ; un clic le pose, le bouton droit tourne la vue.
+    const moving = () => (playing() && this.crew === this.snow && this.snow.moving ? this.snow : undefined);
+    let orbit: { x: number; y: number } | undefined;
+    const over = (e: MouseEvent) => {
+      const r = this.stage.getBoundingClientRect();
+      moving()?.hover([((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2]);
+    };
+    this.stage.addEventListener('mousemove', (e) => !orbit && over(e));
+    this.stage.addEventListener('mouseleave', () => moving()?.hover());
     this.stage.addEventListener('mousedown', (e) => {
       if (!playing()) return;
+      const job = moving();
+      if (job) {
+        if (e.button) e.preventDefault();
+        if (e.button === 1 || e.button === 2) {
+          orbit = { x: e.clientX, y: e.clientY };
+          job.hover();
+        } else if (!e.button) {
+          over(e);
+          job.click();
+        }
+        return;
+      }
       const raw = `Mouse${e.button}`;
       if (live() && !turn && mine.owner(this.rules, raw)?.id === 'look') {
         turn = { button: e.button, x: e.clientX, y: e.clientY };
@@ -576,12 +608,17 @@ export class GameView {
       if (e.button) e.preventDefault();
     });
     window.addEventListener('mousemove', (e) => {
+      if (orbit) {
+        moving()?.orbit(e.clientX - orbit.x, e.clientY - orbit.y);
+        orbit = { x: e.clientX, y: e.clientY };
+      }
       if (!turn) return;
       const k = MICE[this.settings.mouse].rate;
       live()?.drag((e.clientX - turn.x) * k, (e.clientY - turn.y) * k * (this.settings.flip ? -1 : 1));
       Object.assign(turn, { x: e.clientX, y: e.clientY });
     });
     const up = (button: number) => {
+      if (button) orbit = undefined;
       if (turn?.button === button) {
         turn = undefined;
         hold(false);
@@ -793,7 +830,9 @@ export class GameView {
     this.ride = undefined;
     this.carriers = new LiftCarriers(this.lines);
     this.guns = new GunModels(w, this.aims, (x, y) => heightAt(w, x, y));
+    this.blasters = blastersOf(w).map((b) => new BlasterModel(b, meshHeight(w, b.x, b.y, fine.step)));
     this.fixed = [
+      ...blastersOf(w).map((b): Round => [b.x, b.y, BLASTER.round, 2.2]),
       // Un pylône arrête tout, même un skieur en l'air : il est haut comme son câble.
       ...this.lines.flatMap((l) => l.pylons.map((i): Round => [l.pts[i][0], l.pts[i][1], pylonRadius(l), Math.max(4, l.pts[i][2] - heightAt(w, l.pts[i][0], l.pts[i][1]))])),
       ...w.signs.map((s): Round => [s.x, s.y, 1]),
@@ -814,6 +853,7 @@ export class GameView {
       (this.parkModels = buildParkModels(w, fine.step)),
       (this.poles = buildPoles(w, fine.step, fine.poles)),
       this.guns.group,
+      ...this.blasters.map((b) => b.root),
       this.carriers.group,
       streetLamps(w, this.lines),
     );
@@ -1041,7 +1081,7 @@ export class GameView {
   /** Les touches du clavier du mode en cours ; repliées sur un écran tactile sans clavier. */
   private keysOpen?: boolean;
   private keysPanel(): HTMLElement {
-    const mode: KeyMode = this.grooming ? (this.groom.simple ? 'groomEasy' : 'groom') : this.crew === this.snow ? (this.snow.glides ? 'snowski' : 'sled') : this.crew ? (this.patrol.onFoot ? 'foot' : this.patrol.glides ? 'aidski' : 'aid') : 'ski';
+    const mode: KeyMode = this.grooming ? (this.groom.simple ? 'groomEasy' : 'groom') : this.crew === this.snow ? (this.snow.glides ? 'snowski' : 'sled') : this.crew ? (this.patrol.aiming ? 'blaster' : this.patrol.onFoot ? 'foot' : this.patrol.blasting ? 'footski' : this.patrol.glides ? 'aidski' : 'aid') : 'ski';
     const group = (g: ReturnType<typeof keyHelp>[number]) =>
       el(
         'div',
@@ -1125,7 +1165,7 @@ export class GameView {
       'div',
       { class: 'game-settings' },
       row('Caméra', seg(this.cameraNames(), s.camera, (camera) => set({ camera })), coarse() ? 'Le bouton caméra, en haut de l’écran, la change aussi en skiant.' : `${mine.cap('camera') ? `La touche ${mine.cap('camera')}` : 'Le bouton caméra'} la change aussi en jouant.`),
-      this.field && !this.patrol.onFoot ? row('Se déplacer', seg(MOUNTS, this.mount, (id) => this.changeMount(id) && redraw()), `${MOUNT_TIPS[this.trade][this.mount]}${coarse() || !mine.cap('swap') ? '' : ` En jouant, à l’arrêt : ${key('swap')}.`}`) : '',
+      this.field && !this.patrol.blasting ? row('Se déplacer', seg(MOUNTS, this.mount, (id) => this.changeMount(id) && redraw()), `${MOUNT_TIPS[this.trade][this.mount]}${coarse() || !mine.cap('swap') ? '' : ` En jouant, à l’arrêt : ${key('swap')}.`}`) : '',
       this.wheel ? '' : row('Taille du skieur', seg(SIZES, s.size, (size) => (this.model.resize(SIZES[size].scale), set({ size })))),
       this.crew && this.crew !== this.patrol ? '' : row('Clients sur les pistes', seg(CROWDS, s.clients, (clients) => (set({ clients }), this.openSlopes())), this.crew ? 'Ils s’écartent d’un secours balisé.' : `Les toucher rapporte ${CLIENT_POINTS} points chacun. Une chute remet les points à zéro.`),
       this.wheel ? '' : row('Virages', seg(TURNS, s.turns, (turns) => set({ turns }))),
@@ -1133,7 +1173,7 @@ export class GameView {
       row('Finesse du dessin', seg(QUALITIES, s.quality, (quality) => set({ quality }, true)), 'Si le jeu saccade ou si l’appareil chauffe, choisissez une finesse plus basse.'),
       this.grooming ? row('Conduite', seg(DRIVES, s.drive, (drive) => ((this.groom.simple = drive === 'simple'), set({ drive }))), DRIVES[s.drive].what) : '',
       this.grooming && s.drive === 'full' ? row('Fraise', seg(TILLERS, s.tiller, (tiller) => ((this.groom.freeTiller = tiller === 'free'), set({ tiller }))), TILLERS[s.tiller].what) : '',
-      this.grooming ? row('Lumière', seg({ night: { label: 'Nuit' }, day: { label: 'Jour' } }, s.night ? 'night' : 'day', (v) => (set({ night: v === 'night' }), this.setLight())), 'La nuit, la dameuse allume ses projecteurs et son gyrophare.') : '',
+      this.grooming ? row('Lumière', seg({ night: { label: 'Nuit' }, day: { label: 'Jour' } }, s.night ? 'night' : 'day', (v) => (set({ night: v === 'night' }), this.setLight())), 'La nuit, la dameuse allume ses projecteurs et son gyrophare, et les remontées sont à l’arrêt.') : '',
       row('Petit plan des pistes', seg(yesNo, s.map ? 'on' : 'off', (v) => set({ map: v === 'on' }))),
     );
   }
@@ -1215,7 +1255,7 @@ export class GameView {
     this.skier = undefined;
     this.boardBtn.hidden = true;
     this.crew = crew;
-    if (this.packed !== (crew === this.patrol)) this.dress();
+    if (this.onDuty !== (crew === this.patrol)) this.dress();
     this.foldGates();
     this.root.classList.add('grooming');
     this.root.classList.remove('fell');
@@ -1255,7 +1295,7 @@ export class GameView {
     this.root.classList.remove('grooming', 'gliding', 'riding');
     this.free = false;
     this.hudKey = '';
-    if (this.packed) this.dress();
+    if (this.onDuty) this.dress();
   }
 
   private groomTab(): HTMLElement {
@@ -1291,7 +1331,7 @@ export class GameView {
     const look = `${mine.cap('look') || 'Souris'} tenu sur l’image : tourner la vue.`;
     const common = [
       row('Conduire', t ? 'à gauche, tourner : la machine pivote sur place. Un doigt sur l’image tourne la vue.' : `${this.steers()} ; elle pivote sur place. ${look}`),
-      row('Vitesse', `le curseur de droite reste où on le met, et la machine tient cette vitesse : vers le haut elle avance, vers le bas elle recule, Stop l’arrête.${t ? '' : ` Au clavier : Maj avec ${key('go')} ou ${key('back')} ; freiner l’arrête.`}`),
+      row('Vitesse', `le curseur de droite reste où on le met, et la machine tient cette vitesse : vers le haut elle avance, vers le bas elle recule, Stop l’arrête. − et + la règlent au dixième de km/h.${t ? '' : ` Au clavier : Maj avec ${key('go')} ou ${key('back')} ; freiner l’arrête.`}`),
     ];
     const easy = [
       ...common,
@@ -1627,7 +1667,7 @@ export class GameView {
         row('Agir', `${t ? 'arrêtez-vous tout près d’un canon : ses boutons apparaissent.' : `${key('act')}, arrêté tout près d’un canon : l’allumer, ou le réparer. ${key('aim')} : l’orienter (${key('turnLeft')} et ${key('turnRight')}, ${key('raise')} et ${key('lower')}).`} Un rond au sol montre où tombe la neige, poussée par le vent : vert, elle est sur la piste.`),
         row('Ouvrir', `1, 2 ou 3 couronnes (ou petit, moyen, grand débit) : plus il fait froid, plus on ouvre. ${t ? 'Ses boutons sont' : 'Touches 1, 2 et 3,'} devant le canon${t ? '' : ', et 0 pour laisser faire l’automate en Débutant'} ; l’ordinateur règle toute une piste d’un coup.`),
         row('Canons renversés', `une dameuse ou une motoneige qui heurte un canon le couche et le casse, dans tous les modes. Il devient une mission : allez le relever (${t ? 'bouton tenu' : `${key('act')} tenu`}), puis réparez ce qui a cassé.`),
-        row('Déplacer', `en motoneige, ${t ? 'touchez Remorque' : key('tow')} pour accrocher le canon, roulez jusqu’au bord d’une piste, et recommencez pour le poser.`),
+        row('Déplacer', `${t ? '« Déplacer », devant le canon : il suit votre doigt' : `${key('list')}, devant le canon : il suit la souris`} avec son regard, vu d’en haut. Un rond vert : il peut se poser là ; ${t ? '« Poser ici » le pose' : 'un clic le pose, la molette le tourne'}. Plus loin, en motoneige : ${t ? '« Accrocher »' : key('tow')}, roulez, et recommencez pour le poser.`),
         row('Ordinateur', `${t ? 'touchez Ordinateur' : key('pc')} : toute l’installation, avec l’eau, l’air, les machines et les alarmes.`),
         doors.length ? row('Salles des machines', `${doors.length > 1 ? 'les deux salles sont' : 'la salle est'} sur le plan (carré bleu) : arrêtez-vous devant la porte et entrez à pied. Les pompes et les compresseurs aussi tombent en panne.`) : '',
       ),
@@ -1643,27 +1683,36 @@ export class GameView {
 
   // ---------- Pisteur secouriste ----------
 
-  private patrolNotes(): { level: Level; glide: boolean; mission: Mission; best: Record<string, number> } {
+  private patrolNotes(): { level: Level; glide: boolean; mission: Mission; means: Means; gun: string; best: Record<string, number> } {
     try {
       const v = JSON.parse(localStorage.getItem(patrolKey(this.opts.stationId())) ?? '{}') as Partial<ReturnType<GameView['patrolNotes']>>;
-      return { level: v.level === 'pro' ? 'pro' : 'debutant', glide: v.glide !== false, mission: v.mission && v.mission in MISSIONS ? v.mission : 'secours', best: v.best ?? {} };
+      return { level: v.level === 'pro' ? 'pro' : 'debutant', glide: v.glide !== false, mission: v.mission && v.mission in MISSIONS ? v.mission : 'secours', means: v.means === 'canon' ? 'canon' : 'charge', gun: typeof v.gun === 'string' ? v.gun : '', best: v.best ?? {} };
     } catch {
-      return { level: 'debutant', glide: true, mission: 'secours', best: {} };
+      return { level: 'debutant', glide: true, mission: 'secours', means: 'charge', gun: '', best: {} };
     }
   }
   private notePatrol(change: Partial<ReturnType<GameView['patrolNotes']>>): void {
     localStorage.setItem(patrolKey(this.opts.stationId()), JSON.stringify({ ...this.patrolNotes(), ...change }));
   }
 
-  private startPatrol(mission: Mission, at = this.patrol.startOf(mission)): void {
+  /** Le canon avalancheur choisi pour le PIDA ; rien si l'on y va à la charge. */
+  private patrolGun(mission: Mission): Blaster | undefined {
+    const { means, gun } = this.patrolNotes();
+    if (mission === 'secours' || means !== 'canon') return undefined;
+    const list = this.patrol.guns;
+    return (list.find((g) => g.gun.key === gun && g.reach) ?? list.find((g) => g.reach) ?? list[0])?.gun;
+  }
+
+  private startPatrol(mission: Mission, at = this.patrol.startOf(mission, this.patrolGun(mission))): void {
     if (!at) return;
     const { level, glide } = this.patrolNotes();
+    const gun = this.patrolGun(mission);
     this.patrol.difficulty = level;
-    this.patrol.plan(mission);
+    this.patrol.plan(mission, gun ? 'canon' : 'charge', gun);
     this.patrol.mount(glide);
     this.drive(this.patrol, at);
     if (this.patrol.open && this.crowd && this.patrol.s) this.crowd.fill(this.patrol.s);
-    this.toast(mission === 'secours' ? `Vous êtes de garde : ${at.label}. La radio va appeler.` : `À pied sur ${at.label}, ${this.look.board ? 'le snowboard' : 'les skis'} sur le dos. La flèche mène aux points de tir.`);
+    this.toast(mission === 'secours' ? `Vous êtes de garde : ${at.label}. La radio va appeler.` : gun ? 'Vous êtes au canon avalancheur. Observez la première pente aux jumelles.' : `À pied sur ${at.label}, ${this.look.board ? 'le snowboard' : 'les skis'} sur le dos${coarse() || !mine.cap('swap') ? '' : ` (${key('swap')} : chausser)`}. La flèche mène aux points de tir.`);
   }
 
   private stars(n: number): HTMLElement {
@@ -1710,7 +1759,7 @@ export class GameView {
 
   /** La mission est finie : son bilan, et le record. */
   private missionDone(d: PatrolDay): void {
-    const id = `${d.mission}:${d.level}`;
+    const id = `${d.mission}:${d.level}${d.round?.lost === undefined ? '' : ':canon'}`;
     const { best } = this.patrolNotes();
     const record = d.stars > (best[id] ?? -1);
     if (record) this.notePatrol({ best: { ...best, [id]: d.stars } });
@@ -1725,7 +1774,8 @@ export class GameView {
         ? [
             row('Points bien jugés', `${n.good} sur ${n.all}`),
             n.missed ? row('Plaques laissées au-dessus d’une piste', String(n.missed)) : '',
-            n.wasted ? row('Charges pour rien', String(n.wasted)) : '',
+            n.wasted ? row(n.lost === undefined ? 'Charges pour rien' : 'Flèches pour rien', String(n.wasted)) : '',
+            n.lost ? row('Flèches à côté', String(n.lost)) : '',
             row('Temps du PIDA', formatTime(n.t)),
           ]
         : []),
@@ -1740,12 +1790,15 @@ export class GameView {
 
   private patrolTab(): HTMLElement {
     const w = this.world;
-    const { level, mission, best } = this.patrolNotes();
+    const { level, mission, means, best } = this.patrolNotes();
     const t = coarse();
     const on = this.crew === this.patrol ? this.patrol.current : undefined;
-    const at = w && this.patrol.startOf(mission);
+    const gun = w && this.patrolGun(mission);
+    const far = mission !== 'secours' && means === 'canon';
+    const at = w && (!far || gun) && this.patrol.startOf(mission, gun);
+    const guns = far ? this.patrol.guns : [];
     const posts = this.patrol.stations;
-    const go = el('button', { type: 'button', class: 'primary' }, icon(MISSIONS[mission].glyph), on === mission ? 'Reprendre la mission' : at ? 'Commencer' : mission === 'secours' ? 'Aucun poste de secours' : 'Aucune pente à sécuriser');
+    const go = el('button', { type: 'button', class: 'primary' }, icon(MISSIONS[mission].glyph), on === mission ? 'Reprendre la mission' : at ? 'Commencer' : mission === 'secours' ? 'Aucun poste de secours' : gun ? 'Ce canon n’atteint aucune plaque' : far ? 'Aucun canon avalancheur' : 'Aucune pente à sécuriser');
     go.toggleAttribute('disabled', !at);
     go.addEventListener('click', () => (on === mission ? this.resume() : this.startPatrol(mission)));
     const again = el('button', { type: 'button' }, icon('rotate-ccw'), 'Nouvelle mission');
@@ -1757,13 +1810,15 @@ export class GameView {
     const set = (title: string, control: HTMLElement, hint: string) => el('div', { class: 'game-set' }, el('h3', {}, title), control, el('p', { class: 'hint' }, hint));
     const row = (what: string, how: string) => el('li', {}, el('b', {}, what), el('span', {}, how));
     const { mount } = this;
-    const record = best[`${mission}:${level}`];
+    const record = best[`${mission}:${level}${far ? ':canon' : ''}`];
     return el(
       'div',
       {},
       el('p', { class: 'hint' }, 'Vous êtes pisteur secouriste : sécuriser la montagne le matin, puis porter secours sur les pistes. Un jeu, pas une formation aux premiers secours.'),
       set('Mission', seg(MISSIONS, mission, (id) => (this.notePatrol({ mission: id }), this.openMenu())), MISSIONS[mission].what),
-      // Au PIDA, pas de choix : on y va à pied.
+      mission === 'secours' ? '' : set('PIDA', seg(MEANS, means, (id) => (this.notePatrol({ means: id }), this.openMenu())), `${MEANS[means].what}${far && this.opts.map.write ? ' On le place dans l’Éditeur de carte du jeu (onglet Carte).' : ''}`),
+      guns.length > 1 ? set('Quel canon ?', seg(Object.fromEntries(guns.map((g) => [g.gun.key, { label: blasterName(g.gun) }])), gun?.key ?? '', (id) => (this.notePatrol({ gun: id }), this.openMenu())), `Il atteint ${guns.find((g) => g.gun === gun)?.reach ?? 0} point(s) de tir.`) : '',
+      // Au PIDA, pas de choix : on y va à pied ou à skis.
       mission === 'pida' ? '' : set('Se déplacer', seg(MOUNTS, mount, (id) => void (this.changeMount(id) && this.openMenu())), MOUNT_TIPS.pisteur[mount]),
       set('Difficulté', seg(levels, level, (id) => {
         this.notePatrol({ level: id });
@@ -1775,8 +1830,13 @@ export class GameView {
       el(
         'ul',
         { class: 'groom-help' },
-        ...(mission === 'secours' ? [] : [
-          row('Marcher', `les skis sont sur votre dos. ${t ? 'À gauche : tourner ; à droite : avancer, reculer.' : `${this.steers()}.`} Dans le raide, on va moins vite.`),
+        ...(!far ? [] : [
+          row('Observer', `${t ? 'gardez le bouton appuyé' : `${key('act')} tenu`} : aux jumelles, on voit la pente, le vent de la nuit et la neige soufflée.`),
+          row('Pointer', `${t ? 'glissez le doigt sur l’image, ou les boutons, pour tourner et lever le tube' : `${this.steers()}, ou la souris, pour tourner et lever le tube ; la molette règle au dixième de degré`}. ${level === 'pro' ? 'La fiche de tir ne compte pas le vent : corrigez, et réglez la pression.' : 'Amenez le rond sur la plaque : il devient vert.'}`),
+          row('Tirer', 'demandez la zone par radio, et tirez quand elle est vide. Les flèches sont comptées. Si la neige tient, on laisse.'),
+        ]),
+        ...(mission === 'secours' || far ? [] : [
+          row('Aller d’un point à l’autre', `à pied, les skis sur le dos, ou à skis : ${t ? 'le bouton Chausser' : key('swap')}. ${t ? 'À pied, à gauche : tourner ; à droite : avancer, reculer.' : `À pied : ${this.steers()}.`}`),
           row('Observer', `la flèche mène aux points de tir de la crête. ${t ? 'Gardez le bouton appuyé' : `${key('act')} tenu`} pour observer : la pente, le vent de la nuit, la neige soufflée.`),
           row('Décider', 'une plaque au-dessus d’une piste se déclenche ; si la neige tient, on laisse. Les charges sont comptées.'),
           row('Déclencher', 'posez la charge, éloignez-vous sur la crête, demandez la zone par radio, et tirez quand elle est vide.'),
@@ -1975,8 +2035,16 @@ export class GameView {
     return JSON.stringify(this.opts.map.read() ?? {});
   }
   private shutEditor(): void {
+    if (this.map instanceof MapEditor) this.map.dispose();
     this.map = undefined;
     if (this.keptEdits() !== this.before) this.stale = true;
+  }
+
+  /** Le relief du domaine sans aucun dévers réglé, en vraies altitudes : l'éditeur y pose les siens. */
+  private natural(w: World): Float32Array {
+    const plain: World = { ...w, h: this.raw ? this.raw.slice() : w.h.map((z) => trueAltitude(w, z)), relief: 1, banks: [] };
+    if (this.raw) groomRelief(plain);
+    return plain.h;
   }
 
   private openEditor(back: () => void, near?: [number, number], tool?: MapTool): void {
@@ -2006,6 +2074,7 @@ export class GameView {
       edits: parseMap(this.opts.map.read()),
       guns: parseGuns(this.opts.guns.read()),
       tool,
+      natural: () => this.natural(w),
       save: (e) => write(keptMap(e)),
       close: () => leave(back),
       visit: (x, y) => {
@@ -2029,7 +2098,7 @@ export class GameView {
     open.addEventListener('click', () => this.openEditor(toMenu));
     const undo = el('button', { type: 'button' }, icon('undo'), 'Remettre la carte d’origine');
     undo.addEventListener('click', () => {
-      if (!confirm('Effacer toutes vos retouches de la carte (plats, pistes, canons et ancrages) et revenir au plan ?')) return;
+      if (!confirm('Effacer toutes vos retouches de la carte (plats, pistes, canons, ancrages et avalancheurs) et revenir au plan ?')) return;
       this.opts.map.write?.({});
       this.showLoading('Le domaine se refait…');
       this.invalidate();
@@ -2047,11 +2116,12 @@ export class GameView {
         'ul',
         { class: 'groom-help' },
         row('Plats', 'mettre une zone à plat, ou régler celui d’une gare : taille, pente gardée, hauteur, talus.'),
-        row('Pistes', 'changer le tracé, allonger ou raccourcir, élargir ou rétrécir, régler le dévers. Les jalons et la neige damée suivent.'),
+        row('Pistes', 'changer le tracé, allonger ou raccourcir, élargir ou rétrécir, régler le dévers (toute la piste, un endroit ou au pinceau, avec une vue 3D). Les jalons et la neige damée suivent.'),
         row('Canons', 'les déplacer, les tourner, en ajouter (perche ou ventilateur), en enlever. Une flèche montre où tombe leur neige.'),
         row('Ancrages', 'déplacer, ajouter ou enlever les points où la dameuse accroche son treuil.'),
+        row('Avalancheur', 'placer le canon avalancheur d’où le pisteur tire le PIDA. Les pentes qu’il atteint passent au vert.'),
       ),
-      el('p', { class: 'hint' }, 'Tout s’enregistre au fur et à mesure, pour le ski, le damage et le nivoculteur. Les autres joueurs jouent sur cette carte ; seuls les comptes qui ont accès à toute l’application peuvent la modifier.'),
+      el('p', { class: 'hint' }, 'Tout s’enregistre au fur et à mesure, pour tous les modes. Les autres joueurs jouent sur cette carte ; seuls les comptes qui ont accès à toute l’application peuvent la modifier.'),
     );
   }
 
@@ -2326,7 +2396,7 @@ export class GameView {
         row('skis', look.board ? 'Planche' : 'Skis'),
         el('div', { class: 'game-swatch-row' }, el('span', {}, 'Peau'), el('div', { class: 'game-swatches' }, ...skins)),
       ),
-      el('p', { class: 'hint' }, 'Skis : plus rapides sur les pistes damées, virages vifs. Snowboard : meilleur dans la poudreuse, virages plus larges. Le choix est gardé dans cet appareil.'),
+      el('p', { class: 'hint' }, 'Skis : plus rapides sur les pistes damées, virages vifs. Snowboard : meilleur dans la poudreuse, virages plus larges. Le choix est gardé dans cet appareil. En mode Pisteur, vous portez l’uniforme des pisteurs ; en ski libre, cette tenue.'),
     );
   }
 
@@ -2360,8 +2430,8 @@ export class GameView {
     this.menu.querySelector('.game-personas')?.scrollTo(left, 0);
   }
 
-  /** Le personnage dessiné a-t-il le sac du pisteur ? */
-  private packed = false;
+  /** Le personnage dessiné porte-t-il l'uniforme des pisteurs ? */
+  private onDuty = false;
 
   /** Change l'équipement ou la tenue, et redessine le personnage. */
   private wear(change: Partial<SkierLook>): void {
@@ -2370,12 +2440,12 @@ export class GameView {
     this.dress();
   }
 
-  /** Redessine le personnage dans sa tenue. Un pisteur porte toujours son sac à dos. */
+  /** Redessine le personnage dans sa tenue ; en mode Pisteur, dans l'uniforme des pisteurs. */
   private dress(): void {
-    this.packed = this.crew === this.patrol;
+    this.onDuty = this.crew === this.patrol;
     this.scene.remove(this.model.root, this.model.ground);
     this.model.dispose();
-    this.model = new SkierModel(this.packed ? { ...this.look, pack: true } : this.look, SIZES[this.settings.size].scale);
+    this.model = new SkierModel(this.onDuty ? uniform(this.look) : this.look, SIZES[this.settings.size].scale);
     reflect(this.model.root, this.env);
     this.scene.add(this.model.root, this.model.ground);
     if (this.ride) this.model.setSeated(this.lines[this.ride.lift]?.type === 'chair');
@@ -2665,7 +2735,8 @@ export class GameView {
     const w = this.world;
     // La carte des départs couvre tout l'écran : rien à dessiner derrière.
     if (!w || !this.renderer || this.onMap) return;
-    this.liftClock += dt * (this.ride && !this.paused ? rideFast(this.lines[this.ride.lift]) : 1);
+    // La nuit, pendant le damage, les remontées sont à l'arrêt.
+    if (!(this.grooming && this.settings.night)) this.liftClock += dt * (this.ride && !this.paused ? rideFast(this.lines[this.ride.lift]) : 1);
     this.syncControls();
     if (!this.paused) this.dropGuns(w, real);
     const job = this.playing && this.free ? this.field : undefined;
@@ -2747,7 +2818,7 @@ export class GameView {
     this.spray.update(dt);
     this.drawClients(w);
     const inCabin = !!this.ride && this.lines[this.ride.lift]?.type === 'cabin';
-    this.model.root.visible = this.model.ground.visible = this.playing && !inCabin && (!this.wheel || (this.patrol.onFoot && this.settings.camera !== 'head'));
+    this.model.root.visible = this.model.ground.visible = this.playing && !inCabin && (!this.wheel || (this.patrol.onFoot && this.settings.camera !== 'head' && !this.patrol.unseen));
     if (this.sky) this.sky.position.copy(this.camera.position);
     this.followSun();
     this.renderer.render((this.playing && this.field?.inside) || this.scene, this.camera);
@@ -3431,7 +3502,8 @@ export class GameView {
   }
 
   private toast(msg: string, big = false): void {
-    this.toastEl.textContent = msg;
+    // Les guillemets restent collés au mot : jamais « » » seul en début de ligne.
+    this.toastEl.textContent = msg.replace(/« /g, '«\u00a0').replace(/ »/g, '\u00a0»');
     this.toastEl.classList.toggle('big', big);
     this.toastEl.hidden = false;
     window.clearTimeout(this.toastTimer);

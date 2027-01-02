@@ -25,15 +25,18 @@ describe('damage : le curseur de vitesse', () => {
       expect(speedAt(u)).toBeGreaterThanOrEqual(last);
       last = speedAt(u);
     }
-    // Chaque vitesse a sa place, et la place rend la même vitesse (sous 2 km/h, c'est le cran d'arrêt).
-    for (let v = -BACKWARD; v <= FORWARD; v++) if (Math.abs(v) !== 1) expect(speedAt(placeOf(v))).toBe(v);
+    // Chaque vitesse a sa place, et la place rend la même vitesse, au dixième de km/h.
+    for (let v = -99; v <= 99; v++) if (Math.abs(v) > 5) expect(speedAt(placeOf(v / 10))).toBe(v / 10);
+    for (let v = 10; v <= FORWARD; v += 0.5) expect(speedAt(placeOf(v))).toBe(v);
+    // Aux vitesses de travail, un millimètre de curseur (un centième de sa course) change peu la vitesse.
+    for (let v = 1; v < 6; v += 0.5) expect(speedAt(placeOf(v) + 0.01) - v).toBeLessThanOrEqual(0.35);
   });
 
   it('la machine tient la vitesse demandée, à plat, en montée et en descente', () => {
     for (const slope of [0, 0.25, -0.25])
-      for (const kmh of [3, 8, 15, -6]) {
+      for (const kmh of [0.8, 3, 7.4, 15, -6]) {
         const g = hill(slope);
-        expect(hold(startGroomer(0, 0, 0, g), kmh, 9, g).speed * 3.6).toBeCloseTo(kmh, 0);
+        expect(hold(startGroomer(0, 0, 0, g), kmh, 9, g).speed * 3.6).toBeCloseTo(kmh, 1);
       }
     const g = hill(0.1);
     const s = hold(hold(startGroomer(0, 0, 0, g), 12, 6, g), 0, 4, g);

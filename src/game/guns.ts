@@ -119,6 +119,20 @@ function nearPiste(w: World, x: number, y: number, reach: number): boolean {
   return false;
 }
 
+/**
+ * Le regard d'un canon : la chambre enterrée où arrivent l'eau et l'air, avec ses vannes. Il est à côté
+ * du canon, de niveau avec lui, du côté opposé à la piste ; il le suit quand on le déplace.
+ */
+export function pitOf(w: World, c: Cannon): { x: number; y: number; dir: number; off: number } {
+  const e = 3;
+  const [gx, gy] = [heightAt(w, c.x + e, c.y) - heightAt(w, c.x - e, c.y), heightAt(w, c.x, c.y + e) - heightAt(w, c.x, c.y - e)];
+  const level = Math.atan2(-gy, gx);
+  const off = isFan(c) && c.moved ? 2.75 : 1.65;
+  const on = (d: number) => [2, 5, 9].filter((r) => pisteOn(w, c.x + Math.sin(d) * r, c.y + Math.cos(d) * r)).length;
+  const dir = on(level + Math.PI) < on(level) ? level + Math.PI : level;
+  return { x: c.x + Math.sin(dir) * off, y: c.y + Math.cos(dir) * off, dir, off };
+}
+
 /** Pourquoi le canon `n` ne peut pas être posé ici (rien : il le peut). */
 export function whyNotHere(w: World, n: number, x: number, y: number): string {
   const i = cellIndex(w, x, y);

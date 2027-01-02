@@ -358,6 +358,7 @@ describe('carte du jeu : enregistrement', () => {
     tilts: [lean(0, 8, 90), { name: 'baby', kind: 'bleue', at: ll(0, 0), dir: 90, tilt: -4 }],
     guns: [{ id: '12', from: ll(30, 0), at: ll(28, -90), dir: 270, tilt: 20 }, { id: '57', from: ll(-30, 50), gone: true }, { id: 'jeu-1', at: ll(40, 10), kind: 'snow_cannon', name: '300' }],
     anchors: [{ id: 'jeu-1', at: ll(0, 280), guess: true }, { id: 'jeu-2', at: ll(0, 290), guess: true, gone: true }],
+    blasters: [{ id: 'jeu-1', at: ll(200, 200), name: '1', dir: 180 }, { id: 'jeu-2', at: ll(250, 200), guess: true, gone: true }],
   };
 
   it('voyage avec le projet, et se relit tel quel', () => {
@@ -374,7 +375,7 @@ describe('carte du jeu : enregistrement', () => {
   });
 
   it('dit en clair ce qui est retouché', () => {
-    expect(toldMap(edits)).toBe('2 plats, 1 tracé de piste, 2 largeurs de piste, 2 dévers, 3 canons et 1 ancrage');
+    expect(toldMap(edits)).toBe('2 plats, 1 tracé de piste, 2 largeurs de piste, 2 dévers, 3 canons, 1 ancrage et 2 canons avalancheurs');
     expect([toldMap(NO_EDITS), isEdited(NO_EDITS), isEdited(edits)]).toEqual(['', false, true]);
     expect(newId(edits.guns)).toBe('jeu-2');
   });

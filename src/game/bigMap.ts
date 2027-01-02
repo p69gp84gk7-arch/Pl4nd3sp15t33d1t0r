@@ -127,7 +127,7 @@ export abstract class BigMap {
         { class: 'game-bigmap-tools' },
         this.toolButton('plus', 'Agrandir', () => this.zoom(1.8)),
         this.toolButton('minus', 'Réduire', () => this.zoom(1 / 1.8)),
-        this.toolButton('expand', 'Voir toutes les pistes', () => this.glide(this.pistes())),
+        this.toolButton('expand', 'Voir toutes les pistes', () => this.seeAll()),
         who ? this.toolButton('locate', 'Revenir où je suis', () => this.glide({ x: who.x, y: who.y, k: Math.max(this.view.k, 0.45) })) : '',
       ),
       this.panel,
@@ -145,6 +145,10 @@ export abstract class BigMap {
   protected abstract drop(): void;
   /** On a touché la carte là (m). */
   protected abstract tap(x: number, y: number, mouse: boolean): void;
+  /** On a touché ce qu'on tient, sans le déplacer. */
+  protected press(_at: Point): void {}
+  /** La souris passe là, sans rien tenir ; rien : elle a quitté la carte. */
+  protected hover(_at?: Point): void {}
   /** Dessine par-dessus le plan. */
   protected abstract paint(ctx: CanvasRenderingContext2D, to: (x: number, y: number) => Point): void;
   /** Autour de quoi agrandir avec les boutons (le milieu de l'écran, sinon). */
@@ -162,6 +166,10 @@ export abstract class BigMap {
     this.resize();
     this.view = near ? this.fit({ x: near[0], y: near[1], k: 0.45 }) : this.pistes();
     this.draw();
+  }
+
+  protected seeAll(): void {
+    this.glide(this.pistes());
   }
 
   /** La vue qui montre toutes les pistes, avec un peu d'air autour. */
@@ -211,7 +219,10 @@ export abstract class BigMap {
     c.addEventListener('pointermove', (e) => {
       const was = this.fingers.get(e.pointerId);
       const p = this.at(e);
-      if (!was || !this.drag) return;
+      if (!was || !this.drag) {
+        if (e.pointerType === 'mouse') this.hover(this.inside(this.groundAt(p)));
+        return;
+      }
       const pair = [...this.fingers.values()];
       this.fingers.set(e.pointerId, p);
       if (pair.length > 1) {
@@ -242,6 +253,7 @@ export abstract class BigMap {
       if (!p || !d || this.fingers.size) return;
       this.drag = undefined;
       if (d.what === 'thing' && d.moved) this.drop();
+      else if (d.what === 'thing' && done) this.press(this.groundAt(p));
       else if (done && !d.moved && d.what === 'map') {
         const top = this.tops.find(({ box: b }) => p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3]);
         this.tap(...(top?.at ?? this.groundAt(p)), e.pointerType === 'mouse');
@@ -250,6 +262,7 @@ export abstract class BigMap {
     c.addEventListener('pointerup', (e) => end(e, true));
     c.addEventListener('pointercancel', (e) => end(e, false));
     c.addEventListener('lostpointercapture', (e) => end(e, false));
+    c.addEventListener('pointerleave', () => this.hover());
     c.addEventListener(
       'wheel',
       (e) => {
@@ -308,7 +321,7 @@ export abstract class BigMap {
     this.glide({ k, x: (W0 + E0) / 2 + (W / 2 - (x0 + x1) / 2) / k, y: (S0 + N0) / 2 - (H / 2 - (y0 + y1) / 2) / k });
   }
 
-  private zoom(f: number): void {
+  protected zoom(f: number): void {
     // Autour de ce qui est choisi s'il est à l'écran, sinon autour du centre.
     const [W, H] = this.size;
     const at = this.focus();

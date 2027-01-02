@@ -2,7 +2,7 @@
 import type { Bindings } from './bindings';
 import { GRAB_KEYS, type ActId } from './keys';
 
-export type KeyMode = 'ski' | 'groom' | 'groomEasy' | 'sled' | 'snowski' | 'aid' | 'aidski' | 'foot';
+export type KeyMode = 'ski' | 'groom' | 'groomEasy' | 'sled' | 'snowski' | 'aid' | 'aidski' | 'foot' | 'footski' | 'blaster';
 
 /** Une touche telle qu'on la lit sur le clavier, et ses codes (« Z » : la même commande est sur le W en QWERTY). */
 export interface Cap {
@@ -64,12 +64,18 @@ export function keyHelp(mode: KeyMode, b: Bindings): KeyGroup[] {
       row('Le relever, le baisser', ['raise', 'lower']),
       ...(sled ? [row('Accrocher, poser', ['tow'], 'remorque')] : []),
       fixed('Choisir dans la liste', NUMBERS),
-      row('Regarder ou réparer', ['list'], 'en Pro'),
+      row('Déplacer le canon', ['list'], 'puis à la souris'),
+      row('Regarder ou réparer', ['list'], 'une panne, en Pro'),
       row('Motoneige, skis, snowboard', ['swap'], 'à l’arrêt'),
     ],
   });
+  const pida: KeyGroup = { title: 'PIDA', rows: [row('Agir', ['act'], 'tenir, pour certains gestes'), row('Point suivant', ['next']), fixed('Choisir dans la liste', NUMBERS), row('Chausser, déchausser', ['swap'], 'à l’arrêt')] };
+  const blaster: KeyGroup = {
+    title: 'Canon avalancheur',
+    rows: [row('Tourner', ['left', 'right']), row('Lever, baisser', ['go', 'back'], undefined, ['stop']), row('Tourner tout doucement', ['turnLeft', 'turnRight']), row('Lever, baisser tout doucement', ['raise', 'lower']), row('Quitter le canon', ['list'])],
+  };
   const foot: KeyGroup[] = [
-    { title: 'PIDA', rows: [row('Agir', ['act'], 'tenir, pour certains gestes'), row('Point suivant', ['next']), fixed('Choisir dans la liste', NUMBERS)] },
+    pida,
     { title: 'À pied', rows: [turn, row('Avancer', ['go']), row('Reculer', ['back'], undefined, ['stop'])] },
   ];
   const aid: KeyGroup = {
@@ -78,6 +84,8 @@ export function keyHelp(mode: KeyMode, b: Bindings): KeyGroup[] {
   };
   const sled: KeyGroup = { title: 'Motoneige', rows: [turn, row('Gaz', ['go']), row('Freiner, reculer', ['back'], undefined, ['stop'])] };
   if (mode === 'aidski') return [aid, ...glide, screen()];
+  if (mode === 'footski') return [pida, ...glide, screen()];
+  if (mode === 'blaster') return [pida, blaster, screen(row('Pointer le tube', ['look'], 'tenu, en bougeant la souris'))];
   if (mode === 'foot') return [...foot, screen(row('Tourner la vue', ['look'], 'tenu'))];
   if (mode === 'aid') return [aid, sled, screen(row('Tourner la vue', ['look'], 'tenu'))];
   if (mode === 'ski') return [...glide, screen(row('Carte et point de départ', ['map']))];

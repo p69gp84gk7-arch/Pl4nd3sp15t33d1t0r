@@ -78,6 +78,12 @@ export const PERSONAS: Persona[] = [
   { id: 'pisteur', name: 'Pisteur', look: { cut: 'patrol', jacket: '#d62828', pants: '#22262c', helmet: '#f5f5f5', skis: '#f5f5f5', accent: '#fcbf49', head: 'helmet', eyes: 'goggles', pack: true } },
 ];
 
+/** L'uniforme des pisteurs : pendant le service, il remplace la tenue choisie. On garde ses skis, ses lunettes et sa peau. */
+export function uniform(l: SkierLook): SkierLook {
+  const { cut, jacket, pants, helmet, accent, head, pack } = PERSONAS.find((p) => p.id === 'pisteur')!.look;
+  return { ...l, cut, jacket, pants, helmet, accent, head, pack };
+}
+
 /** Relit une tenue enregistrée ; ce qui manque ou n'est pas valable prend la valeur d'origine. */
 export function parseLook(data: unknown): SkierLook {
   const o = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
