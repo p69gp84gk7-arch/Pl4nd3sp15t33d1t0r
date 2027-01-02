@@ -1,4 +1,4 @@
-/** Ce que les skis font à la neige : les cristaux et la poudre soulevés, et les traces laissées derrière. */
+/** Ce que les skis et les pas font à la neige : les cristaux et la poudre soulevés, et les traces laissées derrière. */
 import * as THREE from 'three';
 import type { SkateLeg } from './skate';
 import { HAZE } from './sky';
@@ -213,16 +213,18 @@ export class SkiTracks {
   /**
    * Ajoute un point de trace sous le skieur (direction des skis `heading`), posé sur la neige `ground`. En pas de patineur,
    * `legs` donne la place de chaque ski : les traces s'ouvrent en V, l'une après l'autre. En freinant,
-   * la neige est raclée sur une bande plus large (`skid`, m de plus de chaque côté).
+   * la neige est raclée sur une bande plus large (`skid`, m de plus de chaque côté) ; skis en travers
+   * (`across`, 0 à 1), les deux sillons n'en font plus qu'un.
    */
-  add(ground: (x: number, y: number) => number, x: number, y: number, heading: number, board: boolean, deep = false, legs?: [SkateLeg, SkateLeg], skid = 0): void {
+  add(ground: (x: number, y: number) => number, x: number, y: number, heading: number, board: boolean, deep = false, legs?: [SkateLeg, SkateLeg], skid = 0, across = 0): void {
     if (Math.hypot(x - this.lastX, y - this.lastY) < (legs ? 0.3 : 0.6)) return;
     this.lastX = x;
     this.lastY = y;
     const [hx, hy] = [Math.cos(heading), -Math.sin(heading)];
     const wide = deep ? 0.045 : 0;
     // Reconstruit la bande : chaque ski a ses deux bords, chacun posé sur la neige.
-    const lanes = board ? [[-0.17 - skid, 0.17 + skid]] : [[-0.185 - skid, -0.055], [0.055, 0.185 + skid]];
+    const half = 0.185 + skid;
+    const lanes = board ? [[-0.17 - skid, 0.17 + skid]] : [[-half, -0.055 + across * (half + 0.055)], [0.055 + across * (half - 0.055), half]];
     const corners = lanes.flatMap(([a, b], i) =>
       [a - wide, b + wide].flatMap((o) => {
         const l = legs?.[i];
@@ -257,5 +259,84 @@ export class SkiTracks {
     });
     this.geo.setIndex(idx);
     this.geo.getAttribute('position').needsUpdate = true;
+  }
+}
+
+/** Les traces de pas : des creux ovales, un par pied posé ; les plus vieux s'effacent. */
+export class Footprints {
+  readonly mesh: THREE.Mesh;
+  private pos: Float32Array;
+  private geo = new THREE.BufferGeometry();
+  private made = 0;
+
+  constructor(private max = 360) {
+    this.pos = new Float32Array(max * 12).fill(-1e5);
+    const uv = new Float32Array(max * 8);
+    const idx: number[] = [];
+    for (let i = 0; i < max; i++) {
+      uv.set([-1, 1, 1, 1, -1, -1, 1, -1], i * 8);
+      idx.push(i * 4, i * 4 + 2, i * 4 + 1, i * 4 + 1, i * 4 + 2, i * 4 + 3);
+    }
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    this.geo.setAttribute('at', new THREE.BufferAttribute(uv, 2));
+    this.geo.setIndex(idx);
+    this.mesh = new THREE.Mesh(
+      this.geo,
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -6,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          attribute vec2 at;
+          varying vec2 vAt;
+          varying float vFar;
+          void main() {
+            vAt = at;
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vFar = -mv.z;
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader: `
+          varying vec2 vAt;
+          varying float vFar;
+          void main() {
+            // Une semelle : plus large devant, un fond à l'ombre, et un bourrelet de neige clair autour.
+            float r = length(vec2(vAt.x / (0.86 + 0.14 * vAt.y), vAt.y));
+            float w = fwidth(r) + 0.04;
+            float hole = 1.0 - smoothstep(0.74 - w, 0.74 + w, r);
+            float rim = (1.0 - hole) * (1.0 - smoothstep(0.8, 1.0, r));
+            float wall = hole * smoothstep(-0.2, 0.75, vAt.x * 0.7 + vAt.y * 0.5);
+            vec3 col = mix(vec3(0.95, 0.97, 1.0), vec3(0.09, 0.16, 0.32), hole);
+            gl_FragColor = vec4(col, (hole * (0.24 + 0.26 * wall) + rim * 0.22) * exp(-vFar * 0.008));
+            #include <colorspace_fragment>
+          }`,
+      }),
+    );
+    this.mesh.frustumCulled = false;
+  }
+
+  clear(): void {
+    this.pos.fill(-1e5);
+    this.geo.getAttribute('position').needsUpdate = true;
+  }
+
+  /** Un pied s'est posé là, pointe vers `heading` : l'empreinte suit la neige `ground`. */
+  add(ground: (x: number, y: number) => number, x: number, y: number, heading: number, size = 1): void {
+    const [sn, cs] = [Math.sin(heading), Math.cos(heading)];
+    const i = this.made++ % this.max;
+    [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(([a, b], k) => {
+      const [r, f] = [a * 0.105 * size, b * 0.215 * size];
+      const [px, py] = [x + cs * r + sn * f, y - sn * r + cs * f];
+      this.pos.set([px, ground(px, py) + 0.015, -py], (i * 4 + k) * 3);
+    });
+    this.geo.getAttribute('position').needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.geo.dispose();
+    (this.mesh.material as THREE.Material).dispose();
   }
 }

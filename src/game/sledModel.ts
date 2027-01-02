@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { painted } from './liftModels';
 import { bar, both, box, curved, type FY, type Geo, glow, hose, merged, sheet, side, wheel } from './parts';
+import { backpack } from './skierModel';
 import type { Sled } from './sled';
 
 const HULL = '#f4a50c';
@@ -114,7 +115,7 @@ const bars = (): Geo[] => [
 ];
 
 /** Le conducteur : assis, penché vers l'avant, les mains au guidon. */
-function rider(jacket: string): Geo[] {
+function rider(jacket: string, pack: boolean): Geo[] {
   const limb = (a: [number, number, number], b: [number, number, number], r: number, r2: number, hex: string) => p(bar(a, b, r, r2, 12), hex);
   const ball = (x: number, y: number, f: number, r: number, hex: string) => p(new THREE.SphereGeometry(r, 14, 10).translate(x, y, -f), hex);
   return [
@@ -139,6 +140,13 @@ function rider(jacket: string): Geo[] {
       p(box(0.12, 0.1, 0.31, s * 0.38, 0.49, -0.08), BLACK),
       p(bar([s * 0.365, 0.6, -0.12], [s * 0.37, 0.68, -0.08], 0.076), DARK),
     ]),
+    // Le sac du pisteur, et ses bretelles.
+    ...(pack
+      ? [
+          backpack('#2b3037', '#fcbf49').rotateX(-0.28).translate(0, 1.6, 0.27),
+          ...both((s) => [p(bar([s * 0.1, 1.53, -0.24], [s * 0.125, 1.52, -0.36], 0.02), '#2b3037'), p(bar([s * 0.105, 1.53, -0.215], [s * 0.125, 1.22, -0.27], 0.022), '#2b3037')]),
+        ]
+      : []),
     p(new THREE.CylinderGeometry(0.07, 0.085, 0.1, 12).translate(0, 1.61, 0.27), BLACK),
     // Le casque, sa visière, le masque et la mentonnière.
     p(new THREE.SphereGeometry(0.15, 22, 16).scale(0.92, 1, 1.06).translate(0, 1.76, 0.235), HELMET),
@@ -164,7 +172,7 @@ export class SledModel {
   private tail = new THREE.MeshBasicMaterial({ color: '#ff2a1a', toneMapped: false });
   private lean = 0;
 
-  constructor(jacket = JACKET) {
+  constructor(jacket = JACKET, pack = false) {
     const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.12, side: THREE.DoubleSide });
     const dull = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.2, side: THREE.DoubleSide });
     const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
@@ -195,7 +203,7 @@ export class SledModel {
     this.bars.position.set(0, 0.98, -0.32);
     this.bars.rotation.order = 'YXZ';
     this.root.add(this.bars);
-    this.man = merged(rider(jacket), cloth);
+    this.man = merged(rider(jacket, pack), cloth);
     this.root.add(this.man);
     // Le pare-brise fumé.
     const arc = (y: number, f: number, r: number) => Array.from({ length: 9 }, (_, i) => new THREE.Vector3((i / 4 - 1) * r, y - Math.abs(i / 4 - 1) ** 2 * 0.05, -(f - (i / 4 - 1) ** 2 * 0.14)));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findShots, finished, judgeRound, load, runout, SHELTER, sheltered, Slide, startRound, type Night, type Shot } from '../src/game/pida';
+import { findShots, finished, judgeRound, load, oneCrest, runout, SHELTER, sheltered, Slide, startRound, type Night, type Shot } from '../src/game/pida';
 import { cellIndex, emptyWorld, Frame, heightAt, PISTE, type World } from '../src/game/world';
 
 const dice = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
@@ -36,6 +36,20 @@ describe('jeu : les points de tir', () => {
       expect(s.piste).toBe('Sous la crête');
     }
     for (const a of shots) for (const b of shots) if (a !== b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(130);
+  });
+  it('à pied, on reste sur une crête : la plus haute qui a de quoi faire', () => {
+    // Le point le plus haut est seul, loin : il est pour une autre équipe.
+    const at = (x: number, y: number) => ({ x, y, crest: [x, y] as [number, number] });
+    const line = [at(-500, 320), at(-340, 320), at(-150, 320)];
+    const far = [at(400, 302), at(560, 302)];
+    const walk = oneCrest(w, [...far, line[1], line[0], line[2]]);
+    expect(walk).toHaveLength(3);
+    for (const s of line) expect(walk).toContain(s);
+    for (let i = 1; i < walk.length; i++) expect(Math.hypot(walk[i].x - walk[i - 1].x, walk[i].y - walk[i - 1].y)).toBeLessThan(240);
+    // Aucune crête à trois points : celle qui en a le plus. Et jamais plus de points que demandé.
+    expect(oneCrest(w, [line[0], ...far])).toHaveLength(2);
+    expect(oneCrest(w, shots, 2)).toHaveLength(2);
+    expect(oneCrest(w, [])).toEqual([]);
   });
   it('rien à tirer si aucune piste n’est menacée', () => expect(findShots(ridge(false))).toEqual([]));
 
@@ -97,5 +111,11 @@ describe('jeu : tirer', () => {
     expect([judgeRound(round).wasted, judgeRound(round).stars]).toEqual([1, 2]);
     round.state = ['fired', 'left', 'left'];
     expect([judgeRound(round).missed, judgeRound(round).stars]).toEqual([1, 1]);
+    // Le temps compte la marche : d'un point loin du suivant, on a plus de temps.
+    const there: Shot = { ...s, crest: [s.crest[0] + 160, s.crest[1]] };
+    expect(startRound([s, there], calm).par - startRound([s, s], calm).par).toBeCloseTo(100);
+    round.state = ['fired', 'fired', 'left'];
+    round.t = round.par + 1;
+    expect(judgeRound(round).stars).toBe(2);
   });
 });

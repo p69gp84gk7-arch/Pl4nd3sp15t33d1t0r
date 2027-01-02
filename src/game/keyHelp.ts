@@ -2,7 +2,7 @@
 import type { Bindings } from './bindings';
 import { GRAB_KEYS, type ActId } from './keys';
 
-export type KeyMode = 'ski' | 'groom' | 'groomEasy' | 'sled' | 'snowski' | 'aid' | 'aidski';
+export type KeyMode = 'ski' | 'groom' | 'groomEasy' | 'sled' | 'snowski' | 'aid' | 'aidski' | 'foot';
 
 /** Une touche telle qu'on la lit sur le clavier, et ses codes (« Z » : la même commande est sur le W en QWERTY). */
 export interface Cap {
@@ -68,12 +68,17 @@ export function keyHelp(mode: KeyMode, b: Bindings): KeyGroup[] {
       row('Motoneige, skis, snowboard', ['swap'], 'à l’arrêt'),
     ],
   });
+  const foot: KeyGroup[] = [
+    { title: 'PIDA', rows: [row('Agir', ['act'], 'tenir, pour certains gestes'), row('Point suivant', ['next']), fixed('Choisir dans la liste', NUMBERS)] },
+    { title: 'À pied', rows: [turn, row('Avancer', ['go']), row('Reculer', ['back'], undefined, ['stop'])] },
+  ];
   const aid: KeyGroup = {
-    title: 'Secours et PIDA',
+    title: 'Secours',
     rows: [row('Agir', ['act'], 'tenir, pour certains gestes'), row('Bilan, matériel, évacuation', ['list']), row('Barquette, traîneau', ['tow'], 'prendre, poser'), row('À faire ensuite', ['next']), fixed('Choisir dans la liste', NUMBERS), row('Motoneige, skis, snowboard', ['swap'], 'à l’arrêt')],
   };
   const sled: KeyGroup = { title: 'Motoneige', rows: [turn, row('Gaz', ['go']), row('Freiner, reculer', ['back'], undefined, ['stop'])] };
   if (mode === 'aidski') return [aid, ...glide, screen()];
+  if (mode === 'foot') return [...foot, screen(row('Tourner la vue', ['look'], 'tenu'))];
   if (mode === 'aid') return [aid, sled, screen(row('Tourner la vue', ['look'], 'tenu'))];
   if (mode === 'ski') return [...glide, screen(row('Carte et point de départ', ['map']))];
   if (mode === 'snowski') return [...glide, guns(false), screen()];

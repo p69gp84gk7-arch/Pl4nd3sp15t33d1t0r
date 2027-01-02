@@ -24,6 +24,9 @@ export interface News {
 
 /** De la plus récente à la plus ancienne. */
 export const NEWS: News[] = [
+  { n: 32, day: '2027-01-02', mode: 'pisteur', title: 'Le PIDA se fait à pied', text: 'Le pisteur marche le long de la crête, les skis sur le dos. Une fois les pistes sûres, il rechausse et descend.' },
+  { n: 31, day: '2027-01-02', mode: 'pisteur', title: 'Un sac à dos pour le pisteur', text: 'Il l’a toujours avec lui, à pied, à skis comme en motoneige.' },
+  { n: 30, day: '2027-01-02', mode: 'ski', title: 'Freiner comme un vrai skieur', text: 'Chasse-neige à petite vitesse ; lancé, il met ses skis en travers et dérape. Il garde toujours la même ligne.' },
   { n: 29, day: '2027-01-01', mode: 'pisteur', title: 'PIDA sur la crête', text: 'Le matin, trouvez les plaques qui menacent les pistes, mettez-vous à l’abri et déclenchez-les avant l’ouverture.' },
   { n: 28, day: '2027-01-01', mode: 'pisteur', title: 'À vous de choisir l’évacuation', text: 'Barquette, traîneau, hélicoptère ou à skis accompagné. La barquette monte aussi sur les télésièges.' },
   { n: 27, day: '2027-01-01', mode: 'pisteur', title: 'Nouveau métier : pisteur secouriste', text: 'La radio appelle : rejoignez la victime, balisez, faites le bilan, mettez le bon matériel, et descendez en douceur.' },

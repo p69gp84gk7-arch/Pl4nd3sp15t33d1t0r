@@ -172,7 +172,9 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   - en **traversée**, les carres tiennent : on ne glisse pas vers le bas, sauf dans une pente très
     raide ou en poudreuse ;
   - **freiner** : on ralentit **droit devant soi**, en gardant sa trajectoire. À skis, c'est le
-    **chasse-neige**, à toutes les vitesses ; en snowboard, la planche se met en travers et la glisse reste droite ;
+    **chasse-neige** à petite vitesse ; au-dessus de 20 km/h environ, c'est le **dérapage latéral** : les deux
+    skis en travers, le buste vers la pente, la neige qui gicle devant, et toujours la même ligne. En snowboard,
+    la planche se met en travers et la glisse reste droite ;
   - le skieur **s'incline** dans le virage selon sa force, **plie les genoux** (plus en virage et
     en vitesse), et garde le **haut du corps tourné vers la pente** ;
   - la caméra suit la trace, et non les skis.
@@ -205,7 +207,7 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
   masque miroir qui reflète le ciel, gants, chaussures à boucles et fixations. Il skie comme un moniteur : le bas du corps
   s'incline dans le virage pendant que le buste reste droit et tourné vers la pente, il plante
   le bâton à chaque virage, se met en boule quand il accélère,
-  fait le chasse-neige pour freiner doucement. Il laisse **ses traces** derrière lui. Ses gestes
+  fait le chasse-neige pour freiner doucement, et dérape skis en travers pour freiner lancé. Il laisse **ses traces** derrière lui. Ses gestes
   sont **souples** : chaque partie du corps suit avec son propre élan, les jambes encaissent le
   relief, le regard annonce le virage ; en l'air, il se déplie, se ramasse, puis tend les jambes
   vers la réception, qu'il amortit. Au téléski, il se laisse tirer, la perche entre les cuisses
@@ -589,11 +591,13 @@ gérant les canons selon le froid et le vent, et **réparer les pannes** qui sur
 ### Pisteur secouriste : secours et PIDA
 
 L'onglet **Pisteur** du menu ouvre la journée d'un pisteur secouriste, à skis, en snowboard ou en
-motoneige. C'est un jeu, pas une formation aux premiers secours ni à l'artifice. Trois missions :
+motoneige pour les secours, à pied pour le PIDA. Quelle que soit sa tenue, il porte un **sac à dos**.
+C'est un jeu, pas une formation aux premiers secours ni à l'artifice. Trois missions :
 
 - **Secours** : trois victimes à secourir, l'une après l'autre ;
 - **Matin : PIDA** : les plaques de neige à déclencher sur la crête, avant l'ouverture ;
-- **Journée complète** : le PIDA, puis les secours quand les pistes ouvrent et que les clients arrivent.
+- **Journée complète** : le PIDA, puis le pisteur rechausse pour les secours, quand les pistes ouvrent et
+  que les clients arrivent.
 
 **Les secours**
 
@@ -619,14 +623,17 @@ motoneige. C'est un jeu, pas une formation aux premiers secours ni à l'artifice
 
 - Le jeu cherche **sur le relief** les pentes sous les crêtes d'où une coulée descendrait sur une piste. La
   neige de la nuit et le **vent** décident lesquelles sont chargées : sous le vent, pas face au vent.
+- Le pisteur est **à pied, les skis sur le dos** (ou le snowboard). Il marche d'un point au suivant, moins
+  vite dans le raide et dans la neige profonde, et laisse ses traces de pas. Sa tournée tient sur **une
+  seule crête**, la plus haute qui a au moins trois points ; les autres crêtes sont pour ses collègues.
 - À chaque point, on **observe et sonde**, puis on décide : **laisser**, ou **poser une charge**. On se met
   ensuite **à l'abri**, on **demande la zone** par radio et on déclenche. La caméra suit la coulée ;
   avancer rend la main.
-- La note compte les points bien jugés, les charges gaspillées et le temps.
+- La note compte les points bien jugés, les charges gaspillées et le temps, marche comprise.
 
 **Commandes** : **E** pour agir (tenu pour baliser ou examiner), **1** à **9** pour choisir, **F** pour passer
 du matériel à l'évacuation, **T** pour prendre ou poser la barquette, **V** pour ce qu'il y a à faire, **X** pour
-changer de motoneige à skis ou snowboard. Sur tablette et téléphone, tout est en boutons ; à la manette,
+changer de motoneige à skis ou snowboard (sauf au PIDA). Sur tablette et téléphone, tout est en boutons ; à la manette,
 **A** pour agir et la croix pour choisir.
 
 ## Éditeur : pistes retirées du plan et ski de randonnée
@@ -1435,7 +1442,7 @@ src/
     solids.ts        les murs des gares, qu'on ne traverse pas
     scene.ts         le décor 3D (relief, pistes, jalons, canons)
     snow.ts          la matière de la neige (damée, poudreuse, rocher)
-    effects.ts       neige soulevée et traces des skis
+    effects.ts       neige soulevée, traces des skis et traces de pas
     trees.ts         les sapins, de près et de loin
     surround.ts      les vraies montagnes autour du domaine
     planDetails.ts   filets, barrières à neige et panneaux du plan
@@ -1483,7 +1490,8 @@ src/
     plantRoom.ts     les salles des machines, visitées à pied, et leur porte
     plantPc.ts       l'ordinateur de l'installation
     sitePanel.ts     le panneau de ce qu'on a devant soi
-    fieldMode.ts     ce que partagent les métiers de terrain : motoneige ou skis, caméra, écran
+    fieldMode.ts     ce que partagent les métiers de terrain : motoneige, skis ou marche, caméra, écran
+    walk.ts          la marche à pied : allure selon la pente, et place de chaque pied
     snowMode.ts      le mode nivoculteur : commandes, caméra, écran
     rescue.ts        les secours : postes, victimes, matériel, évacuation, note
     pida.ts          le PIDA : pentes qui menacent une piste, neige de la nuit, coulée

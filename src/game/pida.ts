@@ -134,17 +134,45 @@ export function findShots(w: World, most = 8): Omit<Shot, 'cm' | 'loaded'>[] {
   return tour(w, shots);
 }
 
-/** L'ordre de la tournée : on part du plus haut, puis toujours au plus proche, en évitant de remonter. */
-function tour<T extends { x: number; y: number }>(w: World, shots: T[]): T[] {
-  const left = [...shots].sort((a, b) => heightAt(w, b.x, b.y) - heightAt(w, a.x, a.y));
-  const out = left.splice(0, 1);
+type Spot = Pick<Shot, 'x' | 'y' | 'crest'>;
+const apart = (a: Spot, b: Spot): number => Math.hypot(a.crest[0] - b.crest[0], a.crest[1] - b.crest[1]);
+
+/** L'ordre de la tournée : toujours au point le plus proche, en évitant de remonter ; on part de celui qui la rend la plus courte. */
+function tour<T extends Spot>(w: World, shots: T[]): T[] {
+  const up = new Map(shots.map((s) => [s, heightAt(w, ...s.crest)]));
+  const cost = (a: T, b: T) => apart(a, b) + Math.max(0, up.get(b)! - up.get(a)!) * 4;
+  const from = (first: T) => {
+    const left = shots.filter((s) => s !== first);
+    const out = [first];
+    let sum = 0;
+    while (left.length) {
+      const me = out[out.length - 1];
+      left.sort((a, b) => cost(me, a) - cost(me, b));
+      sum += cost(me, left[0]);
+      out.push(...left.splice(0, 1));
+    }
+    return { out, sum };
+  };
+  return shots.map(from).sort((a, b) => a.sum - b.sum)[0]?.out ?? [];
+}
+
+/** D'un point au suivant, à pied (m) : plus loin, c'est la crête d'une autre équipe. */
+const AFOOT = 240;
+
+/**
+ * La tournée d'un pisteur à pied : les points d'une même crête, à portée de marche l'un de l'autre.
+ * C'est la plus haute, si elle a de quoi faire ; sinon celle qui a le plus de points.
+ */
+export function oneCrest<T extends Spot>(w: World, shots: T[], most = 5): T[] {
+  const left = [...shots].sort((a, b) => heightAt(w, ...b.crest) - heightAt(w, ...a.crest));
+  const crests: T[][] = [];
   while (left.length) {
-    const me = out[out.length - 1];
-    const cost = (s: T) => Math.hypot(s.x - me.x, s.y - me.y) + Math.max(0, heightAt(w, s.x, s.y) - heightAt(w, me.x, me.y)) * 4;
-    left.sort((a, b) => cost(a) - cost(b));
-    out.push(left.shift()!);
+    const on = left.splice(0, 1);
+    for (const s of on) for (let i = left.length - 1; i >= 0; i--) if (apart(s, left[i]) < AFOOT) on.push(...left.splice(i, 1));
+    crests.push(on);
   }
-  return out;
+  const best = crests.find((c) => c.length > 2) ?? crests.sort((a, b) => b.length - a.length)[0] ?? [];
+  return tour(w, best).slice(0, most);
 }
 
 /** La nuit, au hasard : de la neige et du vent, sinon il n'y aurait rien à faire. */
@@ -297,9 +325,18 @@ export interface Round {
   t: number;
   /** Charges qui restent. */
   charges: number;
+  /** Le temps d'une bonne tournée, à pied (s). */
+  par: number;
 }
 
-export const startRound = (shots: Shot[], n: Night): Round => ({ shots, state: shots.map(() => 'todo'), night: n, t: 0, charges: shots.filter((s) => s.loaded).length + 1 });
+export const startRound = (shots: Shot[], n: Night): Round => ({
+  shots,
+  state: shots.map(() => 'todo'),
+  night: n,
+  t: 0,
+  charges: shots.filter((s) => s.loaded).length + 1,
+  par: shots.reduce((t, s, i) => t + 55 + (i ? apart(s, shots[i - 1]) / 1.6 : 0), 0),
+});
 export const finished = (r: Round): boolean => r.state.every((s) => s === 'fired' || s === 'left');
 
 export interface RoundNote {
@@ -317,7 +354,7 @@ export function judgeRound(r: Round): RoundNote {
   const good = count((s, k) => s.loaded === (k === 'fired'));
   const missed = count((s, k) => s.loaded && k !== 'fired');
   const wasted = count((s, k) => !s.loaded && k === 'fired');
-  const slow = r.t > 75 * r.shots.length ? 1 : 0;
+  const slow = r.t > r.par ? 1 : 0;
   // Une plaque oubliée au-dessus d'une piste, c'est le plus grave.
   const stars = Math.max(0, 3 - missed * 2 - wasted - slow) as RoundNote['stars'];
   return { good, missed, wasted, all: r.shots.length, t: r.t, stars };

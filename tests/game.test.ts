@@ -1084,6 +1084,36 @@ describe('jeu : le personnage', () => {
     expect(Math.max(...speeds)).toBeLessThan(6);
   });
 
+  it('freine en chasse-neige à petite vitesse, skis en travers quand il est lancé', () => {
+    /** L'angle de chaque ski avec la marche (radians), une seconde après avoir freiné à cette vitesse. */
+    const skis = (speed: number, m: Partial<Motion> = {}) => {
+      const k = new SkierModel();
+      for (let i = 0; i < 90; i++) k.update({ ...still, speed, steep: 0.3, ...m, brake: i > 30 }, 1 / 60);
+      const { skis } = k as unknown as { skis: THREE.Group[] };
+      k.root.updateMatrixWorld(true);
+      return { k, yaw: skis.map((s) => { const d = new THREE.Vector3(0, 0, -1).transformDirection(s.matrixWorld); return Math.atan2(d.x, -d.z); }) };
+    };
+    // Chasse-neige : les deux spatules se rapprochent, l'un à droite, l'autre à gauche.
+    const slow = skis(4);
+    expect(slow.yaw[0]).toBeGreaterThan(0.25);
+    expect(slow.yaw[1]).toBeLessThan(-0.25);
+    expect(slow.k.across).toBe(0);
+    // Dérapage : les deux skis ensemble, presque en travers ; du côté où l'on tourne.
+    for (const steer of [-1, 1]) {
+      const fast = skis(14, { steer });
+      for (const a of fast.yaw) expect(a * steer).toBeGreaterThan(1.15);
+      expect(fast.k.across).toBeGreaterThan(0.9);
+    }
+    // En traversée, la pente à droite : on pivote vers le haut, à gauche.
+    for (const a of skis(14, { toFall: 1.3 }).yaw) expect(a).toBeLessThan(-0.7);
+    // Une fois en travers, il le reste jusqu'à l'arrêt ; la touche lâchée, les skis reviennent dans la marche.
+    const { k } = skis(14);
+    for (let i = 0; i < 60; i++) k.update({ ...still, speed: 2, steep: 0.3, brake: true }, 1 / 60);
+    expect(k.across).toBeGreaterThan(0.9);
+    for (let i = 0; i < 60; i++) k.update({ ...still, speed: 2, steep: 0.3 }, 1 / 60);
+    expect(k.across).toBe(0);
+  });
+
   it('pousse dans l’axe : pas du patineur, bâtons parallèles à la marche, même en traversée', () => {
     // Face à l'est, en travers d'une pente qui descend vers le sud.
     const k = new SkierModel();
@@ -1233,7 +1263,7 @@ describe('jeu : le personnage', () => {
   });
 
   it('sur la neige damée, les skis ne passent jamais sous la surface', () => {
-    for (const m of [{}, { turnG: 0.9, speed: 15 }, { turnG: -0.9, speed: 15 }, { brake: true, speed: 3 }, { push: true, speed: 20 }])
+    for (const m of [{}, { turnG: 0.9, speed: 15 }, { turnG: -0.9, speed: 15 }, { brake: true, speed: 3 }, { brake: true, speed: 16 }, { push: true, speed: 20 }])
       for (const board of [false, true]) {
         const low = lowest(m, board).min.y;
         expect(low).toBeGreaterThan(-0.03);
