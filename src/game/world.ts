@@ -51,7 +51,7 @@ export interface GameSource {
   /** Filets de protection (« net ») et barrières à neige (« snow_fence ») de l'Éditeur. */
   fences?: { line: Position[]; kind: string }[];
   /** Points du plan à signaler sur place : restaurants, secours, toilettes, locaux techniques… */
-  signs?: { coord: Position; label: string; color: string }[];
+  signs?: { coord: Position; label: string; color: string; kind?: string }[];
   /** Sommets et cols qui ont un nom, avec leur altitude officielle (m) si connue. */
   peaks?: { coord: Position; name: string; ele?: number }[];
 }
@@ -195,7 +195,7 @@ export interface World {
   /** Filets de protection et barrières à neige (lignes en m, repère local). */
   fences: { kind: string; pts: [number, number][] }[];
   /** Panneaux des points du plan. */
-  signs: { x: number; y: number; label: string; color: string }[];
+  signs: { x: number; y: number; label: string; color: string; /** Sa catégorie dans l'Éditeur (« first_aid » : un poste de secours). */ kind?: string }[];
   /** Sommets et cols du domaine (m, repère local). */
   peaks: { x: number; y: number; name: string; ele?: number }[];
   /** Pentes accentuées : facteur appliqué aux altitudes, au-dessus de l'altitude `base`. */
@@ -610,7 +610,7 @@ export function paintWorld(w: World, src: GameSource, edits: MapEdits = NO_EDITS
     // Un service situé dans un bâtiment : le panneau est planté devant.
     const house = buildingAt(w, p[0], p[1]);
     const [x, y] = house ? outsideRing(house.ring, p[0], p[1], 2.5) : p;
-    return [{ x, y, label: s.label, color: s.color }];
+    return [{ x, y, label: s.label, color: s.color, ...(s.kind ? { kind: s.kind } : {}) }];
   });
 }
 

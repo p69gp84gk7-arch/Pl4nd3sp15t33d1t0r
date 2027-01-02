@@ -189,3 +189,25 @@ describe('jeu : les clients sur les pistes', () => {
     expect(one.on).toBe(true);
   });
 });
+
+describe('jeu : les clients autour d’un secours', () => {
+  it('ils contournent la victime, sans personne à moins de la distance balisée', () => {
+    const w = world(wide);
+    const c = new Crowd(w, new Ways(w), 30, () => undefined, dice(11));
+    const at = me(0, 200);
+    const hurt = { x: 0, y: 40, r: 7 };
+    c.fill(at);
+    for (const o of c.clients) if (Math.hypot(o.x - hurt.x, o.y - hurt.y) < 15) o.on = false;
+    let passed = 0;
+    const before = new Map<Client, number>();
+    for (let t = 0; t < 60; t += 0.05) {
+      c.update(0.05, at, hurt);
+      for (const o of skiing(c)) {
+        expect(Math.hypot(o.x - hurt.x, o.y - hurt.y)).toBeGreaterThan(hurt.r - 2);
+        if ((before.get(o) ?? 0) > hurt.y && o.y <= hurt.y) passed++;
+        before.set(o, o.y);
+      }
+    }
+    expect(passed).toBeGreaterThan(5);
+  });
+});

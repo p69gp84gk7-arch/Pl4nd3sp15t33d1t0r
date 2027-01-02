@@ -7,7 +7,7 @@ import { icon, type IconName } from '../ui/glyphs';
 import { mine, saveKeys, type Change } from './bindings';
 import { ACTS, codeOf, type ActId } from './keys';
 
-export type KeyTab = 'tous' | 'ski' | 'damage' | 'nivoculteur' | 'souris';
+export type KeyTab = 'tous' | 'ski' | 'damage' | 'nivoculteur' | 'pisteur' | 'souris';
 const TABS: Record<KeyTab, { label: string; glyph: IconName; acts: ActId[]; hint: string }> = {
   tous: { label: 'Tous les jeux', glyph: 'gamepad', acts: ['left', 'right', 'go', 'back', 'camera', 'restart'], hint: 'À skis, à la dameuse et en motoneige. Échap ouvre toujours la pause.' },
   ski: { label: 'Ski, snowboard', glyph: 'mountain-snow', acts: ['jump', 'grab', 'rewind', 'lift', 'map'], hint: 'Les chiffres 1 à 9 font toujours une figure précise, en l’air.' },
@@ -18,6 +18,7 @@ const TABS: Record<KeyTab, { label: string; glyph: IconName; acts: ActId[]; hint
     hint: 'Le curseur de vitesse se pousse aussi en tenant Maj, avec « Avancer » ou « Reculer ».',
   },
   nivoculteur: { label: 'Nivoculteur', glyph: 'snowflake', acts: ['act', 'next', 'pc', 'aim', 'turnLeft', 'turnRight', 'raise', 'lower', 'tow', 'list', 'swap', 'stop'], hint: 'À skis, les touches du ski marchent aussi. Les chiffres choisissent toujours dans la liste.' },
+  pisteur: { label: 'Pisteur', glyph: 'siren', acts: ['act', 'next', 'tow', 'list', 'swap', 'stop'], hint: 'Les mêmes touches que le nivoculteur. À skis, celles du ski marchent aussi, et les chiffres choisissent dans la liste.' },
   souris: { label: 'Souris', glyph: 'mouse', acts: ['look'], hint: 'Les boutons et la molette peuvent aussi servir à toutes les autres commandes : choisissez une case dans un autre onglet, puis cliquez ou tournez la molette.' },
 };
 

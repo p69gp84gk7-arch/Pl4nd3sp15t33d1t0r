@@ -7,9 +7,9 @@
  * Une lettre est celle écrite sur la touche, quel que soit le clavier (voir `codeOf`).
  */
 
-/** Les jeux, chacun avec ses commandes. Le nivoculteur à skis a aussi celles du ski. */
-export type Board = 'ski' | 'damage' | 'nivoculteur';
-const ALL: Board[] = ['ski', 'damage', 'nivoculteur'];
+/** Les jeux, chacun avec ses commandes. À skis, le nivoculteur et le pisteur ont aussi celles du ski. */
+export type Board = 'ski' | 'damage' | 'nivoculteur' | 'pisteur';
+const ALL: Board[] = ['ski', 'damage', 'nivoculteur', 'pisteur'];
 
 export interface Act {
   /** Ce que fait la commande, pour la fenêtre des réglages. */
@@ -33,6 +33,8 @@ const blade = (name: string, ...keys: string[]): Act => ({ name, in: ['damage'],
 const groom = (name: string, ...keys: string[]): Act => ({ name, in: ['damage'], keys: keys.map((k) => [k]) });
 /** Ce qui ne sert que devant un canon peut partager une touche du ski ; le reste (`also`), non. */
 const snow = (name: string, ...keys: string[]): Act => ({ name, in: ['nivoculteur'], keys: keys.map((k) => [k]) });
+/** Les commandes que le pisteur a aussi : les mêmes touches pour les deux métiers. */
+const field = (name: string, ...keys: string[]): Act => ({ ...snow(name, ...keys), in: ['nivoculteur', 'pisteur'] });
 const also = 'ski' as const;
 
 const acts = {
@@ -72,20 +74,20 @@ const acts = {
   faster: groom('Curseur de vitesse : plus vite'),
   slower: groom('Curseur de vitesse : moins vite'),
 
-  act: { name: 'Agir : allumer, relever, réparer, entrer', in: ['nivoculteur'], keys: [['KeyE'], ['Enter']], hold: true },
-  next: { ...snow('Alarme suivante', 'KeyV'), also },
+  act: { name: 'Agir : allumer, réparer, soigner, entrer', in: ['nivoculteur', 'pisteur'], keys: [['KeyE'], ['Enter']], hold: true },
+  next: { ...field('À faire ensuite', 'KeyV'), also },
   pc: { ...snow('Ordinateur', 'KeyP'), also },
   aim: snow('Orienter le canon', 'KeyO'),
   turnLeft: { ...snow('Canon : tourner à gauche', 'KeyB', 'WheelUp'), hold: true },
   turnRight: { ...snow('Canon : tourner à droite', 'KeyN', 'WheelDown'), hold: true },
   raise: { ...snow('Canon : relever', 'KeyI'), hold: true },
   lower: { ...snow('Canon : baisser', 'KeyK'), hold: true },
-  tow: { ...snow('Remorque : accrocher, poser', 'KeyT'), also },
-  list: snow('Regarder ou réparer (en Pro)', 'KeyF'),
-  swap: { ...snow('Motoneige, skis, snowboard', 'KeyX'), also },
-  stop: { ...snow('Motoneige : freiner', 'Space'), hold: true },
+  tow: { ...field('Remorque, barquette : prendre, poser', 'KeyT'), also },
+  list: field('Panneau : l’autre liste', 'KeyF'),
+  swap: { ...field('Motoneige, skis, snowboard', 'KeyX'), also },
+  stop: { ...field('Motoneige : freiner', 'Space'), hold: true },
 
-  look: { name: 'Tourner la vue (tenu)', in: ['damage', 'nivoculteur'], keys: [['Mouse0']], hold: true, mouse: true },
+  look: { name: 'Tourner la vue (tenu)', in: ['damage', 'nivoculteur', 'pisteur'], keys: [['Mouse0']], hold: true, mouse: true },
 } satisfies Record<string, Act>;
 export type ActId = keyof typeof acts;
 export const ACTS: Readonly<Record<ActId, Act>> = acts;
@@ -138,3 +140,5 @@ export const EASY_TOOLS: ActId[] = ['blade', 'rope', 'radar', 'faster', 'slower'
 /** Le nivoculteur : ce qu'on tient (les quatre premières conduisent la motoneige, ou font marcher dans une salle). */
 export const SNOW_KEYS = { ...each('left', 'right', 'go', 'turnLeft', 'turnRight', 'raise', 'lower', 'act'), back: all('back', 'stop') };
 export const SNOW_TAPS = taps('pc', 'next', 'tow', 'aim', 'list', 'swap');
+/** Le pisteur : il tient les mêmes commandes que le nivoculteur. */
+export const PATROL_TAPS = taps('next', 'tow', 'list', 'swap');

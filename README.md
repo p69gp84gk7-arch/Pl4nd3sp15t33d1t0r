@@ -330,7 +330,7 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Les remontées sont en dur** : on ne traverse ni les pylônes, ni les murs des gares, à skis comme avec
   les machines. En les frôlant, on glisse le long ; de face et vite, on tombe.
 - **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, placer le départ sur la carte, choisir un autre départ,
-  les **touches et la souris** du mode en cours (ski libre, damage, nivoculteur ; repliées sur tablette et
+  les **touches et la souris** du mode en cours (ski libre, damage, nivoculteur, pisteur ; repliées sur tablette et
   téléphone), et les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
     caméra en haut de l'écran) ;
@@ -357,12 +357,14 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
 
-Le menu du jeu a huit onglets (le dernier, **Réglages**, est celui du menu pause) :
+Le menu du jeu a neuf onglets (le dernier, **Réglages**, est celui du menu pause) :
 
 - **Départs** : la liste des départs ci-dessus.
 - **Damage** : prendre la dameuse (voir plus bas), et ce qui est déjà fait cette nuit.
 - **Nivoculteur** : la neige de culture, en motoneige, à skis ou en snowboard (voir plus bas), avec la
   difficulté et le bilan.
+- **Pisteur** : secours aux blessés et PIDA sur la crête (voir plus bas), avec la mission, la difficulté et
+  la meilleure note de chacune.
 - **Défis** : une descente chronométrée par piste nommée (assez longue), du haut jusqu'au
   bas de la piste. Une banderole rouge marque l'arrivée, le chrono part au premier mouvement.
   Médailles d'**or**, d'**argent** et de **bronze** selon le temps (calculé d'après la longueur
@@ -583,6 +585,49 @@ gérant les canons selon le froid et le vent, et **réparer les pannes** qui sur
   - manette : stick gauche et gâchettes pour conduire, **A** pour agir, **X** orienter (puis la croix),
     **Y** remorque, **LB** ordinateur, **RB** alarme suivante, **B** caméra ; en Pro, la croix choisit
     quoi regarder ou réparer.
+
+### Pisteur secouriste : secours et PIDA
+
+L'onglet **Pisteur** du menu ouvre la journée d'un pisteur secouriste, à skis, en snowboard ou en
+motoneige. C'est un jeu, pas une formation aux premiers secours ni à l'artifice. Trois missions :
+
+- **Secours** : trois victimes à secourir, l'une après l'autre ;
+- **Matin : PIDA** : les plaques de neige à déclencher sur la crête, avant l'ouverture ;
+- **Journée complète** : le PIDA, puis les secours quand les pistes ouvrent et que les clients arrivent.
+
+**Les secours**
+
+- **Les postes de secours** sont ceux du plan (Éditeur, repère « Secours »). Si le plan n'en a pas, le jeu en
+  met en haut des grandes remontées, et un point de remise au pied de la station.
+- **L'appel** : la radio dit ce qui s'est passé et sur quelle piste ; la flèche y mène, en conseillant une
+  remontée si elle évite de monter.
+- **Sur place**, dans l'ordre : **baliser** (deux skis en croix, plus haut ; les clients s'écartent), **faire
+  le bilan**, puis mettre **le matériel** : attelle, écharpe, pansement, couverture de survie, collier
+  cervical, matelas coquille, oxygène. Douze situations, de l'entorse du genou à l'enfant perdu.
+  - **Débutant** : le bilan se fait d'un geste, et dit ce qu'il faut ;
+  - **Pro** : on regarde soi-même (parole, respiration, douleur, mains et pieds, peau), puis on choisit seul.
+- **L'évacuation**, au choix :
+  - **à skis, accompagné** : la personne suit ;
+  - la **barquette**, tirée à skis. On en prend une au poste (deux par poste), ou on la demande par radio ;
+  - le **traîneau**, derrière la motoneige ;
+  - l'**hélicoptère**, s'il y a la place de se poser loin des câbles et si le vent le permet.
+- **Les télésièges et les cabines montent les barquettes** ; les téléskis, non.
+- **La descente** se fait en douceur : trop vite ou dans les bosses, le confort de la victime baisse.
+- **La note** de chaque secours, sur 100 : arrivée, balisage, bilan, matériel, évacuation, descente.
+
+**Le PIDA**
+
+- Le jeu cherche **sur le relief** les pentes sous les crêtes d'où une coulée descendrait sur une piste. La
+  neige de la nuit et le **vent** décident lesquelles sont chargées : sous le vent, pas face au vent.
+- À chaque point, on **observe et sonde**, puis on décide : **laisser**, ou **poser une charge**. On se met
+  ensuite **à l'abri**, on **demande la zone** par radio et on déclenche. La caméra suit la coulée ;
+  avancer rend la main.
+- La note compte les points bien jugés, les charges gaspillées et le temps.
+
+**Commandes** : **E** pour agir (tenu pour baliser ou examiner), **1** à **9** pour choisir, **F** pour passer
+du matériel à l'évacuation, **T** pour prendre ou poser la barquette, **V** pour ce qu'il y a à faire, **X** pour
+changer de motoneige à skis ou snowboard. Sur tablette et téléphone, tout est en boutons ; à la manette,
+**A** pour agir et la croix pour choisir.
 
 ## Éditeur : pistes retirées du plan et ski de randonnée
 
@@ -1438,7 +1483,12 @@ src/
     plantRoom.ts     les salles des machines, visitées à pied, et leur porte
     plantPc.ts       l'ordinateur de l'installation
     sitePanel.ts     le panneau de ce qu'on a devant soi
+    fieldMode.ts     ce que partagent les métiers de terrain : motoneige ou skis, caméra, écran
     snowMode.ts      le mode nivoculteur : commandes, caméra, écran
+    rescue.ts        les secours : postes, victimes, matériel, évacuation, note
+    pida.ts          le PIDA : pentes qui menacent une piste, neige de la nuit, coulée
+    patrolModels.ts  victime, barquette, traîneau, hélicoptère et coulée en 3D
+    patrolMode.ts    le mode pisteur : commandes, caméra, écran
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage
   editor/            l'éditeur
     store.ts         liste des objets, annuler / rétablir, mise à jour OSM

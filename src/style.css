@@ -8291,6 +8291,44 @@ body.mode-game #map {
     display: none;
   }
 }
+/* Téléphone debout : le panneau de la victime se tasse en bas, elle se voit au-dessus. */
+@media (max-width: 760px) {
+  .patrol.at-fault .groom-bar {
+    display: none;
+  }
+  .patrol .site-acts.cares {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .patrol .site-acts:is(.cares, .ways) .groom-act {
+    padding: 4px 6px;
+    white-space: normal;
+    line-height: 1.15;
+  }
+}
+/* Pisteur : sur un grand écran, le panneau de la victime est à droite, et la caméra la montre à gauche. */
+@media (min-width: 900px) and (min-height: 481px) {
+  .patrol.at-fault .groom-low {
+    left: auto;
+    right: 14px;
+    transform: none;
+    align-items: stretch;
+    width: 372px;
+  }
+  .patrol.at-fault .site {
+    width: 100%;
+  }
+  .patrol.at-fault .groom-bar {
+    justify-content: center;
+  }
+  .patrol .site-acts:is(.cares, .ways) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .patrol .site-acts:is(.cares, .ways) .groom-act:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
 .nivo.indoors .nivo-top {
   top: 80px;
 }
@@ -9012,6 +9050,20 @@ body.mode-game #map {
   padding: 7px 0;
   border-top: 1px solid var(--line);
   font-variant-numeric: tabular-nums;
+}
+/* Le bilan d'un secours : ce qui a coûté des points s'explique dessous. */
+.aid-done p small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.3;
+}
+.aid-done p.low b {
+  color: #b3261e;
+}
+.aid-done p.total {
+  font-weight: 700;
 }
 .nivo-stars {
   display: flex;
