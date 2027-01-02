@@ -171,8 +171,8 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
     neige gicle et l'on ralentit. Enchaîner les virages sert donc à garder sa vitesse en main ;
   - en **traversée**, les carres tiennent : on ne glisse pas vers le bas, sauf dans une pente très
     raide ou en poudreuse ;
-  - **freiner** : lentement, c'est le **chasse-neige** ; plus vite, les skis se mettent en
-    **travers** et l'on dérape jusqu'à l'arrêt ;
+  - **freiner** : on ralentit **droit devant soi**, en gardant sa trajectoire. À skis, c'est le
+    **chasse-neige**, à toutes les vitesses ; en snowboard, la planche se met en travers et la glisse reste droite ;
   - le skieur **s'incline** dans le virage selon sa force, **plie les genoux** (plus en virage et
     en vitesse), et garde le **haut du corps tourné vers la pente** ;
   - la caméra suit la trace, et non les skis.
@@ -330,7 +330,7 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - **Les remontées sont en dur** : on ne traverse ni les pylônes, ni les murs des gares, à skis comme avec
   les machines. En les frôlant, on glisse le long ; de face et vite, on tombe.
 - **Menu pause** (bouton **Pause** ou **Échap**) : continuer, recommencer, placer le départ sur la carte, choisir un autre départ,
-  les **touches et la souris** du mode en cours (ski libre, damage, nivoculteur ; repliées sur tablette et
+  les **touches et la souris** du mode en cours (ski libre, damage, nivoculteur, pisteur ; repliées sur tablette et
   téléphone), et les réglages, gardés dans l'appareil :
   - **Caméra** : proche, normale, éloignée, yeux du skieur ou de côté (aussi avec le bouton
     caméra en haut de l'écran) ;
@@ -357,12 +357,14 @@ entre deux pistes qui se touchent ou que séparent quelques mètres de neige.
 - Le relief est gardé dans l'appareil : la deuxième partie démarre en quelques secondes.
 - Une modification du plan (pistes, forêts, remontées) est reprise dans le jeu.
 
-Le menu du jeu a huit onglets (le dernier, **Réglages**, est celui du menu pause) :
+Le menu du jeu a neuf onglets (le dernier, **Réglages**, est celui du menu pause) :
 
 - **Départs** : la liste des départs ci-dessus.
 - **Damage** : prendre la dameuse (voir plus bas), et ce qui est déjà fait cette nuit.
 - **Nivoculteur** : la neige de culture, en motoneige, à skis ou en snowboard (voir plus bas), avec la
   difficulté et le bilan.
+- **Pisteur** : secours aux blessés et PIDA sur la crête (voir plus bas), avec la mission, la difficulté et
+  la meilleure note de chacune.
 - **Défis** : une descente chronométrée par piste nommée (assez longue), du haut jusqu'au
   bas de la piste. Une banderole rouge marque l'arrivée, le chrono part au premier mouvement.
   Médailles d'**or**, d'**argent** et de **bronze** selon le temps (calculé d'après la longueur
@@ -375,8 +377,11 @@ Le menu du jeu a huit onglets (le dernier, **Réglages**, est celui du menu paus
   points, 10 km skiés, 20 clients touchés, 2 000 points sans chuter, une médaille d'or…). Un bouton efface tout.
 - **Carte** : refaire le domaine du jeu (voir juste après). Visible seulement par qui a accès à toute l'application.
 - **Équipement** : **skis** ou **snowboard** (le snowboard va un peu moins vite sur piste
-  damée mais mieux dans la poudreuse, et tourne plus large), et les couleurs de la **veste**,
-  du **pantalon**, du **casque** et des **skis** (ou de la planche).
+  damée mais mieux dans la poudreuse, et tourne plus large), et la tenue. Huit **personnages** tout
+  prêts (Classique, Freestyle, Course, Années 80, Doudoune, Hors-piste, Tout noir, Pisteur), ou **à sa
+  façon** : six **coupes** de tenue, casque, bonnet ou bandeau, masque ou lunettes de soleil, sac à dos,
+  teinte de peau, et la couleur de la veste, des motifs, du pantalon, du casque et des skis (ou de la
+  planche). Le personnage s'affiche en grand : on le fait tourner en glissant dessus.
 
 À la fin d'une descente (quand on prend une remontée), un petit bilan s'affiche : distance,
 temps, vitesse maximale, points de figures. La tenue et la progression sont gardées dans l'appareil (une
@@ -392,16 +397,25 @@ Quatre outils :
   **pente gardée** (0 à 15 %), sa **hauteur** (en déblai ou en remblai, ± 4 m) et la longueur du **talus** qui
   rejoint le terrain. On le glisse pour le déplacer, et ses deux flèches règlent sa taille. Les plats que le jeu fait
   seul au pied et en haut des **remontées** se règlent aussi. En vert : ce qui est déjà presque plat (moins de 5 %) ;
-- **Pistes** : toucher une piste montre sa **largeur à cet endroit**. On l'élargit ou on la rétrécit **là**, sur la
-  longueur voulue, ou **partout**. Tirer une seule flèche ne change qu'un bord. Jalons, neige damée et forêt suivent ;
-- **Canons** et **Ancrages** : glisser pour déplacer, toucher un endroit libre pour en ajouter (perche ou
-  ventilateur, numéro), « Enlever » ; ce qu'on a enlevé reste marqué d'une croix et se remet.
+- **Pistes** : toucher une piste, puis choisir ce qu'on règle. Jalons, neige damée et forêt suivent toujours :
+  - **Tracé** : des points violets le long de la piste ; en tirer un déplace la piste là, avec ses canons, sans changer
+    sa largeur. Le plan d'origine reste en pointillé ;
+  - **Longueur** : tirer la flèche d'un bout (ou son curseur) allonge la piste, même en tournant, ou la raccourcit ;
+  - **Largeur** : élargir ou rétrécir **à cet endroit**, sur la longueur voulue, ou **toute la piste**. Tirer une seule
+    flèche ne change qu'un bord ;
+  - **Dévers** : de combien la neige penche d'un bord à l'autre (± 25 %), à cet endroit ou partout. Le milieu de la
+    piste garde son altitude, un talus rejoint le terrain, et une flèche montre le côté bas ;
+- **Canons** : glisser pour déplacer, tirer la flèche pour **tourner**, curseur pour l'**inclinaison**. La flèche est
+  verte si la neige tombe sur une piste, orange sinon ; « Tourner vers la piste » la remet dessus, pour un canon ou
+  pour tous. Toucher un endroit libre en ajoute un (perche ou ventilateur, numéro), « Enlever » l'enlève ;
+- **Ancrages** : glisser, ajouter, enlever. Ce qu'on a enlevé reste marqué d'une croix et se remet.
 
 Chaque changement **s'annule** (bouton ou Ctrl+Z) et s'enregistre aussitôt avec le plan, donc aussi dans le tableur,
 d'où les autres joueurs la reçoivent. « Aller voir » rejoint l'endroit à
 skis, « D'origine » défait une retouche, « Remettre la carte d'origine » les défait toutes. Au clavier : les flèches
 déplacent d'un mètre (cinq avec Maj), Suppr enlève, Échap lâche puis ferme. Les retouches valent pour le ski, le
-damage et le nivoculteur ; changer la largeur des pistes ou la place des canons recommence la nuit de damage.
+damage et le nivoculteur ; changer une piste ou la place des canons recommence la nuit de damage. Un canon tourné sur
+la carte reste réglable par le nivoculteur ; si la carte le tourne de nouveau, elle l'emporte.
 Une retouche dont la piste, le canon ou l'ancrage n'est plus sur le plan est simplement laissée de côté.
 
 **Les nouveautés** sont annoncées aux joueurs. Tant qu'il y en a à lire, l'onglet **Jeu** porte un point
@@ -459,6 +473,8 @@ n'est pas compté.
 - **Le treuil** : sans lui, la machine patine au-delà de 50 % de pente environ, bien avant si la lame
   est pleine. Machine arrêtée à moins de 30 m d'un **poteau orange**, on accroche le câble (1 000 m) :
   elle tient, descend et remonte les pistes les plus raides.
+  Le câble **pend**, se tend sous l'effort et se pose sur la neige ; il **contourne** les arbres, les
+  pylônes, les canons et les bâtiments qu'il touche (un message le dit), et s'en dégage quand on revient.
 - **Les ancrages** sont ceux du plan, avec leur numéro : dans l'Éditeur, on les pose un par un
   (« Ancrage de treuil ») ou on **importe** le fichier KMZ ou KML de la station, et le jeu les reprend.
   Tant qu'il n'y en a aucun, le jeu en place en haut des passages raides.
@@ -500,8 +516,18 @@ n'est pas compté.
 ### Nivoculteur : la neige de culture
 
 L'onglet **Nivoculteur** du menu ouvre la journée du nivoculteur, de 7 h à 15 h (une douzaine de
-minutes de jeu), en motoneige, à skis ou en snowboard. Le but : **faire de la neige**, et **réparer les pannes** qui s'enchaînent sur tout
-le domaine, le plus vite possible.
+minutes de jeu), en motoneige, à skis ou en snowboard. Le but : **enneiger les pistes demandées** en
+gérant les canons selon le froid et le vent, et **réparer les pannes** qui surviennent.
+
+- **Les pistes du jour** : chaque journée demande de la neige sur quelques pistes (en m³). Seule compte
+  la bonne neige **tombée sur la piste**. L'avancement s'affiche en haut de l'écran et sur l'ordinateur.
+- **Le froid et l'ouverture** : chaque canon a trois ouvertures (couronnes d'une perche, débit d'un
+  ventilateur), ou un réglage **automatique**. Plus il fait froid, plus on peut ouvrir ; trop ouvert pour le
+  froid qu'il fait, le canon fait de la **neige humide**, puis de la **glace**, qui ne compte pas. Il fait meilleur à
+  midi qu'au matin : ce qui allait à 8 h ne va plus à 13 h.
+- **Le vent et l'orientation** : le vent pousse la neige, et il tourne dans la journée. Le jeu montre la
+  part qui tombe sur la piste ; quand elle passe à côté, le canon est à **tourner**. Un repère orange et
+  le bouton **À faire** mènent au prochain canon à régler ou à réparer.
 
 - **Se déplacer**, au choix dans le menu, dans la pause, ou en jouant (à l'arrêt, bouton aux deux
   flèches ou touche **X**) :
@@ -519,8 +545,9 @@ le domaine, le plus vite possible.
 - **Les canons** : ceux du plan, en perches (**Rubis**) ou en ventilateurs (**TR8**), dessinés d'après
   les vrais, sans logo. Arrêté tout près, on peut :
   - l'**allumer** ou l'**arrêter** : la neige sort vraiment, et le tas grossit à vue d'œil ;
-  - l'**orienter** (direction et inclinaison) : un rond au sol montre où tombe la neige, vert sur
-    une piste, orange à côté ;
+  - l'**orienter** (direction et inclinaison) : un rond au sol montre où tombe la neige **avec le vent
+    du moment**, vert sur une piste, orange à côté ;
+  - régler son **ouverture** (**0** automatique, **1** à **3**) ;
   - le **déplacer** : on l'accroche derrière la motoneige et on le pose au bord de n'importe quelle
     piste (pas en forêt, ni contre un bâtiment, un autre canon ou un module de snowpark).
 - **L'installation** : l'eau part du lac, les pompes la mettent en pression, les compresseurs font
@@ -533,13 +560,14 @@ le domaine, le plus vite possible.
   machines ») : la porte se met sur le bâtiment le plus proche. Sans repère, pas de salle, et les
   machines ne tombent pas en panne.
 - **L'ordinateur** (dans la salle 1, ou emporté partout) :
-  - **Vue d'ensemble** : froid, canons en marche, eau, neige, électricité, schéma de l'installation et
-    courbes de la journée ;
+  - **Vue d'ensemble** : pistes du jour, prévision du froid et du vent pour les heures à venir, canons en marche, eau, neige,
+    électricité, schéma de l'installation et courbes de la journée ;
   - **Carte** : tous les canons, à toucher pour les allumer ou les arrêter ;
-  - **Enneigeurs** : la liste par piste, avec « tout allumer » et « tout arrêter » ;
+  - **Enneigeurs** : la liste par piste, avec « tout allumer », « tout arrêter », et l'ouverture de toute la piste ou
+    de chaque canon ; « Y aller » mène à un canon mal tourné ;
   - **Machines** : les pompes et compresseurs, à la main ou en **automatique**, et la pression ;
   - **Alarmes** : les pannes en cours, « J'y vais », et le réarmement à distance en Pro.
-- **Le bilan** : de zéro à trois étoiles selon la part des pannes réparées, le temps moyen et les
+- **Le bilan** : de zéro à trois étoiles selon la neige faite sur les pistes du jour (pour les deux tiers), puis la part des pannes réparées, le temps moyen et les
   erreurs, avec la neige produite et la part tombée sur les pistes. La meilleure journée est gardée.
 - **Dans les autres modes** : les canons restent **où on les a mis et tournés**, à ski comme à la
   dameuse, et la dameuse trouve **leurs tas** à étaler. C'est enregistré **avec le plan**, donc aussi
@@ -557,6 +585,49 @@ le domaine, le plus vite possible.
   - manette : stick gauche et gâchettes pour conduire, **A** pour agir, **X** orienter (puis la croix),
     **Y** remorque, **LB** ordinateur, **RB** alarme suivante, **B** caméra ; en Pro, la croix choisit
     quoi regarder ou réparer.
+
+### Pisteur secouriste : secours et PIDA
+
+L'onglet **Pisteur** du menu ouvre la journée d'un pisteur secouriste, à skis, en snowboard ou en
+motoneige. C'est un jeu, pas une formation aux premiers secours ni à l'artifice. Trois missions :
+
+- **Secours** : trois victimes à secourir, l'une après l'autre ;
+- **Matin : PIDA** : les plaques de neige à déclencher sur la crête, avant l'ouverture ;
+- **Journée complète** : le PIDA, puis les secours quand les pistes ouvrent et que les clients arrivent.
+
+**Les secours**
+
+- **Les postes de secours** sont ceux du plan (Éditeur, repère « Secours »). Si le plan n'en a pas, le jeu en
+  met en haut des grandes remontées, et un point de remise au pied de la station.
+- **L'appel** : la radio dit ce qui s'est passé et sur quelle piste ; la flèche y mène, en conseillant une
+  remontée si elle évite de monter.
+- **Sur place**, dans l'ordre : **baliser** (deux skis en croix, plus haut ; les clients s'écartent), **faire
+  le bilan**, puis mettre **le matériel** : attelle, écharpe, pansement, couverture de survie, collier
+  cervical, matelas coquille, oxygène. Douze situations, de l'entorse du genou à l'enfant perdu.
+  - **Débutant** : le bilan se fait d'un geste, et dit ce qu'il faut ;
+  - **Pro** : on regarde soi-même (parole, respiration, douleur, mains et pieds, peau), puis on choisit seul.
+- **L'évacuation**, au choix :
+  - **à skis, accompagné** : la personne suit ;
+  - la **barquette**, tirée à skis. On en prend une au poste (deux par poste), ou on la demande par radio ;
+  - le **traîneau**, derrière la motoneige ;
+  - l'**hélicoptère**, s'il y a la place de se poser loin des câbles et si le vent le permet.
+- **Les télésièges et les cabines montent les barquettes** ; les téléskis, non.
+- **La descente** se fait en douceur : trop vite ou dans les bosses, le confort de la victime baisse.
+- **La note** de chaque secours, sur 100 : arrivée, balisage, bilan, matériel, évacuation, descente.
+
+**Le PIDA**
+
+- Le jeu cherche **sur le relief** les pentes sous les crêtes d'où une coulée descendrait sur une piste. La
+  neige de la nuit et le **vent** décident lesquelles sont chargées : sous le vent, pas face au vent.
+- À chaque point, on **observe et sonde**, puis on décide : **laisser**, ou **poser une charge**. On se met
+  ensuite **à l'abri**, on **demande la zone** par radio et on déclenche. La caméra suit la coulée ;
+  avancer rend la main.
+- La note compte les points bien jugés, les charges gaspillées et le temps.
+
+**Commandes** : **E** pour agir (tenu pour baliser ou examiner), **1** à **9** pour choisir, **F** pour passer
+du matériel à l'évacuation, **T** pour prendre ou poser la barquette, **V** pour ce qu'il y a à faire, **X** pour
+changer de motoneige à skis ou snowboard. Sur tablette et téléphone, tout est en boutons ; à la manette,
+**A** pour agir et la croix pour choisir.
 
 ## Éditeur : pistes retirées du plan et ski de randonnée
 
@@ -1380,13 +1451,17 @@ src/
     plan.ts          le plan vu de dessus (petit plan et carte des départs)
     bigMap.ts        la carte en plein écran : zoom, doigts, souris
     startMap.ts      celle où l'on place le départ
-    mapEditor.ts     l'éditeur de carte : plats, largeur des pistes, canons, ancrages
+    mapEditor.ts     l'éditeur de carte : plats, pistes, canons, ancrages (mapDraw.ts : son dessin)
     mapEdit.ts       ses retouches : limites, enregistrement, et ce qu'elles changent
     rings.ts         calcul des contours : largeur d'une piste, élargir, rétrécir
+    course.ts        le tracé d'une piste : trouver son axe, le déplacer, l'allonger, le raccourcir
+    bank.ts          le dévers : le mesurer, et pencher la neige d'un bord à l'autre
+    outfits.ts       les tenues : coupes, personnages tout prêts (portrait.ts : leur photo dans le menu)
     park.ts          les snowparks : kicks et box (parkModels.ts : leur dessin)
     parkEdit.ts      refaire un snowpark : préformes, place libre, enregistrement
     snowpack.ts      la neige à travailler : tas, creux, volumes, part damée
     groomer.ts       la dameuse : conduite, adhérence, lame, fraise, treuil et ancrages
+    winchRope.ts     le câble du treuil : il contourne ce qu'il touche et pend entre deux appuis
     stance.ts        comment la machine se pose sur la neige, et bascule sur un tas
     bladeLoad.ts     la neige dans la lame (bladeSnow.ts : son dessin)
     groomerModel.ts  la dameuse en 3D
@@ -1408,7 +1483,12 @@ src/
     plantRoom.ts     les salles des machines, visitées à pied, et leur porte
     plantPc.ts       l'ordinateur de l'installation
     sitePanel.ts     le panneau de ce qu'on a devant soi
+    fieldMode.ts     ce que partagent les métiers de terrain : motoneige ou skis, caméra, écran
     snowMode.ts      le mode nivoculteur : commandes, caméra, écran
+    rescue.ts        les secours : postes, victimes, matériel, évacuation, note
+    pida.ts          le PIDA : pentes qui menacent une piste, neige de la nuit, coulée
+    patrolModels.ts  victime, barquette, traîneau, hélicoptère et coulée en 3D
+    patrolMode.ts    le mode pisteur : commandes, caméra, écran
     gameView.ts      l'onglet : menu des départs, commandes, caméra, affichage
   editor/            l'éditeur
     store.ts         liste des objets, annuler / rétablir, mise à jour OSM

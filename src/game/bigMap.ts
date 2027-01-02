@@ -291,6 +291,23 @@ export abstract class BigMap {
     if (dx || dy) this.glide({ x: x + dx / k, y: y - dy / k, k });
   }
 
+  /** Recule s'il le faut pour montrer tous ces endroits (m), au-dessus du panneau et entre les boutons. */
+  protected showAll(at: Point[]): void {
+    const [W, H] = this.size;
+    if (!H || !at.length) return;
+    const all = this.canvas.getBoundingClientRect();
+    const box = this.panel.getBoundingClientRect();
+    const side = box.left - all.left > W * 0.35 && all.right - box.right < 90;
+    const [x0, x1] = [70, (side ? box.left - all.left : W) - 70];
+    const [y0, y1] = [116, (side ? H : box.top - all.top) - 56];
+    const on = at.map((p) => toScreen(this.view, W, H, ...p));
+    if (on.every(([x, y]) => x > x0 && x < x1 && y > y0 && y < y1)) return;
+    const [xs, ys] = [at.map((p) => p[0]), at.map((p) => p[1])];
+    const [W0, E0, S0, N0] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const k = Math.min(this.view.k, (x1 - x0) / (E0 - W0 || 1), (y1 - y0) / (N0 - S0 || 1));
+    this.glide({ k, x: (W0 + E0) / 2 + (W / 2 - (x0 + x1) / 2) / k, y: (S0 + N0) / 2 - (H / 2 - (y0 + y1) / 2) / k });
+  }
+
   private zoom(f: number): void {
     // Autour de ce qui est choisi s'il est à l'écran, sinon autour du centre.
     const [W, H] = this.size;

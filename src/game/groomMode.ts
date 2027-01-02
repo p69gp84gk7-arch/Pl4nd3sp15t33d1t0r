@@ -11,6 +11,7 @@ import { icon, type IconName } from '../ui/glyphs';
 import { BladeSnow } from './bladeSnow';
 import { BladePanel, bladeText } from './bladePanel';
 import { touching, type Body, type Obstacles, type Push } from './bump';
+import { RoundIndex, type Round } from './collide';
 import type { SnowSpray } from './effects';
 import { anchorName, anchorsOf, assist, BLADE, covers, drive, EAR, flatUnder, holds, holdsOf, hook, MACHINE, nearestAnchor, pushing, spot, startGroomer, straight, work, type Anchor, type Drive, type Groomer, type GroomGround } from './groomer';
 import { GroomerModel } from './groomerModel';
@@ -27,8 +28,10 @@ import { meshHeight, pisteColor, pisteLabel } from './scene';
 import type { CameraId } from './settings';
 import { reflect } from './sky';
 import { RADAR, radarColor, type WorkUniforms } from './snow';
+import type { Solids } from './solids';
 import { Throttle } from './throttle';
 import { FILLED, GroomMap, hollowsOf, layHollow, layPile, pilesOf, SnowPack, type Hollow, type Pile } from './snowpack';
+import { hangRope, leadRope, pathLength, ropePath, type Bend, type Point as RopePoint, type RopeWorld } from './winchRope';
 import { buildingAt, cellIndex, FOREST, heightAt, PISTE, pisteAt, trueAltitude, type World } from './world';
 
 /** Ce que l'onglet Jeu prête au mode damage. */
@@ -137,6 +140,14 @@ export class GroomMode {
   private tex?: THREE.DataTexture;
   private posts3d?: THREE.InstancedMesh;
   private rope = new Rope();
+  /** Les appuis du câble, son tracé vu de dessus, et d'où il partait à l'image d'avant. */
+  private bends: Bend[] = [];
+  private ropeLine: RopePoint[] = [];
+  private ropeWas?: RopePoint;
+  private ropeTold = -Infinity;
+  /** Les coins des murs, où le câble peut buter. */
+  private corners = new RoundIndex([]);
+  private cornersFor?: Solids;
   /** Les mâts des portiques des snowparks, repliés la nuit : ils n'arrêtent pas la machine. */
   private gates: [number, number][] = [];
   /** Depuis combien de temps les chenilles patinent (s). */
@@ -990,7 +1001,7 @@ export class GroomMode {
     this.pushed!.update(s);
     this.layerUpdate(s, n, dt);
     if (!paused) this.placeCamera(false, dt);
-    this.updateRope(s, w);
+    this.updateRope(s, paused);
     this.drawHud(s, n);
     this.drawLabels(s, n, paused);
   }
@@ -1142,12 +1153,61 @@ export class GroomMode {
     camera.lookAt(s.x + Math.sin(this.camHeading) * f, s.z + (id === 'side' ? 1 : 0.1) - (upright ? 3.2 : 0) + Math.sin(s.pitch) * f, -(s.y + Math.cos(this.camHeading) * f));
   }
 
-  private updateRope(s: Groomer, w: World): void {
-    this.rope.mesh.visible = !!s.rope;
-    if (!s.rope) return;
+  /** Le câble suit la machine, contourne ce qu'il rencontre, et se pose sur la neige. */
+  private updateRope(s: Groomer, paused: boolean): void {
+    const { rope } = s;
+    this.rope.mesh.visible = !!rope;
+    if (!rope) {
+      this.bends = [];
+      this.ropeWas = undefined;
+      return;
+    }
     this.model!.root.updateMatrixWorld(true);
-    const tip = this.model!.tip(new THREE.Vector3());
-    this.rope.draw(tip, new THREE.Vector3(s.rope.x, s.rope.z, -s.rope.y), Math.min(1, s.rope.pull / 15000), this.host.camera.position, (x, y) => meshHeight(w, x, y, this.host.step()));
+    const t = this.model!.tip(new THREE.Vector3());
+    const [from, tip]: RopePoint[] = [[rope.x, rope.y], [t.x, -t.z]];
+    if (!paused) {
+      const met = leadRope(from, rope.z, this.bends, this.ropeWas ?? tip, tip, t.y, this.ropeWorld());
+      this.ropeWas = tip;
+      if (met) this.ropeTouches(met);
+      const path = ropePath(from, this.bends, tip);
+      const [x, y] = path[path.length - 2];
+      rope.via = this.bends.length ? { x, y, z: this.ground.height(x, y) + 0.4 } : undefined;
+      rope.used = this.bends.length ? pathLength(path.slice(0, -1)) : 0;
+      this.ropeLine = path;
+    }
+    this.rope.draw(hangRope(this.ropeLine, rope.z, t.y, rope.pull, this.ground.height), this.host.camera.position);
+  }
+
+  /** Ce qui arrête le câble : canons, pylônes, troncs, et les coins des gares et des bâtiments. */
+  private ropeWorld(): RopeWorld {
+    const { posts, trunks, solids } = this.host;
+    const w = this.w!;
+    if (this.cornersFor !== solids()) {
+      this.cornersFor = solids();
+      const corner = (x: number, y: number, top: number): Round => [x, y, 0.2, top];
+      this.corners = new RoundIndex([
+        ...w.buildings.flatMap((b) => b.ring.map(([x, y]) => corner(x, y, b.height + 1))),
+        ...this.cornersFor.blocks.flatMap((b) => [-1, 1].flatMap((i) => [-1, 1].map((j) => [b.x + b.uy * b.half * i + b.ux * b.deep * j, b.y - b.ux * b.half * i + b.uy * b.deep * j]).map(([x, y]) => corner(x, y, b.top - heightAt(w, x, y))))),
+      ]);
+    }
+    const { corners } = this;
+    return {
+      *near(ax, ay, bx, by) {
+        yield* posts().near(ax, ay, bx, by);
+        yield* corners.near(ax, ay, bx, by);
+        // Un tronc et ses branches basses.
+        for (const [x, y, r] of trunks().near(ax, ay, bx, by)) yield [x, y, r + 0.35, 7];
+      },
+      height: this.ground.height,
+    };
+  }
+
+  /** Le câble vient de buter sur quelque chose : on le dit, pas trop souvent. */
+  private ropeTouches(o: Round): void {
+    if (this.clock - this.ropeTold < 12) return;
+    this.ropeTold = this.clock;
+    const what = o[4] !== undefined ? 'un canon' : this.host.trunks().hit(o[0], o[1], 0.01) ? 'un arbre' : (o[3] ?? 0) > 3 ? 'un pylône ou un mur' : 'un obstacle';
+    this.host.toast(`Le câble appuie contre ${what}. Revenez dans l’axe de l’ancrage pour le libérer.`);
   }
 
   /** Les étiquettes posées sur la neige : volumes au radar, ancrages, préforme. */
@@ -1328,7 +1388,7 @@ export class GroomMode {
     if (this.s?.rope) {
       ctx.beginPath();
       ctx.moveTo(...to(this.s.x, this.s.y));
-      ctx.lineTo(...to(this.s.rope.x, this.s.rope.y));
+      for (const [x, y] of [...this.ropeLine].reverse().slice(1)) ctx.lineTo(...to(x, y));
       ctx.strokeStyle = '#1d2a44';
       ctx.lineWidth = 1.4 * ratio;
       ctx.stroke();
@@ -1440,40 +1500,47 @@ function legendOf(): HTMLElement[] {
   ];
 }
 
-/** Le câble du treuil : un ruban fin tourné vers la caméra, qui se creuse et repose sur la neige. */
+/**
+ * Le câble du treuil : un ruban fin tourné vers la caméra, éclairé comme un cylindre d'acier. Sa forme
+ * (appuis, creux, neige) vient de `winchRope`.
+ */
 class Rope {
   readonly mesh: THREE.Mesh;
-  private n = 64;
-  private pos: Float32Array;
+  private n = 160;
+  private pos = new Float32Array(this.n * 9);
+  private nor = new Float32Array(this.n * 9);
 
   constructor() {
-    this.pos = new Float32Array((this.n + 1) * 6);
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    for (const [name, list] of [['position', this.pos], ['normal', this.nor]] as const) g.setAttribute(name, new THREE.BufferAttribute(list, 3).setUsage(THREE.DynamicDrawUsage));
     const idx: number[] = [];
-    for (let i = 0; i < this.n; i++) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    for (let i = 0; i + 1 < this.n; i++) for (const k of [0, 1]) idx.push(i * 3 + k, i * 3 + k + 1, i * 3 + k + 3, i * 3 + k + 1, i * 3 + k + 4, i * 3 + k + 3);
     g.setIndex(idx);
-    this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#23272c', side: THREE.DoubleSide }));
+    this.mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#838b94', metalness: 0.5, roughness: 0.42, side: THREE.DoubleSide }));
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
   }
 
-  draw(a: THREE.Vector3, b: THREE.Vector3, tight: number, eye: THREE.Vector3, ground: (x: number, y: number) => number): void {
-    const d = a.distanceTo(b);
-    const sag = (d * d * (1 - tight * 0.85)) / 900;
-    const p = new THREE.Vector3();
-    const dir = b.clone().sub(a).normalize();
-    const side = new THREE.Vector3();
-    for (let i = 0; i <= this.n; i++) {
-      // Plus de points près de la machine, là où on le voit.
-      const t = (i / this.n) ** 1.6;
-      p.lerpVectors(a, b, t);
-      p.y = Math.max(p.y - sag * 4 * t * (1 - t), Math.min(p.y, ground(p.x, -p.z) + 0.06));
-      const see = eye.clone().sub(p);
-      const wide = Math.max(0.016, see.length() * 0.00085);
-      side.crossVectors(dir, see).normalize().multiplyScalar(wide);
-      this.pos.set([p.x + side.x, p.y + side.y, p.z + side.z, p.x - side.x, p.y - side.y, p.z - side.z], i * 6);
+  draw(pts: [number, number, number][], eye: THREE.Vector3): void {
+    const at = (i: number) => pts[Math.max(0, Math.min(pts.length - 1, i))];
+    const [p, dir, see, side] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    for (let i = 0; i < this.n; i++) {
+      const [x, y, z] = at(i);
+      const [a, b] = [at(i - 1), at(i + 1)];
+      p.set(x, z, -y);
+      dir.set(b[0] - a[0], b[2] - a[2], a[1] - b[1]);
+      see.copy(eye).sub(p);
+      const far = see.length();
+      // Un peu plus d'un centimètre ; de loin, il garde un pixel pour rester visible.
+      const wide = Math.max(0.0125, far * 0.0006);
+      side.crossVectors(dir, see).normalize();
+      see.divideScalar(far || 1);
+      for (const k of [-1, 0, 1]) {
+        const j = (i * 3 + k + 1) * 3;
+        this.pos.set([p.x + side.x * wide * k, p.y + side.y * wide * k, p.z + side.z * wide * k], j);
+        this.nor.set([see.x * (1 - Math.abs(k) * 0.55) + side.x * k, see.y * (1 - Math.abs(k) * 0.55) + side.y * k, see.z * (1 - Math.abs(k) * 0.55) + side.z * k], j);
+      }
     }
-    this.mesh.geometry.getAttribute('position').needsUpdate = true;
+    for (const name of ['position', 'normal']) this.mesh.geometry.getAttribute(name).needsUpdate = true;
   }
 }

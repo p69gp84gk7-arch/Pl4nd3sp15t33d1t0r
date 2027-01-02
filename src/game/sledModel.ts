@@ -114,22 +114,22 @@ const bars = (): Geo[] => [
 ];
 
 /** Le conducteur : assis, penché vers l'avant, les mains au guidon. */
-function rider(): Geo[] {
+function rider(jacket: string): Geo[] {
   const limb = (a: [number, number, number], b: [number, number, number], r: number, r2: number, hex: string) => p(bar(a, b, r, r2, 12), hex);
   const ball = (x: number, y: number, f: number, r: number, hex: string) => p(new THREE.SphereGeometry(r, 14, 10).translate(x, y, -f), hex);
   return [
     // Le bassin et le buste.
     p(new THREE.CapsuleGeometry(0.165, 0.1, 5, 14).rotateZ(Math.PI / 2).translate(0, 1.05, 0.42), PANTS),
-    p(new THREE.CapsuleGeometry(0.165, 0.3, 6, 16).scale(1.15, 1, 0.82).rotateX(-0.28).translate(0, 1.34, 0.36), JACKET),
+    p(new THREE.CapsuleGeometry(0.165, 0.3, 6, 16).scale(1.15, 1, 0.82).rotateX(-0.28).translate(0, 1.34, 0.36), jacket),
     p(new THREE.CylinderGeometry(0.197, 0.2, 0.05, 18).scale(1, 1, 0.76).rotateX(-0.28).translate(0, 1.27, 0.38), HIVIS),
     p(new THREE.CylinderGeometry(0.193, 0.196, 0.035, 18).scale(1, 1, 0.76).rotateX(-0.28).translate(0, 1.42, 0.335), '#dfe5ea'),
     ...both((s) => [
       p(bar([s * 0.1, 1.24, -0.27], [s * 0.1, 1.54, -0.2], 0.016), HIVIS),
       // Bras : épaule, coude ouvert, gant sur la poignée.
-      ball(s * 0.2, 1.5, -0.3, 0.075, JACKET),
-      limb([s * 0.2, 1.5, -0.3], [s * 0.35, 1.29, -0.12], 0.07, 0.058, JACKET),
-      ball(s * 0.35, 1.29, -0.12, 0.058, JACKET),
-      limb([s * 0.35, 1.29, -0.12], [s * 0.35, 1.21, 0.14], 0.056, 0.044, JACKET),
+      ball(s * 0.2, 1.5, -0.3, 0.075, jacket),
+      limb([s * 0.2, 1.5, -0.3], [s * 0.35, 1.29, -0.12], 0.07, 0.058, jacket),
+      ball(s * 0.35, 1.29, -0.12, 0.058, jacket),
+      limb([s * 0.35, 1.29, -0.12], [s * 0.35, 1.21, 0.14], 0.056, 0.044, jacket),
       p(bar([s * 0.35, 1.22, 0.11], [s * 0.35, 1.215, 0.15], 0.05), '#dfe5ea'),
       ball(s * 0.35, 1.2, 0.19, 0.052, BLACK),
       // Jambes : genou devant, botte sur le marchepied.
@@ -164,7 +164,7 @@ export class SledModel {
   private tail = new THREE.MeshBasicMaterial({ color: '#ff2a1a', toneMapped: false });
   private lean = 0;
 
-  constructor() {
+  constructor(jacket = JACKET) {
     const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.12, side: THREE.DoubleSide });
     const dull = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.2, side: THREE.DoubleSide });
     const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
@@ -195,7 +195,7 @@ export class SledModel {
     this.bars.position.set(0, 0.98, -0.32);
     this.bars.rotation.order = 'YXZ';
     this.root.add(this.bars);
-    this.man = merged(rider(), cloth);
+    this.man = merged(rider(jacket), cloth);
     this.root.add(this.man);
     // Le pare-brise fumé.
     const arc = (y: number, f: number, r: number) => Array.from({ length: 9 }, (_, i) => new THREE.Vector3((i / 4 - 1) * r, y - Math.abs(i / 4 - 1) ** 2 * 0.05, -(f - (i / 4 - 1) ** 2 * 0.14)));

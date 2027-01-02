@@ -47,11 +47,52 @@ export function headings(w: World): number[] {
   });
 }
 
+/** Le vent : sa force (m/s), et d'où il vient (radians). */
+export interface Wind {
+  wind: number;
+  from: number;
+}
+
+/** De combien le vent déplace la neige d'un canon (m) : plus elle part haut, plus il l'emporte. */
+export function driftOf(c: Cannon, wind: number): number {
+  return wind * (isFan(c) ? 1.2 + 2.6 * Math.sin(tiltOf(c)) : 1 + 0.17 * Math.min(12, c.height) * Math.cos(tiltOf(c)));
+}
+
 /** Où tombe la neige d'un canon tourné vers `dir`, et la piste qui la reçoit (0 : aucune). */
-export function landing(w: World, c: Cannon, dir: number): { x: number; y: number; piste: number } {
+export function landing(w: World, c: Cannon, dir: number, air?: Wind): { x: number; y: number; piste: number } {
   const d = throwOf(c);
-  const [x, y] = [c.x + Math.sin(dir) * d, c.y + Math.cos(dir) * d];
+  const blown = air ? driftOf(c, air.wind) : 0;
+  const [x, y] = [c.x + Math.sin(dir) * d - Math.sin(air?.from ?? 0) * blown, c.y + Math.cos(dir) * d - Math.cos(air?.from ?? 0) * blown];
   return { x, y, piste: pisteOn(w, x, y) };
+}
+
+/** La part de la neige d'un canon qui tombe sur une piste (0 à 1), et laquelle en reçoit le plus. */
+export function snowfall(w: World, c: Cannon, dir: number, air?: Wind): { x: number; y: number; hit: number; piste: number } {
+  const at = landing(w, c, dir, air);
+  const wide = isFan(c) ? 5 : 3;
+  const on = new Map<number, number>();
+  for (let k = 0; k < 9; k++) {
+    const a = (k * Math.PI) / 4;
+    const r = k === 8 ? 0 : wide;
+    const p = pisteOn(w, at.x + Math.sin(a) * r, at.y + Math.cos(a) * r);
+    if (p) on.set(p, (on.get(p) ?? 0) + (k === 8 ? 2 : 1));
+  }
+  const most = [...on].sort((a, b) => b[1] - a[1])[0];
+  return { ...at, hit: most ? [...on.values()].reduce((a, b) => a + b, 0) / 10 : 0, piste: most?.[0] ?? 0 };
+}
+
+/** Comment tourner ce canon pour que sa neige tombe le mieux sur une piste, par ce vent (radians). */
+export function bestAim(w: World, c: Cannon, dir: number, air: Wind): number {
+  let [best, most] = [dir, -1];
+  for (let k = 0; k < 48; k++) {
+    const a = dir + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 24;
+    const at = landing(w, c, a, air);
+    // Au plus loin des bords : la neige qui tombe tout autour compte aussi.
+    let score = 0;
+    for (const r of [0, 4, 8]) for (let j = 0; j < 8; j++) if (pisteOn(w, at.x + Math.sin((j * Math.PI) / 4) * r, at.y + Math.cos((j * Math.PI) / 4) * r)) score++;
+    if (score > most) [best, most] = [a, score];
+  }
+  return best;
 }
 
 export function pisteOn(w: World, x: number, y: number): number {
@@ -113,6 +154,9 @@ export interface GunEdit {
   from?: Position;
   dir?: number;
   tilt?: number;
+  /** L'orientation de la carte du jeu quand le nivoculteur l'a réglé : si la carte change, elle l'emporte. */
+  aim?: number;
+  lean?: number;
   /** Renversé, tombé de ce côté (degrés). */
   down?: number;
   heaps?: [lng: number, lat: number, dir: number, volume: number][];
@@ -134,6 +178,7 @@ export function parseGuns(data: unknown): GunEdits {
     if (at && from) Object.assign(e, { at, from });
     if (num(v.dir)) e.dir = v.dir;
     if (num(v.tilt)) e.tilt = Math.max(0, Math.min(45, v.tilt));
+    for (const k of ['aim', 'lean'] as const) if (num(v[k])) e[k] = v[k];
     if (num(v.down)) e.down = v.down;
     if (Array.isArray(v.heaps)) e.heaps = v.heaps.filter((h) => place(h) && num(h[2]) && num(h[3]) && h[3] > 0).slice(-MOST_HEAPS).map((h) => [h[0], h[1], h[2], Math.min(HEAP_MAX, h[3])]);
     if (Object.keys(e).length) out[key] = e;
@@ -148,22 +193,26 @@ export const MOST_HEAPS = 4;
 /** Déplacé dans l'Éditeur de plus que cela (m), un canon oublie sa place du jeu. */
 const DRIFT = 4;
 
+const deg = (r: number): number => Math.round((((r / RAD) % 360) + 360) % 360);
+const asDeg = (r: number | undefined) => (r === undefined ? undefined : deg(r));
+
 /** Applique au domaine les canons déplacés, orientés, et leurs tas. */
 export function applyGuns(w: World, edits: GunEdits): void {
   for (const c of w.cannons) {
     c.home ??= [c.x, c.y];
     [c.x, c.y] = c.home;
-    c.moved = c.dir = c.tilt = c.down = c.heaps = undefined;
+    c.moved = c.down = c.heaps = undefined;
+    [c.dir, c.tilt] = [c.aim, c.lean];
     const e = c.key === undefined ? undefined : edits[c.key];
     if (!e) continue;
     if (e.at && e.from) {
       const [fx, fy] = w.frame.toLocal(e.from[0], e.from[1]);
       const [x, y] = w.frame.toLocal(e.at[0], e.at[1]);
-      if (Math.hypot(fx - c.home[0], fy - c.home[1]) < DRIFT && cellIndex(w, x, y) >= 0) [c.x, c.y, c.moved] = [x, y, true];
+      if (Math.hypot(fx - c.home[0], fy - c.home[1]) < DRIFT && cellIndex(w, x, y) >= 0) [c.x, c.y, c.moved, c.dir] = [x, y, true, undefined];
       else continue;
     }
-    if (e.dir !== undefined) c.dir = e.dir * RAD;
-    if (e.tilt !== undefined) c.tilt = e.tilt * RAD;
+    if (e.dir !== undefined && e.aim === asDeg(c.aim)) c.dir = e.dir * RAD;
+    if (e.tilt !== undefined && e.lean === asDeg(c.lean)) c.tilt = e.tilt * RAD;
     if (e.down !== undefined) c.down = e.down * RAD;
     if (e.heaps) c.heaps = e.heaps.map(([lng, lat, dir, volume]) => {
       const [x, y] = w.frame.toLocal(lng, lat);
@@ -176,13 +225,12 @@ export function applyGuns(w: World, edits: GunEdits): void {
 export function editsOf(w: World): GunEdits {
   const out: GunEdits = {};
   const at = (x: number, y: number): Position => w.frame.toLngLat(x, y).map((v) => +v.toFixed(7)) as Position;
-  const deg = (r: number) => Math.round((((r / RAD) % 360) + 360) % 360);
   for (const c of w.cannons) {
     if (c.key === undefined) continue;
     const e: GunEdit = {};
     if (c.moved && c.home) Object.assign(e, { at: at(c.x, c.y), from: at(...c.home) });
-    if (c.dir !== undefined) e.dir = deg(c.dir);
-    if (c.tilt !== undefined) e.tilt = Math.round(c.tilt / RAD);
+    if (c.dir !== undefined && (c.moved || asDeg(c.dir) !== asDeg(c.aim))) Object.assign(e, { dir: deg(c.dir) }, c.aim === undefined ? {} : { aim: deg(c.aim) });
+    if (c.tilt !== undefined && asDeg(c.tilt) !== asDeg(c.lean)) Object.assign(e, { tilt: deg(c.tilt) }, c.lean === undefined ? {} : { lean: deg(c.lean) });
     if (c.down !== undefined) e.down = deg(c.down);
     const heaps = c.heaps?.filter((h) => h.volume >= 1);
     if (heaps?.length) e.heaps = heaps.map((h) => [...at(h.x, h.y), deg(h.dir), Math.round(h.volume)] as [number, number, number, number]);

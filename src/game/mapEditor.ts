@@ -1,21 +1,31 @@
 /**
- * L'éditeur de carte du jeu, en plein écran : on y met des zones à plat, on y règle la largeur des
- * pistes, on y place les canons et les ancrages de treuil. Ce sont des retouches posées par-dessus le plan de
+ * L'éditeur de carte du jeu, en plein écran : on y met des zones à plat, on y règle le tracé, la longueur,
+ * la largeur et le dévers des pistes, on y place et on y tourne les canons, et on y place les ancrages
+ * de treuil. Ce sont des retouches posées par-dessus le plan de
  * l'Éditeur (voir mapEdit.ts) ; chacune s'enregistre aussitôt et s'annule.
  */
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
 import { BigMap, toScreen, type BigMapOptions } from './bigMap';
 import { anchorsOf } from './groomer';
-import { applyGuns, type GunEdits } from './guns';
-import { flatOf, isWhole, LIMITS, newId, NO_EDITS, toldMap, within, type Flat, type FlatEdit, type MapEdits, type SpotEdit, type WidthEdit } from './mapEdit';
+import { bankAt } from './bank';
+import { alongLine, bendRings, courseLine, endAt, ENDS, endOf, footOn, fullLength, knotsOf, lengthOf, moveAlong, withEnd, type Course } from './course';
+import { applyGuns, bestAim, headings, isFan, snowfall, throwOf, TILT, tiltOf, type GunEdits } from './guns';
+import { arrow, cross, grip, INK, line, path } from './mapDraw';
+import { courseOf, flatOf, isWhole, LIMITS, newId, NO_EDITS, toldMap, within, type CourseEdit, type Flat, type FlatEdit, type MapEdits, type SpotEdit, type TiltEdit, type WidthEdit } from './mapEdit';
 import { groundImage, planLabels, title, type PlanImage } from './plan';
 import { crossAt, edgesAt, fadeOf, ovalDistance, ovalRing, type Point, type Ring } from './rings';
 import { pisteColor } from './scene';
 import { spotAt } from './startMap';
-import { cellIndex, heightAt, paintWorld, pisteOutline, UNGROOMED, type GamePiste, type GameSource } from './world';
+import { compass } from './sitePanel';
+import { axisAt, cellIndex, heightAt, inRing, paintWorld, pisteOutline, pisteParts, UNGROOMED, type Cannon, type GamePiste, type GameSource } from './world';
 
-export type MapTool = keyof MapEdits;
+export type MapTool = 'flats' | 'widths' | 'guns' | 'anchors';
+/** Les retouches que chaque outil fait. */
+const OWN: Record<MapTool, (keyof MapEdits)[]> = { flats: ['flats'], widths: ['courses', 'widths', 'tilts'], guns: ['guns'], anchors: ['anchors'] };
+/** Ce qu'on règle sur une piste. */
+type Job = 'course' | 'length' | 'width' | 'tilt';
+const JOBS: Record<Job, string> = { course: 'Tracé', length: 'Longueur', width: 'Largeur', tilt: 'Dévers' };
 
 const TOOLS: Record<MapTool, { label: string; glyph: IconName; hint: [touch: string, mouse: string] }> = {
   flats: {
@@ -26,12 +36,12 @@ const TOOLS: Record<MapTool, { label: string; glyph: IconName; hint: [touch: str
   widths: {
     label: 'Pistes',
     glyph: 'swap',
-    hint: ['Touchez une piste à l’endroit où vous voulez changer sa largeur.', 'Cliquez sur une piste à l’endroit où vous voulez changer sa largeur.'],
+    hint: ['Touchez une piste pour changer son tracé, sa longueur, sa largeur ou son dévers.', 'Cliquez sur une piste pour changer son tracé, sa longueur, sa largeur ou son dévers.'],
   },
   guns: {
     label: 'Canons',
     glyph: 'snowflake',
-    hint: ['Touchez un canon pour le déplacer, ou un endroit libre pour en ajouter un.', 'Cliquez sur un canon pour le déplacer, ou à un endroit libre pour en ajouter un.'],
+    hint: ['Touchez un canon pour le tourner ou le déplacer, ou un endroit libre pour en ajouter un.', 'Cliquez sur un canon pour le tourner ou le déplacer, ou à un endroit libre pour en ajouter un.'],
   },
   anchors: {
     label: 'Ancrages',
@@ -39,9 +49,6 @@ const TOOLS: Record<MapTool, { label: string; glyph: IconName; hint: [touch: str
     hint: ['Touchez un ancrage pour le déplacer, ou un endroit libre pour en ajouter un.', 'Cliquez sur un ancrage pour le déplacer, ou à un endroit libre pour en ajouter un.'],
   },
 };
-
-/** Couleurs : plats ajoutés, plats des gares, canons, ancrages, et ce qui est choisi. */
-const INK = { flat: '#0f766e', yard: '#5b6b80', gun: '#0277bd', anchor: '#e06500', on: '#7c2fd6', gone: '#8a94a3' };
 
 export interface MapEditorOptions extends BigMapOptions {
   source: GameSource;
@@ -62,8 +69,23 @@ type Pick =
   /** Un plat ajouté (sa place dans la liste), ou celui d'une gare. */
   | { what: 'flat'; n: number }
   | { what: 'lift'; key: string }
-  | { what: 'width'; piste: GamePiste; at: [number, number]; x: number; y: number; dir: number; half: number; whole: boolean }
+  | OnPiste
   | { what: 'spot'; key: string };
+
+/** Un endroit d'une piste : la coupe en travers qui y passe, et le morceau de piste (`part`) où il est. */
+interface OnPiste {
+  what: 'width';
+  piste: GamePiste;
+  at: [number, number];
+  x: number;
+  y: number;
+  dir: number;
+  half: number;
+  whole: boolean;
+  part: number;
+  /** Les points de son axe sur le plan : ce qui reconnaît son tracé. */
+  was: [number, number][];
+}
 
 /** Un canon ou un ancrage tel qu'on le voit sur la carte. */
 interface Spot {
@@ -77,12 +99,23 @@ interface Spot {
   state?: 'moved' | 'added' | 'gone' | 'guess';
   /** Déplacé par le nivoculteur, dans son mode. */
   byGame?: boolean;
+  /** Le canon lui-même, vers où il souffle (radians), et si sa neige tombe à côté des pistes. */
+  gun?: Cannon;
+  dir?: number;
+  off?: boolean;
 }
 
 const MOST_UNDO = 100;
+/** Part de la neige d'un canon qui doit tomber sur une piste pour qu'il soit bien tourné. */
+const HIT = 0.3;
+const bearing = (rad: number) => ((Math.round((rad * 180) / Math.PI) % 360) + 360) % 360;
 /** Les poignées sont posées un peu en dehors de ce qu'elles règlent (px). */
 const GRIP = 20;
+/** Celle qui tourne un canon, plus loin de lui. */
+const TURN = 30;
 const round7 = (v: number) => +v.toFixed(7);
+/** « 8 % vers la droite », en descendant. */
+const leaning = (v: number) => (v ? `${Math.abs(v)}\u00a0% vers la ${v > 0 ? 'droite' : 'gauche'}` : 'à plat');
 const metres = (v: number) => `${Math.round(v)}\u00a0m`;
 const signed = (v: number, unit: string) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${String(Math.abs(v)).replace('.', ',')}\u00a0${unit}`;
 
@@ -101,7 +134,9 @@ export class MapEditor extends BigMap {
   /** Le contour de la piste choisie, avec le changement en cours. */
   private outline: Ring[] = [];
   /** La poignée tenue, et ce qu'elle réglait au départ. */
-  private held?: { part: 'middle' | 'end' | 'side' | 'left' | 'right'; extra: number; base: number };
+  private held?: { part: 'middle' | 'end' | 'side' | 'left' | 'right' | 'knot' | 'head' | 'tail' | 'turn'; extra: number; base: number; n?: number; dir?: number };
+  /** Ce qu'on règle sur les pistes : le même d'une piste à l'autre. */
+  private job: Job = 'course';
   private tabs = el('div', { class: 'map-tabs', role: 'tablist' });
   private fact = el('span');
   private undoBtn: HTMLButtonElement;
@@ -147,6 +182,7 @@ export class MapEditor extends BigMap {
   /** Garde un changement ; `join` : il continue le précédent, et s'annule avec lui. */
   private keep(e: MapEdits, join = false): void {
     this.trial = undefined;
+    if (e.courses !== this.edits.courses) e = this.follow(e);
     if (JSON.stringify(e) !== JSON.stringify(this.edits)) {
       if (!join) this.past = [...this.past, this.edits].slice(-MOST_UNDO);
       this.next = [];
@@ -154,6 +190,7 @@ export class MapEditor extends BigMap {
       this.o.save(e);
       this.rebuild();
     }
+    this.settle();
     this.tell();
   }
 
@@ -174,6 +211,7 @@ export class MapEditor extends BigMap {
     // Ce qui était choisi n'existe peut-être plus.
     const p = this.pick;
     if ((p?.what === 'flat' && !this.flatOn()) || (p?.what === 'spot' && !this.spots.some((s) => s.key === p.key))) this.pick = undefined;
+    this.settle();
     this.tell();
   }
 
@@ -188,8 +226,8 @@ export class MapEditor extends BigMap {
     this.spots = this.findSpots();
     this.trace();
     // Canons et ancrages se dessinent par-dessus : le sol ne change pas.
-    const { flats, widths } = this.edits;
-    if (this.painted?.flats === flats && this.painted.widths === widths) return;
+    const was = this.painted;
+    if (was && ([...OWN.flats, ...OWN.widths] as const).every((k) => was[k] === this.edits[k])) return;
     this.painted = this.edits;
     this.labels = planLabels(w, lifts);
     // L'image du sol est plus longue à peindre : après le geste.
@@ -288,14 +326,26 @@ export class MapEditor extends BigMap {
     return `Gare du ${top ? 'haut' : 'bas'}${lift.name ? ` : ${lift.name}` : ''}`;
   }
 
-  // ---------- La largeur des pistes ----------
+  // ---------- Les pistes ----------
 
   /** Le contour de la piste choisie, avec le changement en cours. */
   private trace(): void {
-    this.outline = this.pick?.what === 'width' ? pisteOutline(this.world, this.pick.piste, this.now) : [];
+    const p = this.pick;
+    const w = this.world;
+    if (p?.what !== 'width') {
+      this.outline = [];
+      return;
+    }
+    const c = this.trial && this.trial.courses !== this.edits.courses && !this.widthsHere(p).length ? this.courseOn()?.c : undefined;
+    // Pendant qu'on tire le tracé, ses bords sont dessinés tels quels : c'est plus rapide.
+    this.outline = c ? pisteParts(w, p.piste, this.edits, true)!.flatMap((o, n) => (n === p.part ? bendRings(c, o.plan) : o.now.flat())) : pisteOutline(w, p.piste, this.now);
   }
 
-  private same(e: WidthEdit, p: Extract<Pick, { what: 'width' }>): boolean {
+  private widthsHere(p: OnPiste): WidthEdit[] {
+    return this.now.widths.filter((e) => e.name === p.piste.name && e.kind === p.piste.kind);
+  }
+
+  private same(e: WidthEdit, p: OnPiste): boolean {
     if (e.name !== p.piste.name || e.kind !== p.piste.kind) return false;
     if (isWhole(e)) return p.whole;
     return !p.whole && e.at[0] === p.at[0] && e.at[1] === p.at[1];
@@ -319,16 +369,42 @@ export class MapEditor extends BigMap {
     return { ...this.edits, widths: none ? rest : [...rest, e] };
   }
 
+  /** Le morceau de piste où est ce point (le plus proche, s'il est juste à côté). */
+  private partAt(piste: GamePiste, x: number, y: number): number {
+    const parts = pisteParts(this.world, piste, this.edits, true)!;
+    const n = parts.findIndex((o) => o.now.some(([r]) => inRing(r, x, y)));
+    if (n >= 0) return n;
+    const far = parts.map((o) => Math.min(...o.now.flat(2).map(([a, b]) => Math.hypot(a - x, b - y))));
+    return far.indexOf(Math.min(...far));
+  }
+
+  /** Choisit cet endroit d'une piste, avec la coupe donnée. */
+  private onPiste(piste: GamePiste, at: [number, number], dir: number, half: number, whole = false): OnPiste {
+    const w = this.world;
+    const [x, y] = w.frame.toLocal(...at);
+    const part = this.partAt(piste, x, y);
+    const o = pisteParts(w, piste, this.edits, true)![part];
+    let was = o?.course?.was as OnPiste['was'] | undefined;
+    if (!was) {
+      // L'axe part du haut.
+      const axis = o ? axisAt(o.plan) : [];
+      const down = axis.length < 2 || heightAt(w, ...axis[0]) >= heightAt(w, ...axis[axis.length - 1]);
+      was = axis.length < 2 ? [] : knotsOf(down ? axis : [...axis].reverse()).map((q) => this.place(...q));
+    }
+    return { what: 'width', piste, at, x, y, dir, half, whole, part, was };
+  }
+
   private pickPiste(x: number, y: number): void {
     const w = this.world;
     const near = 14 / this.view.k;
     // Une retouche déjà faite ici : on la reprend.
-    for (const e of this.edits.widths) {
-      if (isWhole(e)) continue;
+    const made = this.job === 'tilt' ? this.edits.tilts.filter((e) => e.reach !== undefined) : this.job === 'width' ? this.edits.widths.filter((e) => !isWhole(e)) : [];
+    for (const e of made) {
       const [ex, ey] = w.frame.toLocal(e.at[0], e.at[1]);
       const piste = this.o.source.pistes.find((p) => p.name === e.name && p.kind === e.kind);
-      if (!piste || Math.hypot(ex - x, ey - y) > Math.max(near, e.reach / 2)) continue;
-      this.pick = { what: 'width', piste, at: [e.at[0], e.at[1]], x: ex, y: ey, dir: (e.dir * Math.PI) / 180, half: e.half, whole: false };
+      if (!piste || !('reach' in e) || Math.hypot(ex - x, ey - y) > Math.max(near, e.reach! / 2)) continue;
+      const half = 'half' in e ? e.half : (crossAt(pisteOutline(w, piste, this.edits), ex, ey)?.half ?? 10);
+      this.pick = this.onPiste(piste, [e.at[0], e.at[1]], (e.dir * Math.PI) / 180, half);
       return;
     }
     const top = this.o.source.pistes[(w.piste[cellIndex(w, x, y)] || 0) - 1];
@@ -338,12 +414,125 @@ export class MapEditor extends BigMap {
       if (piste !== top && !piste.areas.length) continue;
       const c = crossAt(pisteOutline(w, piste, this.edits), x, y);
       if (!c) continue;
-      const at = this.place(c.x, c.y);
-      const [cx, cy] = w.frame.toLocal(...at);
-      this.pick = { what: 'width', piste, at, x: cx, y: cy, dir: c.dir, half: c.half, whole: false };
+      this.pick = this.onPiste(piste, this.place(c.x, c.y), c.dir, c.half);
       return;
     }
     this.pick = undefined;
+  }
+
+  /** Après un changement de tracé, l'endroit choisi reste sur la piste. */
+  private settle(): void {
+    const p = this.pick;
+    if (p?.what !== 'width') return;
+    this.trace();
+    const c = crossAt(this.outline, p.x, p.y);
+    if (c && Math.hypot(c.x - p.x, c.y - p.y) < c.half * 0.9) return;
+    const on = this.courseOn();
+    if (!on) {
+      if (!c) this.pick = undefined;
+      return;
+    }
+    const axis = courseLine(on.c);
+    const q = alongLine(axis, footOn(axis, p.x, p.y).s);
+    const there = crossAt(this.outline, q.x, q.y);
+    this.pick = there && { ...p, ...this.onPiste(p.piste, this.place(there.x, there.y), there.dir, there.half, p.whole), was: p.was };
+    this.seen = this.pick;
+  }
+
+  // ---------- Le tracé et la longueur ----------
+
+  private ofPiste = (e: { name: string; kind: string }, p: OnPiste) => e.name === p.piste.name && e.kind === p.piste.kind;
+  private own = (e: CourseEdit, p: OnPiste) => this.ofPiste(e, p) && e.was.length === p.was.length && e.was[0][0] === p.was[0][0] && e.was[0][1] === p.was[0][1];
+
+  /** Le tracé de la piste choisie (m), et la retouche s'il y en a une. */
+  private courseOn(edits = this.now): { c: Course; own?: CourseEdit } | undefined {
+    const p = this.pick;
+    if (p?.what !== 'width' || p.was.length < 2) return undefined;
+    const own = edits.courses.find((e) => this.own(e, p));
+    return { c: courseOf(this.world.frame, own ?? { name: '', kind: '', was: p.was, now: p.was, before: 0, cut: [0, 0] }), ...(own ? { own } : {}) };
+  }
+
+  /** Les retouches, avec ce tracé pour la piste choisie. */
+  private withCourse(c: Course): MapEdits {
+    const p = this.pick;
+    if (p?.what !== 'width') return this.edits;
+    const rest = this.edits.courses.filter((e) => !this.own(e, p));
+    const still = c.now.length === c.was.length && !c.cut[0] && !c.cut[1] && c.now.every(([x, y], i) => Math.hypot(x - c.was[i][0], y - c.was[i][1]) < 0.5);
+    if (still) return { ...this.edits, courses: rest };
+    const e: CourseEdit = { name: p.piste.name, kind: p.piste.kind, was: p.was, now: c.now.map(([x, y]) => this.place(x, y)), before: c.before, cut: [Math.round(c.cut[0] * 10) / 10, Math.round(c.cut[1] * 10) / 10] };
+    return { ...this.edits, courses: [...rest, e] };
+  }
+
+  /** Un tracé vient de changer : les largeurs et les dévers réglés sur cette piste la suivent, et ses canons aussi. */
+  private follow(e: MapEdits): MapEdits {
+    const p = this.pick;
+    const [a, b] = [this.courseOn(this.edits)?.c, this.courseOn(e)?.c];
+    if (p?.what !== 'width' || !a || !b) return e;
+    const moved = <T extends { name: string; kind: string; at: number[]; dir?: number }>(o: T): T => {
+      if (!this.ofPiste(o, p)) return o;
+      const [x, y] = this.world.frame.toLocal(o.at[0], o.at[1]);
+      if (this.partAt(p.piste, x, y) !== p.part) return o;
+      const to = moveAlong(a, b, x, y);
+      return { ...o, at: this.place(to.x, to.y), ...(o.dir === undefined ? {} : { dir: Math.round(o.dir + (to.turned * 180) / Math.PI) }) };
+    };
+    const { world: w } = this;
+    const aims = headings(w);
+    const { guns } = w.cannons.reduce<MapEdits>((all, c, n) => {
+      const on = w.pistes[snowfall(w, c, aims[n]).piste - 1];
+      if (!on || on.name !== p.piste.name || on.kind !== p.piste.kind || this.partAt(p.piste, c.x, c.y) !== p.part) return all;
+      const to = moveAlong(a, b, c.x, c.y);
+      if (to.lost || Math.hypot(to.x - c.x, to.y - c.y) < 0.5) return all;
+      const had = all.guns.find((o) => o.id === c.key);
+      // Revenu à sa place du plan : il n'est plus retouché.
+      const home = c.plan && w.frame.toLocal(c.plan[0], c.plan[1]);
+      if (had && home && had.dir === undefined && had.tilt === undefined && Math.hypot(to.x - home[0], to.y - home[1]) < 2) return { ...all, guns: all.guns.filter((o) => o !== had) };
+      const turned = had?.dir === undefined ? {} : { dir: bearing((had.dir * Math.PI) / 180 + to.turned) };
+      const at = { at: this.place(to.x, to.y), ...turned };
+      return { ...all, guns: had ? all.guns.map((o) => (o === had ? { ...o, ...at } : o)) : [...all.guns, { id: c.key!, from: [...(c.plan ?? this.place(c.x, c.y))], ...at }] };
+    }, e);
+    const to = moveAlong(a, b, p.x, p.y);
+    [p.x, p.y, p.dir] = [to.x, to.y, p.dir + to.turned];
+    p.at = this.place(p.x, p.y);
+    return { ...e, widths: e.widths.map(moved), tilts: e.tilts.map(moved), guns };
+  }
+
+  // ---------- Le dévers ----------
+
+  private tiltOn(list = this.now.tilts): TiltEdit | undefined {
+    const p = this.pick;
+    if (p?.what !== 'width') return undefined;
+    return list.find((e) => {
+      if (!this.ofPiste(e, p) || (e.reach === undefined) !== p.whole) return false;
+      return p.whole ? this.partAt(p.piste, ...this.world.frame.toLocal(e.at[0], e.at[1])) === p.part : e.at[0] === p.at[0] && e.at[1] === p.at[1];
+    });
+  }
+
+  /** La coupe de la piste choisie, tournée vers la droite de celui qui descend. */
+  private rightOf(p: OnPiste): number {
+    const [dx, dy] = [-Math.cos(p.dir) * 15, Math.sin(p.dir) * 15];
+    const w = this.world;
+    return heightAt(w, p.x + dx, p.y + dy) > heightAt(w, p.x - dx, p.y - dy) ? p.dir + Math.PI : p.dir;
+  }
+
+  /** Le dévers de la piste choisie : mesuré dans le jeu, et celui qu'on lui donne (%), vers la droite en descendant. */
+  private tiltHere(p: OnPiste): { dir: number; was: number; now: number } {
+    const e = this.tiltOn();
+    const w = this.world;
+    const dir = e && !p.whole ? (e.dir * Math.PI) / 180 : this.rightOf(p);
+    const was = crossAt(this.outline, p.x, p.y) ? Math.round((bankAt((x, y) => heightAt(w, x, y), this.outline, p.x, p.y, dir) / w.relief) * 100) : 0;
+    // Déjà dans le jeu : on dit ce qui est réglé, pas ce que la neige en laisse à un point près.
+    const done = e && w.banks.some((b) => Math.abs(b.slope * 100 - e.tilt) < 0.01 && Math.hypot(b.x - p.x, b.y - p.y) < 1);
+    return { dir, was: done ? e.tilt : was, now: e?.tilt ?? was };
+  }
+
+  private withTilt(change: Partial<TiltEdit>): MapEdits {
+    const p = this.pick;
+    if (p?.what !== 'width') return this.edits;
+    const had = this.tiltOn(this.edits.tilts);
+    const { dir, now } = this.tiltHere(p);
+    const e: TiltEdit = { name: p.piste.name, kind: p.piste.kind, at: p.at, dir: Math.round((dir * 180) / Math.PI), tilt: now, ...(p.whole ? {} : { reach: 60 }), ...had, ...change };
+    e.tilt = within(e.tilt, LIMITS.tilt);
+    return { ...this.edits, tilts: [...this.edits.tilts.filter((o) => o !== had), e] };
   }
 
   // ---------- Les canons et les ancrages ----------
@@ -359,9 +548,13 @@ export class MapEditor extends BigMap {
       const e = edits.find((o) => o.id === key);
       return !e ? undefined : e.from ? 'moved' : e.guess ? 'guess' : 'added';
     };
+    const aims = this.tool === 'guns' ? headings(w) : [];
     const out: Spot[] =
       this.tool === 'guns'
-        ? w.cannons.map((c) => ({ key: c.key!, x: c.x, y: c.y, label: c.num === undefined ? '' : String(c.num), fan: c.kind !== 'snow_lance', plan: c.plan, state: state(c.key!), byGame: !!c.moved }))
+        ? w.cannons.map((c, n) => ({
+            ...{ key: c.key!, x: c.x, y: c.y, label: c.num === undefined ? '' : String(c.num), fan: isFan(c), plan: c.plan, state: state(c.key!), byGame: !!c.moved },
+            ...{ gun: c, dir: aims[n], off: snowfall(w, c, aims[n]).hit < HIT },
+          }))
         : this.tool === 'anchors'
           ? w.guessAnchors
             ? anchorsOf(w).map((a, n) => ({ key: `jeu-${n + 1}`, x: a.x, y: a.y, label: '', fan: false, state: 'guess' }))
@@ -397,17 +590,39 @@ export class MapEditor extends BigMap {
   }
 
   /** Les retouches, avec ce canon ou cet ancrage changé. */
-  private withSpot(s: Spot, change: Partial<SpotEdit>): MapEdits {
-    const list = this.ownList();
+  private withSpot(s: Spot, change: Partial<SpotEdit>, base = this.edits): MapEdits {
+    const list = base === this.edits ? this.ownList() : base[this.list];
     const had = list.find((e) => e.id === s.key);
     const e: SpotEdit = { ...(had ?? { id: s.key, from: [...(s.plan ?? this.place(s.x, s.y))], at: this.place(s.x, s.y) }), ...change };
     if (change.at) delete e.guess;
-    return { ...this.edits, [this.list]: had ? list.map((o) => (o === had ? e : o)) : [...list, e] };
+    return { ...base, [this.list]: had ? list.map((o) => (o === had ? e : o)) : [...list, e] };
   }
 
   private removeSpot(s: Spot): MapEdits {
     if (s.plan || s.state === 'guess') return this.withSpot(s, { gone: true });
     return { ...this.edits, [this.list]: this.edits[this.list].filter((e) => e.id !== s.key) };
+  }
+
+  /** Le canon choisi, tel qu'il sera avec le changement en cours : où il est, et où tombe sa neige. */
+  private gunNow(s: Spot): { c: Cannon; dir: number; snow: ReturnType<typeof snowfall> } {
+    const w = this.world;
+    const c = { ...s.gun! };
+    const e = this.trial?.guns.find((o) => o.id === s.key);
+    if (e?.at) [c.x, c.y] = w.frame.toLocal(e.at[0], e.at[1]);
+    if (e) [c.dir, c.tilt] = [e.dir, e.tilt].map((v) => (v === undefined ? undefined : (v * Math.PI) / 180));
+    const dir = e ? headings({ ...w, cannons: [c] })[0] : s.dir!;
+    return { c, dir, snow: snowfall(w, c, dir) };
+  }
+
+  /** Les retouches, avec ce canon tourné ou penché (degrés). */
+  private withAim(s: Spot, change: { dir?: number; tilt?: number }, base = this.edits): MapEdits {
+    return this.withSpot(s, { ...change, ...(s.byGame ? { at: this.place(s.x, s.y) } : {}) }, base);
+  }
+
+  /** Comment tourner ce canon pour que sa neige tombe sur la piste (degrés) ; rien s'il en est trop loin. */
+  private aimAt(s: Spot): number | undefined {
+    const dir = bestAim(this.world, s.gun!, s.dir!, { wind: 0, from: 0 });
+    return snowfall(this.world, s.gun!, dir).hit < HIT ? undefined : bearing(dir);
   }
 
   /** Remet à la place du plan. */
@@ -433,10 +648,10 @@ export class MapEditor extends BigMap {
   }
 
   /** Les poignées de ce qui est choisi, à l'écran. */
-  private grips(): { part: NonNullable<MapEditor['held']>['part']; at: Point; way: number }[] {
-    const to = (x: number, y: number, dir: number, d: number): Point => {
+  private grips(): { part: NonNullable<MapEditor['held']>['part']; at: Point; way?: number; n?: number }[] {
+    const to = (x: number, y: number, dir: number, d: number, more = GRIP): Point => {
       const [px, py] = toScreen(this.view, ...this.size, x + Math.sin(dir) * d, y + Math.cos(dir) * d);
-      return [px + Math.sin(dir) * GRIP, py - Math.cos(dir) * GRIP];
+      return [px + Math.sin(dir) * more, py - Math.cos(dir) * more];
     };
     const flat = this.flatOn();
     if (flat) {
@@ -447,13 +662,36 @@ export class MapEditor extends BigMap {
         { part: 'side', at: to(x, y, side, wide / 2), way: side },
       ];
     }
+    const s = this.tool === 'guns' ? this.spotOn() : undefined;
+    if (s && s.state !== 'gone') {
+      const { c, dir } = this.gunNow(s);
+      return [{ part: 'turn', at: to(c.x, c.y, dir, throwOf(c), TURN), way: dir }];
+    }
     const p = this.pick;
-    if (p?.what !== 'width' || !this.outline.length) return [];
+    if (p?.what !== 'width' || !this.outline.length || this.job === 'tilt') return [];
+    if (this.job !== 'width') {
+      const c = this.courseOn()?.c;
+      if (!c) return [];
+      const line = courseLine(c);
+      if (this.job === 'course') return c.now.flatMap((q, n) => (footOn(line, ...q).d < 2 ? [{ part: 'knot' as const, at: to(...q, 0, 0, 0), n }] : []));
+      return ([0, 1] as const).map((end) => {
+        const e = this.endOf(line, end);
+        return { part: end ? ('tail' as const) : ('head' as const), at: to(e.x, e.y, e.dir, e.over), way: e.dir };
+      });
+    }
     const [back, front] = edgesAt(this.outline, p.x, p.y, p.dir);
     return [
       { part: 'left', at: to(p.x, p.y, p.dir + Math.PI, back), way: p.dir + Math.PI },
       { part: 'right', at: to(p.x, p.y, p.dir, front), way: p.dir },
     ];
+  }
+
+  /** Un bout de la piste : où s'arrête son milieu, vers où il sort, et ce qui reste jusqu'au bord (m). */
+  private endOf(line: Point[], end: 0 | 1): { x: number; y: number; dir: number; over: number } {
+    const e = alongLine(line, end ? Infinity : 0);
+    const dir = e.dir + (end ? 0 : Math.PI);
+    const over = edgesAt(this.outline, e.x, e.y, dir)[1];
+    return { x: e.x, y: e.y, dir, over: over < 200 ? over : 0 };
   }
 
   protected hold(p: Point, mouse: boolean): Point | undefined {
@@ -462,17 +700,25 @@ export class MapEditor extends BigMap {
     const grip = this.grips()
       .map((g) => ({ ...g, d: Math.hypot(g.at[0] - p[0], g.at[1] - p[1]) }))
       .sort((a, b) => a.d - b.d)[0];
-    if (grip && grip.d < reach) {
+    const spot = this.spotOn();
+    const body = spot && spot.state !== 'gone' ? toScreen(this.view, ...this.size, spot.x, spot.y) : undefined;
+    const near = body ? Math.hypot(body[0] - p[0], body[1] - p[1]) : Infinity;
+    if (grip && grip.d < reach && grip.d <= near) {
       const k = this.pick;
       let base = 0;
-      if (k?.what === 'width') {
+      if (grip.part === 'head' || grip.part === 'tail') {
+        const e = this.endOf(courseLine(this.courseOn()!.c), grip.part === 'tail' ? 1 : 0);
+        this.held = { part: grip.part, extra: extra + e.over, base, dir: e.dir };
+        return grip.at;
+      }
+      if (k?.what === 'width' && this.job === 'width') {
         // Où serait ce bord sans la retouche : on règle l'écart avec lui.
         const e = this.widthOn(this.edits.widths);
         const [back, front] = edgesAt(this.outline, k.x, k.y, k.dir);
         const by = !e ? 0 : isWhole(e) ? e.all : grip.part === 'left' ? e.left : e.right;
         base = (grip.part === 'left' ? back : front) - by;
       }
-      this.held = { part: grip.part, extra, base };
+      this.held = { part: grip.part, extra, base, n: grip.n };
       return grip.at;
     }
     const flat = this.flatOn();
@@ -482,12 +728,9 @@ export class MapEditor extends BigMap {
       this.held = { part: 'middle', extra, base: 0 };
       return toScreen(this.view, ...this.size, flat.f.x, flat.f.y);
     }
-    const s = this.spotOn();
-    if (!s || s.state === 'gone') return undefined;
-    const at = toScreen(this.view, ...this.size, s.x, s.y);
-    if (Math.hypot(at[0] - p[0], at[1] - p[1]) > reach) return undefined;
+    if (!body || near > reach) return undefined;
     this.held = { part: 'middle', extra, base: 0 };
-    return at;
+    return body;
   }
 
   protected pull(x: number, y: number): void {
@@ -500,6 +743,12 @@ export class MapEditor extends BigMap {
       if (h.part === 'middle') this.test(this.withFlat({ at: this.place(x, y) }));
       else if (h.part === 'end') this.test(this.withFlat({ long: Math.round(within(2 * (d - h.extra), LIMITS.size)), dir: Math.round((((Math.atan2(x - f.x, y - f.y) * 180) / Math.PI + 360) % 360)) }));
       else this.test(this.withFlat({ wide: Math.round(within(2 * (Math.abs((x - f.x) * Math.cos(f.dir) - (y - f.y) * Math.sin(f.dir)) - h.extra), LIMITS.size)) }));
+    } else if (p.what === 'width' && h.part === 'knot') {
+      const c = this.courseOn(this.edits)!.c;
+      this.test(this.withCourse({ ...c, now: c.now.map((q, n): Point => (n === h.n ? [x, y] : q)) }));
+    } else if (p.what === 'width' && h.dir !== undefined) {
+      const c = this.courseOn(this.edits)!.c;
+      this.test(this.withCourse(endAt(c, h.part === 'tail' ? 1 : 0, [x - Math.sin(h.dir) * h.extra, y - Math.cos(h.dir) * h.extra])));
     } else if (p.what === 'width') {
       const d = ((x - p.x) * Math.sin(p.dir) + (y - p.y) * Math.cos(p.dir)) * (h.part === 'left' ? -1 : 1) - h.extra;
       const by = Math.round(d - h.base);
@@ -507,7 +756,9 @@ export class MapEditor extends BigMap {
       else this.test(this.withWidth({ [h.part]: this.side(by, h.base) }));
     } else if (p.what === 'spot') {
       const s = this.spotOn();
-      if (s) this.test(this.withSpot(s, { at: this.place(x, y) }));
+      if (!s) return;
+      if (h.part !== 'turn') this.test(this.withSpot(s, { at: this.place(x, y) }));
+      else if (Math.hypot(x - s.x, y - s.y) > 1) this.test(this.withAim(s, { dir: bearing(Math.atan2(x - s.x, y - s.y)) }));
     }
   }
 
@@ -593,6 +844,14 @@ export class MapEditor extends BigMap {
       const s = spotAt(w, f.x, f.y);
       return `${metres(f.long)} × ${metres(f.wide)} · ${Math.round(s.alt)}\u00a0m d’altitude`;
     }
+    if (p?.what === 'width' && (this.job === 'course' || this.job === 'length')) {
+      const [was, is] = [this.long(NO_EDITS), this.long()];
+      return `Longueur : ${was === is ? metres(is) : `${metres(was)} → ${metres(is)}`}`;
+    }
+    if (p?.what === 'width' && this.job === 'tilt') {
+      const { was, now } = this.tiltHere(p);
+      return `Dévers ici : ${was === now ? leaning(was) : `${leaning(was)} → ${leaning(now)}`}`;
+    }
     if (p?.what === 'width') {
       const c = this.outline.length ? edgesAt(this.outline, p.x, p.y, p.dir) : undefined;
       const open = c && crossAt(this.outline, p.x, p.y);
@@ -608,7 +867,21 @@ export class MapEditor extends BigMap {
     const e = this.trial?.[this.list].find((o) => o.id === s.key)?.at;
     const [x, y] = e ? w.frame.toLocal(e[0], e[1]) : [s.x, s.y];
     const at = spotAt(w, x, y);
+    if (s.gun) {
+      const { piste, hit } = this.gunNow(s).snow;
+      const name = piste ? w.pistes[piste - 1].name : '';
+      return hit < HIT ? 'Sa neige tombe à côté des pistes' : `Sa neige tombe sur ${name ? title(name) : 'la piste'}`;
+    }
     return `${at.name}${at.what === 'forêt' ? ', dans la forêt' : ''} · ${Math.round(at.alt)}\u00a0m · pente\u00a0${Math.round(at.slope * 100)}\u00a0%`;
+  }
+
+  /** La longueur de la piste choisie (m). */
+  private long(edits = this.now): number {
+    const p = this.pick;
+    const c = this.courseOn(edits)?.c;
+    if (p?.what !== 'width' || !c) return 0;
+    const rings = edits === this.now ? this.outline : pisteParts(this.world, p.piste, edits, true)![p.part].now.flat();
+    return Math.round(fullLength(rings, courseLine(c)));
   }
 
   private button(glyph: IconName, label: string, run: () => void, cls = '', does = ''): HTMLElement {
@@ -658,7 +931,8 @@ export class MapEditor extends BigMap {
     // Le panneau ne cache ni ce qu'on vient de choisir, ni ses poignées.
     const at = this.pick !== this.seen && this.focus();
     this.seen = this.pick;
-    if (at) this.show(at, ...this.grips().map((g) => this.groundAt(g.at)));
+    if (at && this.pick?.what === 'width' && this.job === 'length') this.showAll(this.outline.flat());
+    else if (at) this.show(at, ...this.grips().flatMap((g) => (g.part === 'knot' ? [] : [this.groundAt(g.at)])));
     this.redraw();
   }
 
@@ -673,11 +947,13 @@ export class MapEditor extends BigMap {
     const { tool, edits } = this;
     const t = this.o.touch;
     if (!p) {
-      const n = (edits[tool] as unknown[]).length;
-      const count = toldMap({ ...NO_EDITS, [tool]: edits[tool] });
+      const own = OWN[tool];
+      const count = toldMap({ ...NO_EDITS, ...Object.fromEntries(own.map((k) => [k, edits[k]])) });
+      const lost = tool === 'guns' ? this.spots.filter((s) => s.off && s.state !== 'gone') : [];
       return [
         el('p', {}, tool === 'flats' ? el('span', { class: 'map-key' }, 'déjà plat') : '', TOOLS[tool].hint[t ? 0 : 1], tool === 'anchors' && this.world.guessAnchors ? ' Votre plan n’en a pas : ceux-ci sont proposés par le jeu.' : ''),
-        n && count ? el('div', { class: 'map-row' }, el('span', {}, `Retouché : ${count}.`), this.button('rotate-ccw', 'Tout remettre d’origine', () => this.keep({ ...this.edits, [tool]: [] }))) : '',
+        lost.length ? el('div', { class: 'map-row' }, el('span', {}, lost.length > 1 ? `${lost.length} canons soufflent à côté des pistes (en orange).` : 'Un canon souffle à côté des pistes (en orange).'), this.button('compass', 'Les tourner vers la piste', () => this.aimAll(lost))) : '',
+        count ? el('div', { class: 'map-row' }, el('span', {}, `Retouché : ${count}.`), this.button('rotate-ccw', 'Tout remettre d’origine', () => this.keep({ ...this.edits, ...Object.fromEntries(own.map((k) => [k, []])) }))) : '',
       ];
     }
     if (p.what === 'new') return this.newBody(p.at);
@@ -686,6 +962,17 @@ export class MapEditor extends BigMap {
     if (p.what === 'width') return this.widthBody(p, see);
     if (p.what === 'spot') return this.spotBody(see);
     return this.flatBody(see);
+  }
+
+  /** Tourne ces canons vers leur piste ; ceux qui en sont trop loin restent comme ils sont. */
+  private aimAll(list: Spot[]): void {
+    let e = this.edits;
+    for (const s of list) {
+      const dir = this.aimAt(s);
+      if (dir !== undefined) e = this.withAim(s, { dir }, e);
+    }
+    if (e !== this.edits) return this.keep(e);
+    this.panel.append(el('p', {}, 'Ils sont trop loin d’une piste : déplacez-les.'));
   }
 
   private newBody(at: Point): (HTMLElement | string)[] {
@@ -742,7 +1029,63 @@ export class MapEditor extends BigMap {
     this.keep({ ...this.edits, flats: this.edits.flats.filter((_, k) => k !== n) });
   }
 
-  private widthBody(p: Extract<Pick, { what: 'width' }>, see: HTMLElement | string): (HTMLElement | string)[] {
+  private widthBody(p: OnPiste, see: HTMLElement | string): (HTMLElement | string)[] {
+    const jobs = this.choice(JOBS, this.job, (job) => {
+      this.job = job;
+      const { x, y, whole } = p;
+      // Une retouche de cette sorte est peut-être déjà faite là.
+      if (!whole) this.pickPiste(x, y);
+      this.seen = undefined;
+      this.trace();
+      this.tell();
+    });
+    jobs.classList.add('four');
+    const body = this.job === 'width' ? this.wideBody(p, see) : this.job === 'tilt' ? this.tiltBody(p, see) : this.courseBody(see);
+    return [this.head(title(p.piste.name || 'Piste sans nom'), pisteColor(p.piste.kind)), jobs, ...body];
+  }
+
+  private where(p: OnPiste): HTMLElement {
+    return this.choice({ here: 'Cet endroit', whole: 'Toute la piste' }, p.whole ? 'whole' : 'here', (id) => {
+      this.pick = { ...p, whole: id === 'whole' };
+      this.trace();
+      this.tell();
+    });
+  }
+
+  private courseBody(see: HTMLElement | string): (HTMLElement | string)[] {
+    const on = this.courseOn();
+    if (!on) return [el('p', {}, 'Cette piste est trop petite pour changer son tracé.')];
+    const { c, own } = on;
+    const reset = own ? this.button('rotate-ccw', 'D’origine', () => this.keep({ ...this.edits, courses: this.edits.courses.filter((e) => e !== own) })) : '';
+    if (this.job === 'course') return [el('div', { class: 'map-acts' }, el('small', {}, 'Tirez un point violet : la piste suit, avec ses canons, et garde sa largeur.'), see, reset)];
+    const base = this.courseOn(this.edits)!.c;
+    const room = -Math.floor(Math.max(0, lengthOf(courseLine({ ...c, now: c.was, before: 0, cut: [0, 0] })) - ENDS.least) / 10) * 10;
+    const end = (label: string, n: 0 | 1) => this.slide(label, Math.round(endOf(c, n) / 10) * 10, [room, 300], 10, (v) => (v ? signed(v, 'm') : 'd’origine'), (v) => this.withCourse(withEnd(base, n, v)));
+    return [el('div', { class: 'map-slides' }, end('En haut', 0), end('En bas', 1)), el('div', { class: 'map-acts' }, el('small', {}, 'Ou tirez la flèche d’un bout.'), see, reset)];
+  }
+
+  private tiltBody(p: OnPiste, see: HTMLElement | string): (HTMLElement | string)[] {
+    const e = this.tiltOn();
+    return [
+      this.where(p),
+      el(
+        'div',
+        { class: 'map-slides' },
+        this.slide('Dévers', within(this.tiltHere(p).now, LIMITS.tilt), LIMITS.tilt, 1, leaning, (tilt) => this.withTilt({ tilt })),
+        p.whole ? '' : this.slide('Sur une longueur de', e?.reach ?? 60, LIMITS.reach, 10, metres, (reach) => this.withTilt({ reach })),
+      ),
+      el(
+        'div',
+        { class: 'map-acts' },
+        el('small', {}, 'Vu en descendant. La flèche montre le côté bas.'),
+        this.button('equal', 'À plat', () => this.keep(this.withTilt({ tilt: 0 }))),
+        see,
+        e ? this.button('rotate-ccw', 'D’origine', () => this.keep({ ...this.edits, tilts: this.edits.tilts.filter((o) => o !== e) })) : '',
+      ),
+    ];
+  }
+
+  private wideBody(p: OnPiste, see: HTMLElement | string): (HTMLElement | string)[] {
     const e = this.widthOn();
     const reset = e ? this.button('rotate-ccw', 'D’origine', () => this.keep({ ...this.edits, widths: this.edits.widths.filter((o) => !this.same(o, p)) })) : '';
     const more = (v: number) => (v ? signed(v, 'm') : 'd’origine');
@@ -750,12 +1093,7 @@ export class MapEditor extends BigMap {
     // Chaque bord bouge de la moitié ; il reste au moins 4 m de piste.
     const least = -Math.min(-LIMITS.side[0], Math.max(0, Math.floor(p.half - 2))) * 2;
     return [
-      this.head(title(p.piste.name || 'Piste sans nom'), pisteColor(p.piste.kind)),
-      this.choice({ here: 'Cet endroit', whole: 'Toute la piste' }, p.whole ? 'whole' : 'here', (id) => {
-        this.pick = { ...p, whole: id === 'whole' };
-        this.trace();
-        this.tell();
-      }),
+      this.where(p),
       el(
         'div',
         { class: 'map-slides' },
@@ -786,13 +1124,26 @@ export class MapEditor extends BigMap {
       edit.push(el('label', { class: 'map-name' }, guns ? 'Numéro' : 'Numéro ou nom', input));
       if (guns) edit.push(this.choice({ snow_lance: 'Perche', snow_cannon: 'Ventilateur' }, added.kind ?? 'snow_lance', (kind) => this.keep(this.withSpot(s, { kind }))));
     }
+    const aim: HTMLElement[] = [];
+    if (guns && s.gun) {
+      const { c, dir, snow } = this.gunNow(s);
+      const t = TILT[s.fan ? 'tr8' : 'rubis'];
+      const deg = (v: number) => Math.round((v * 180) / Math.PI);
+      aim.push(
+        this.slide('Tourné vers', (Math.round(bearing(dir) / 5) * 5) % 360, [0, 355], 5, (v) => `${compass(v)} (${v}°)`, (v) => this.withAim(s, { dir: v })),
+        this.slide('Inclinaison', deg(tiltOf(c)), [deg(t.min), deg(t.max)], 1, (v) => `${v}°`, (v) => this.withAim(s, { tilt: v, dir: bearing(this.gunNow(s).dir) })),
+      );
+      const best = snow.hit < 0.9 ? this.aimAt(s) : undefined;
+      if (best !== undefined && best !== bearing(dir)) edit.push(this.button('compass', 'Tourner vers la piste', () => this.keep(this.withAim(s, { dir: best })), snow.hit < HIT ? 'primary' : ''));
+    }
     return [
       this.head(`${name}${guns && !added ? `, ${s.fan ? 'ventilateur' : 'perche'}` : ''}`, color),
+      aim.length ? el('div', { class: 'map-slides' }, ...aim) : '',
       edit.length ? el('div', { class: 'map-row' }, ...edit) : '',
       el(
         'div',
         { class: 'map-acts' },
-        el('small', {}, s.byGame ? 'Déplacé en mode Nivoculteur. Glissez-le pour changer.' : this.o.touch ? 'Glissez-le pour le déplacer.' : 'Glissez-le, ou flèches du clavier.'),
+        el('small', {}, s.byGame ? 'Déplacé en mode Nivoculteur. Glissez-le pour changer.' : guns ? 'Glissez-le pour le déplacer, tirez la flèche pour le tourner.' : this.o.touch ? 'Glissez-le pour le déplacer.' : 'Glissez-le, ou flèches du clavier.'),
         see,
         s.state === 'moved' ? this.button('rotate-ccw', 'D’origine', () => this.keep(this.restoreSpot(s))) : '',
         this.button('trash', 'Enlever', () => {
@@ -850,26 +1201,92 @@ export class MapEditor extends BigMap {
       const [ux, uy] = [Math.sin(a), Math.cos(a)];
       line(ctx, to(x - ux * (e.half + e.left), y - uy * (e.half + e.left)), to(x + ux * (e.half + e.right), y + uy * (e.half + e.right)), INK.on, 2.4);
     }
+    for (const e of this.now.tilts) {
+      if (e.reach === undefined || (p?.what === 'width' && p.at[0] === e.at[0] && p.at[1] === e.at[1])) continue;
+      this.paintTilt(ctx, to, ...frame.toLocal(e.at[0], e.at[1]), (e.dir * Math.PI) / 180, e.tilt);
+    }
     if (p?.what !== 'width') return;
+    const on = this.courseOn();
+    if (on?.own && this.job !== 'width' && this.job !== 'tilt') {
+      // Le plan d'origine, en pointillé.
+      path(ctx, pisteParts(this.world, p.piste, NO_EDITS, true)![p.part].plan, to);
+      ctx.strokeStyle = INK.gone;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     path(ctx, this.outline, to);
     ctx.fillStyle = INK.on;
     ctx.globalAlpha = 0.16;
-    ctx.fill('evenodd');
+    ctx.fill('nonzero');
     ctx.globalAlpha = 1;
     ctx.strokeStyle = INK.on;
     ctx.lineWidth = 2.2;
     ctx.stroke();
     if (!this.outline.length) return;
-    const [back, front] = edgesAt(this.outline, p.x, p.y, p.dir);
-    const [ux, uy] = [Math.sin(p.dir), Math.cos(p.dir)];
+    if (this.job === 'course' || this.job === 'length') {
+      if (!on) return;
+      ctx.beginPath();
+      courseLine(on.c).forEach((q, i) => (i ? ctx.lineTo(...to(...q)) : ctx.moveTo(...to(...q))));
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      return;
+    }
+    const tilt = this.job === 'tilt' ? this.tiltHere(p) : undefined;
+    const dir = tilt?.dir ?? p.dir;
+    const [back, front] = edgesAt(this.outline, p.x, p.y, dir);
+    const [ux, uy] = [Math.sin(dir), Math.cos(dir)];
     const edge = (along: number, d: number) => to(p.x + ux * d + uy * along, p.y + uy * d - ux * along);
     line(ctx, edge(0, -back), edge(0, front), INK.on, 2.4);
-    const e = this.widthOn();
-    if (p.whole || !e || isWhole(e)) return;
+    if (tilt) this.paintTilt(ctx, to, p.x, p.y, dir, tilt.now);
+    const e = tilt ? this.tiltOn() : this.widthOn();
+    const reach = e && 'reach' in e ? e.reach : undefined;
+    if (p.whole || reach === undefined) return;
     // Jusqu'où va la retouche, avec le raccord.
     ctx.setLineDash([5, 5]);
-    for (const s of [-1, 1]) line(ctx, edge(s * (e.reach / 2 + fadeOf(e.reach)), -back), edge(s * (e.reach / 2 + fadeOf(e.reach)), front), INK.on, 1.5);
+    for (const s of [-1, 1]) line(ctx, edge(s * (reach / 2 + fadeOf(reach)), -back), edge(s * (reach / 2 + fadeOf(reach)), front), INK.on, 1.5);
     ctx.setLineDash([]);
+  }
+
+  /** Une flèche vers le côté bas, avec la pente en travers. */
+  private paintTilt(ctx: CanvasRenderingContext2D, to: (x: number, y: number) => Point, x: number, y: number, dir: number, tilt: number): void {
+    const [px, py] = to(x, y);
+    const way = tilt < 0 ? dir + Math.PI : dir;
+    const [ux, uy] = [Math.sin(way), -Math.cos(way)];
+    if (tilt) arrow(ctx, [px - ux * 20, py - uy * 20], [px + ux * 24, py + uy * 24], INK.on, 3);
+    const text = tilt ? `${Math.abs(tilt)} %` : 'à plat';
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const at: Point = [px - uy * 20, py + ux * 20];
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.lineWidth = 4;
+    ctx.strokeText(text, ...at);
+    ctx.fillStyle = INK.on;
+    ctx.fillText(text, ...at);
+  }
+
+  /** Vers où souffle un canon, et où tombe sa neige : vert sur la piste, orange à côté. */
+  private paintSnow(ctx: CanvasRenderingContext2D, to: (x: number, y: number) => Point, s: Spot, mine: boolean, r0: number): void {
+    const { c, dir, snow } = mine ? this.gunNow(s) : { c: s.gun!, dir: s.dir!, snow: undefined };
+    const color = (snow ? snow.hit < HIT : s.off) ? INK.bad : INK.good;
+    const d = throwOf(c);
+    const from = to(c.x, c.y);
+    const end = to(c.x + Math.sin(dir) * d, c.y + Math.cos(dir) * d);
+    // De loin, une flèche d'une longueur minimale reste lisible.
+    const far = Math.max(r0 + (mine ? 18 : 13), Math.hypot(end[0] - from[0], end[1] - from[1]));
+    if (mine) {
+      ctx.beginPath();
+      ctx.arc(...end, Math.max(7, (isFan(c) ? 5 : 3) * this.view.k), 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.35;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    arrow(ctx, from, [from[0] + Math.sin(dir) * far, from[1] - Math.cos(dir) * far], color, mine ? 3 : 2);
   }
 
   private paintSpots(ctx: CanvasRenderingContext2D, to: (x: number, y: number) => Point): void {
@@ -889,6 +1306,7 @@ export class MapEditor extends BigMap {
       const [x, y] = mine && moving ? to(...this.world.frame.toLocal(moving[0], moving[1])) : to(s.x, s.y);
       if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
       const r = mine ? r0 + 4 : s.fan ? r0 + 1.5 : r0;
+      if (s.gun && s.state !== 'gone' && (mine || k > 0.45)) this.paintSnow(ctx, to, s, mine, r0);
       const color = s.state === 'gone' ? INK.gone : guns ? INK.gun : INK.anchor;
       if (s.state === 'gone') {
         line(ctx, [x - r * 0.7, y - r * 0.7], [x + r * 0.7, y + r * 0.7], '#fff', 4);
@@ -917,56 +1335,11 @@ export class MapEditor extends BigMap {
       const text = s.label.length > 14 ? `${s.label.slice(0, 13)}…` : s.label;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
       ctx.lineWidth = 3.5;
-      ctx.strokeText(text, x, y - r - 9);
+      // Le numéro laisse la place à la flèche de la neige.
+      const ty = s.gun && Math.cos(mine ? this.gunNow(s).dir : s.dir!) > 0.4 ? y + r + 10 : y - r - 9;
+      ctx.strokeText(text, x, ty);
       ctx.fillStyle = mine ? INK.on : '#12385a';
-      ctx.fillText(text, x, y - r - 9);
+      ctx.fillText(text, x, ty);
     }
   }
-}
-
-function path(ctx: CanvasRenderingContext2D, rings: Ring[], to: (x: number, y: number) => Point): void {
-  ctx.beginPath();
-  for (const ring of rings) {
-    ring.forEach(([x, y], i) => (i ? ctx.lineTo(...to(x, y)) : ctx.moveTo(...to(x, y))));
-    ctx.closePath();
-  }
-}
-
-function line(ctx: CanvasRenderingContext2D, a: Point, b: Point, color: string, width: number): void {
-  ctx.beginPath();
-  ctx.moveTo(...a);
-  ctx.lineTo(...b);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = width;
-  ctx.stroke();
-}
-
-/** L'endroit touché, là où l'on propose d'ajouter quelque chose. */
-function cross(ctx: CanvasRenderingContext2D, [x, y]: Point): void {
-  for (const [color, width] of [['#fff', 6], [INK.on, 3]] as const) {
-    line(ctx, [x - 10, y], [x + 10, y], color, width);
-    line(ctx, [x, y - 10], [x, y + 10], color, width);
-  }
-}
-
-/** Une poignée : un rond blanc et sa flèche, dans le sens où on la tire. */
-function grip(ctx: CanvasRenderingContext2D, [x, y]: Point, way: number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.beginPath();
-  ctx.arc(0, 0, 12, 0, Math.PI * 2);
-  ctx.fillStyle = '#fff';
-  ctx.strokeStyle = INK.on;
-  ctx.lineWidth = 2.6;
-  ctx.fill();
-  ctx.stroke();
-  ctx.rotate(way);
-  ctx.beginPath();
-  ctx.moveTo(-4.5, 1.5);
-  ctx.lineTo(0, -4.5);
-  ctx.lineTo(4.5, 1.5);
-  ctx.moveTo(0, -4);
-  ctx.lineTo(0, 6);
-  ctx.stroke();
-  ctx.restore();
 }

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { Bindings, clash } from '../src/game/bindings';
 import { keyHelp, type KeyMode } from '../src/game/keyHelp';
-import { ACT_IDS, ACTS, BLADE_ACTS, codeOf, EASY_TOOLS, GRAB_KEYS, GROOM_KEYS, GROOM_TAPS, SKI_KEYS, SNOW_KEYS, SNOW_TAPS, tokenOf, type ActId } from '../src/game/keys';
+import { ACT_IDS, ACTS, BLADE_ACTS, codeOf, EASY_TOOLS, GRAB_KEYS, GROOM_KEYS, GROOM_TAPS, PATROL_TAPS, SKI_KEYS, SNOW_KEYS, SNOW_TAPS, tokenOf, type ActId } from '../src/game/keys';
 import { parseSettings } from '../src/game/settings';
 
-const MODES: KeyMode[] = ['ski', 'groom', 'groomEasy', 'sled', 'snowski'];
+const MODES: KeyMode[] = ['ski', 'groom', 'groomEasy', 'sled', 'snowski', 'aid', 'aidski'];
 const shown = (m: KeyMode, b = new Bindings()) => new Set(keyHelp(m, b).flatMap((g) => g.rows.flatMap((r) => r.caps.flat(2).flatMap((c) => c.codes))));
 /** Les commandes sans touche d'origine ne sont écrites que si le joueur leur en donne une. */
 const real = (codes: string[]) => codes.filter((k) => !k.startsWith('Act:'));
@@ -29,6 +29,8 @@ describe('jeu : les touches du menu pause', () => {
       groomEasy: [GROOM_KEYS.go, GROOM_KEYS.back, GROOM_KEYS.left, GROOM_KEYS.right, easyTaps].flat(),
       sled: [...Object.values(SNOW_KEYS).flat(), ...Object.keys(SNOW_TAPS)],
       snowski: [...Object.values(SKI_KEYS).flat(), 'KeyE', 'Enter', ...Object.keys(SNOW_TAPS).filter((k) => k !== 'KeyT')],
+      aid: [SNOW_KEYS.go, SNOW_KEYS.back, SNOW_KEYS.left, SNOW_KEYS.right, SNOW_KEYS.act, Object.keys(PATROL_TAPS)].flat(),
+      aidski: [...Object.values(SKI_KEYS).flat(), 'KeyE', 'Enter', ...Object.keys(PATROL_TAPS)],
     };
     for (const m of MODES) {
       const on = shown(m);
@@ -91,7 +93,7 @@ describe('jeu : chacun règle ses touches', () => {
     const all = new Bindings();
     const c = all.set('left', 0, 'KeyB');
     expect(c).toEqual({ moved: [{ id: 'rewind', to: 'ArrowLeft' }, { id: 'angleLeft', to: 'ArrowLeft' }, { id: 'turnLeft', to: 'ArrowLeft' }] });
-    for (const board of ['ski', 'damage', 'nivoculteur'] as const) expect(all.owner(board, 'KeyB')?.id).toBe('left');
+    for (const board of ['ski', 'damage', 'nivoculteur', 'pisteur'] as const) expect(all.owner(board, 'KeyB')?.id).toBe('left');
   });
 
   it('si l’échange est impossible, on sait quelle commande n’a plus de touche', () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { advanceRide, arrival, boardable, cableAt, cableProfile, carriersAt, liftLines, liftSpec, RIDE_TIME, type LiftModel } from '../src/game/lifts';
 import { challenges, comboFactor, Discovery, discoverable, formatDistance, formatTime, GRAB_DIRS, grabHow, grabName, medalFor, newAchievements, parseProgress, pickGrab, pisteKey, slideName, slidePoints, statsOf, trickName, trickPoints } from '../src/game/progress';
-import { BOARD_GRABS, CRASH, downhill, judge, SKI, SKI_GRABS, SNOWBOARD, SPIN_RATE, startSkier, step, timeToLand, type Gear, type Grab, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
+import { BOARD_GRABS, CRASH, downhill, judge, SKI, SKI_GRABS, SNOWBOARD, SPIN_RATE, startSkier, step, timeToLand, wrap, type Gear, type Grab, type Ground, type Input, type Landing, type Skier, type Surface } from '../src/game/physics';
 import { groundTexture, meshHeight, polePositions, snowCap } from '../src/game/scene';
 import { buildingStyle, tightBox } from '../src/game/buildings';
 import { HARD_HIT, RoundIndex, slideAlong } from '../src/game/collide';
@@ -156,6 +156,27 @@ describe('jeu : glisse du skieur', () => {
     const up = run(startSkier(0, 0, 0, g), g, 5);
     expect(up.speed).toBe(0);
     expect(up.y).toBeCloseTo(0, 5);
+  });
+
+  it('freiner garde la trajectoire : tout droit dans la pente, et en traversée', () => {
+    for (const gear of [SKI, SNOWBOARD])
+      for (const steep of [0.15, 0.35, 0.7])
+        for (const heading of [south, south + 0.5, south - 0.9]) {
+          const g = slopeGround(steep);
+          let s: Skier = { ...startSkier(0, 0, heading, g), speed: 20 };
+          let off = 0;
+          for (let t = 0; t < 12 && s.speed > 0.3; t += 1 / 60) {
+            s = step(s, { steer: 0, brake: true, push: false }, 1 / 60, g, gear);
+            // Écart de côté par rapport à la ligne de départ, et skis toujours dans la trace.
+            off = Math.max(off, Math.abs(s.x * Math.cos(heading) - s.y * Math.sin(heading)));
+            expect(Math.abs(wrap(s.heading - heading))).toBeLessThan(0.02);
+            expect(Math.abs(s.side)).toBeLessThan(0.1);
+          }
+          expect(off).toBeLessThan(0.3);
+          // Même dans du raide, il s'arrête : en moins de 90 m à 72 km/h.
+          expect(s.speed).toBeLessThan(0.5);
+          expect(Math.hypot(s.x, s.y)).toBeLessThan(90);
+        }
   });
 
   it('tourner change la direction ; pousser fait avancer sur le plat', () => {

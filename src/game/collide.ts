@@ -58,6 +58,23 @@ export class RoundIndex {
     }
   }
 
+  /** Les ronds proches du trait qui va de (ax, ay) à (bx, by) : à moins d'une case, parfois un peu plus. */
+  *near(ax: number, ay: number, bx: number, by: number): Generator<Round> {
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / this.size));
+    const seen = new Set<string>();
+    for (let k = 0; k <= n; k++) {
+      const c = Math.floor((ax + ((bx - ax) * k) / n) / this.size);
+      const r = Math.floor((ay + ((by - ay) * k) / n) / this.size);
+      for (let i = c - 1; i <= c + 1; i++)
+        for (let j = r - 1; j <= r + 1; j++) {
+          const key = `${i},${j}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          yield* this.cells.get(key) ?? [];
+        }
+    }
+  }
+
   /**
    * Le rond touché par un corps de rayon `body` en (x, y), le plus enfoncé s'il y en a plusieurs.
    * `above` : à quelle hauteur il passe (m) ; un saut franchit un canon, pas un pylône.

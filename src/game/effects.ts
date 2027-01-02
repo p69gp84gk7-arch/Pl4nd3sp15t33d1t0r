@@ -212,16 +212,17 @@ export class SkiTracks {
 
   /**
    * Ajoute un point de trace sous le skieur (direction des skis `heading`), posé sur la neige `ground`. En pas de patineur,
-   * `legs` donne la place de chaque ski : les traces s'ouvrent en V, l'une après l'autre.
+   * `legs` donne la place de chaque ski : les traces s'ouvrent en V, l'une après l'autre. En freinant,
+   * la neige est raclée sur une bande plus large (`skid`, m de plus de chaque côté).
    */
-  add(ground: (x: number, y: number) => number, x: number, y: number, heading: number, board: boolean, deep = false, legs?: [SkateLeg, SkateLeg]): void {
+  add(ground: (x: number, y: number) => number, x: number, y: number, heading: number, board: boolean, deep = false, legs?: [SkateLeg, SkateLeg], skid = 0): void {
     if (Math.hypot(x - this.lastX, y - this.lastY) < (legs ? 0.3 : 0.6)) return;
     this.lastX = x;
     this.lastY = y;
     const [hx, hy] = [Math.cos(heading), -Math.sin(heading)];
     const wide = deep ? 0.045 : 0;
     // Reconstruit la bande : chaque ski a ses deux bords, chacun posé sur la neige.
-    const lanes = board ? [[-0.17, 0.17]] : [[-0.185, -0.055], [0.055, 0.185]];
+    const lanes = board ? [[-0.17 - skid, 0.17 + skid]] : [[-0.185 - skid, -0.055], [0.055, 0.185 + skid]];
     const corners = lanes.flatMap(([a, b], i) =>
       [a - wide, b + wide].flatMap((o) => {
         const l = legs?.[i];

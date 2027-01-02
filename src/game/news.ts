@@ -8,7 +8,7 @@
 import { canAll } from '../auth/space';
 
 /** À quel jeu cela se rapporte ; `tous` : à tous. */
-export type NewsMode = 'ski' | 'damage' | 'nivoculteur' | 'tous';
+export type NewsMode = 'ski' | 'damage' | 'nivoculteur' | 'pisteur' | 'tous';
 
 export interface News {
   n: number;
@@ -24,6 +24,16 @@ export interface News {
 
 /** De la plus récente à la plus ancienne. */
 export const NEWS: News[] = [
+  { n: 29, day: '2027-01-01', mode: 'pisteur', title: 'PIDA sur la crête', text: 'Le matin, trouvez les plaques qui menacent les pistes, mettez-vous à l’abri et déclenchez-les avant l’ouverture.' },
+  { n: 28, day: '2027-01-01', mode: 'pisteur', title: 'À vous de choisir l’évacuation', text: 'Barquette, traîneau, hélicoptère ou à skis accompagné. La barquette monte aussi sur les télésièges.' },
+  { n: 27, day: '2027-01-01', mode: 'pisteur', title: 'Nouveau métier : pisteur secouriste', text: 'La radio appelle : rejoignez la victime, balisez, faites le bilan, mettez le bon matériel, et descendez en douceur.' },
+  { n: 26, day: '2027-01-01', mode: 'tous', full: true, title: 'Tournez les canons sur la carte', text: 'Une flèche montre où tombe leur neige : verte sur la piste, orange à côté. Un bouton les tourne tous vers leur piste.' },
+  { n: 25, day: '2027-01-01', mode: 'tous', full: true, title: 'Redessinez les pistes', text: 'Changez leur tracé, allongez-les ou raccourcissez-les, et réglez leur dévers : onglet « Carte », outil « Pistes ».' },
+  { n: 24, day: '2027-01-01', mode: 'nivoculteur', title: 'Le froid et le vent décident', text: 'Le vent pousse la neige à côté ? Tournez le canon. Il fait moins froid ? Réduisez son ouverture, sinon il fait de la glace.' },
+  { n: 23, day: '2027-01-01', mode: 'nivoculteur', title: 'Les pistes du jour', text: 'Chaque journée demande de la neige sur quelques pistes. Seule compte celle qui tombe vraiment dessus.' },
+  { n: 22, day: '2027-01-01', mode: 'ski', title: 'Changez de tenue', text: 'Course, freestyle, années 80, doudoune, pisteur… Huit personnages, ou le vôtre, pièce par pièce : onglet « Équipement ».' },
+  { n: 21, day: '2027-01-01', mode: 'ski', title: 'Freiner droit', text: 'Le skieur ne part plus en travers : il ralentit sur sa trajectoire.' },
+  { n: 20, day: '2027-01-01', mode: 'damage', title: 'Un vrai câble de treuil', text: 'Il pend, se tend sous l’effort, et contourne les arbres, les pylônes et les canons au lieu de passer au travers.' },
   { n: 19, day: '2027-01-01', mode: 'tous', full: true, title: 'Refaites la carte du jeu', text: 'Plats, largeur des pistes, canons, ancrages : onglet « Carte ». Les autres joueurs ont votre carte, sans pouvoir y toucher.' },
   { n: 18, day: '2027-01-01', mode: 'tous', title: 'Vos touches, votre souris', text: 'Chaque commande peut aller sur la touche, le bouton de souris ou la molette de votre choix : menu pause, « Touches et souris ».' },
   { n: 17, day: '2027-01-01', mode: 'damage', title: 'Fraise libre ou fixe', text: 'Libre, elle pivote et suit la machine dans les virages. Fixe, elle reste dans l’axe. À choisir dans les réglages de la lame.' },
@@ -76,7 +86,7 @@ export const markRead = (store: Kept = localStorage, all = NEWS): void => store.
 /** « 3 nouveautés ». */
 export const newsCount = (n: number): string => `${n} nouveauté${n > 1 ? 's' : ''}`;
 
-const ORDER: NewsMode[] = ['ski', 'damage', 'nivoculteur', 'tous'];
+const ORDER: NewsMode[] = ['ski', 'damage', 'nivoculteur', 'pisteur', 'tous'];
 
 /** Rangées par jeu, celui qui a la plus récente en premier ; ce qui vaut pour tous, à la fin. */
 export function byMode(list: News[]): { mode: NewsMode; items: News[] }[] {

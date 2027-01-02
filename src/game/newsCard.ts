@@ -7,6 +7,7 @@ const MODES: Record<NewsMode, { label: string; glyph: IconName }> = {
   ski: { label: 'Ski et snowboard', glyph: 'mountain-snow' },
   damage: { label: 'Damage', glyph: 'tractor' },
   nivoculteur: { label: 'Nivoculteur', glyph: 'snowflake' },
+  pisteur: { label: 'Pisteur secouriste', glyph: 'siren' },
   tous: { label: 'Dans tous les jeux', glyph: 'gamepad' },
 };
 

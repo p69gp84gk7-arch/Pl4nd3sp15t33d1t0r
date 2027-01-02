@@ -364,6 +364,8 @@ export class Crowd {
     for (const c of this.clients) this.place(c, me, true);
   }
 
+  private hurt?: { x: number; y: number; r: number };
+
   /** Combien de clients à moins de `d` mètres. */
   around(me: { x: number; y: number }, d: number): number {
     return this.clients.filter((c) => c.on && Math.hypot(c.x - me.x, c.y - me.y) < d).length;
@@ -371,14 +373,14 @@ export class Crowd {
 
   /** Pose un client sur une piste autour du joueur ; `first` : n'importe où, sinon hors de sa vue ou au loin. */
   private place(c: Client, me: Me, first = false): boolean {
-    const { ways, rnd } = this;
+    const { ways, rnd, hurt } = this;
     for (let k = 0; k < 24; k++) {
       // Plutôt devant : c'est là qu'on les rattrape.
       const turn = rnd() < 0.72 ? (rnd() - 0.5) * 2.2 : (rnd() - 0.5) * 2 * Math.PI;
       const hidden = Math.abs(turn) > 2;
       const d = first ? 24 + rnd() * 210 : hidden ? 45 + rnd() * 70 : 140 + rnd() * 120;
       const [x, y] = [me.x + Math.sin(me.heading + turn) * d, me.y + Math.cos(me.heading + turn) * d];
-      if (ways.room(x, y) < 3 || ways.rest(x, y) < 70) continue;
+      if (ways.room(x, y) < 3 || ways.rest(x, y) < 70 || (hurt && Math.hypot(hurt.x - x, hurt.y - y) < hurt.r + 20)) continue;
       if (this.off(x, y, 1) || this.clients.some((o) => o !== c && o.on && Math.hypot(o.x - x, o.y - y) < 7)) continue;
       const to = ways.aim(x, y, 14);
       if (!to) continue;
@@ -393,8 +395,10 @@ export class Crowd {
     return false;
   }
 
-  update(dt: number, me: Me): void {
+  /** `hurt` : quelqu'un est à terre là ; on le contourne à cette distance. */
+  update(dt: number, me: Me, hurt?: { x: number; y: number; r: number }): void {
     if (!(dt > 0)) return;
+    this.hurt = hurt;
     this.retry -= dt;
     const again = this.retry <= 0;
     if (again) this.retry = 0.4;
@@ -430,17 +434,19 @@ export class Crowd {
     // Quelqu'un devant : on s'écarte, et on ralentit si on est tout près.
     const [sn, cs] = [Math.sin(c.way), Math.cos(c.way)];
     let [dodge, slow] = [0, 1];
-    const avoid = (x: number, y: number, v: number) => {
+    const avoid = (x: number, y: number, v: number, wide = 2) => {
       const [dx, dy] = [x - c.x, y - c.y];
       const ahead = dx * sn + dy * cs;
       const right = dx * cs - dy * sn;
-      if (ahead < 0.2 || ahead > 4 + c.speed * 1.1 || Math.abs(right) > 2) return;
-      dodge = (right > 0 ? -1 : 1) * 0.55;
+      if (ahead < 0.2 || ahead > 4 + c.speed * 1.1 || Math.abs(right) > wide) return;
+      dodge = (right > 0 ? -1 : 1) * (wide > 2 ? 0.9 : 0.55);
       if (ahead < 4) slow = Math.min(slow, clamp((v + 1) / Math.max(1, c.speed), 0.35, 1));
     };
     for (const o of this.clients) if (o !== c && o.on) avoid(o.x, o.y, o.state === DOWN ? 0 : o.speed);
     // Le joueur arrêté est contourné ; lancé, c'est à lui de les rattraper.
     if (me.speed < 2) avoid(me.x, me.y, me.speed);
+    const { hurt } = this;
+    if (hurt) avoid(hurt.x, hurt.y, 1, hurt.r + 1);
     c.dodge += (dodge - c.dodge) * (1 - Math.exp(-dt * 3));
 
     // La pente dans le sens de la marche règle l'allure.
@@ -459,6 +465,9 @@ export class Crowd {
     // Arrêté en travers, il ne glisse plus que dans le sens de la descente.
     const go = stop ? c.way : c.heading;
     this.move(c, Math.sin(go) * c.speed * dt, Math.cos(go) * c.speed * dt);
+    // Personne ne passe sur la victime.
+    const near = hurt ? Math.hypot(c.x - hurt.x, c.y - hurt.y) : Infinity;
+    if (hurt && near < hurt.r) this.move(c, ((c.x - hurt.x) / (near || 1)) * (hurt.r - near) * Math.min(1, dt * 5), ((c.y - hurt.y) / (near || 1)) * (hurt.r - near) * Math.min(1, dt * 5));
   }
 
   /** À terre : il glisse en tournant, puis se relève. */

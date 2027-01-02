@@ -124,8 +124,11 @@ export interface Groomer {
   odo: number;
   /** Chemin parcouru depuis le dernier coup de lame et de fraise (m). */
   step: number;
-  /** Le câble : son ancrage, sa longueur sortie (m) et sa traction (N). */
-  rope?: { x: number; y: number; z: number; name: string; out: number; pull: number };
+  /**
+   * Le câble : son ancrage, sa longueur sortie (m) et sa traction (N). S'il contourne un obstacle, il
+   * tire depuis là (`via`), et `used` mètres sont déjà pris entre l'ancrage et ce point.
+   */
+  rope?: { x: number; y: number; z: number; name: string; out: number; pull: number; via?: { x: number; y: number; z: number }; used?: number };
   /** Elle patine ou glisse, faute d'adhérence. */
   slipping: boolean;
   /** Pente sous la machine, dans son axe et en travers (vraie pente, en m par m). */
@@ -272,9 +275,10 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
   let along = -G * s.slope * n;
   let right = -G * s.tilt * n;
   if (s.rope) {
-    const [dx, dy, dz] = [s.rope.x - s.x, s.rope.y - s.y, (s.rope.z - s.z) / g.relief];
+    const from = s.rope.via ?? s.rope;
+    const [dx, dy, dz] = [from.x - s.x, from.y - s.y, (from.z - s.z) / g.relief];
     const d = Math.hypot(dx, dy, dz) || 1;
-    s.rope.out = Math.hypot(dx, dy);
+    s.rope.out = (s.rope.used ?? 0) + Math.hypot(dx, dy);
     const [sn, c] = [Math.sin(s.heading), Math.cos(s.heading)];
     const ua = (dx * sn + dy * c) / d;
     const ub = (dx * c - dy * sn) / d;
@@ -329,7 +333,8 @@ function driveStep(s: Groomer, inp: Drive, dt: number, g: GroomGround): void {
   const front = dir * (MACHINE.contact + 0.45);
   const hard = (x: number, y: number) => g.height(x, y) - g.snow(x, y);
   const wall = dir !== 0 && [-1, 1].some((k) => hard(...spot({ x: nx, y: ny, heading: s.heading }, front, k * MACHINE.gauge)) - hard(...spot(s, front - dir * 0.8, k * MACHINE.gauge)) > STEP_UP);
-  const rope = s.rope && Math.hypot(nx - s.rope.x, ny - s.rope.y);
+  const from = s.rope?.via ?? s.rope;
+  const rope = s.rope && from && (s.rope.used ?? 0) + Math.hypot(nx - from.x, ny - from.y);
   if (wall || !g.inside(nx, ny) || (rope && rope > MACHINE.rope.length && rope > s.rope!.out)) {
     s.speed = s.side = 0;
     s.blocked = true;

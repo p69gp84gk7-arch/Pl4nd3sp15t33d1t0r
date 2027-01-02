@@ -1,9 +1,10 @@
 /**
- * La carte du jeu telle que les joueurs l'ont refaite, en calcul pur : plats, largeur des pistes,
- * canons et ancrages. Rien ne change dans l'Éditeur : ce sont des retouches posées par-dessus le plan,
+ * La carte du jeu telle que les joueurs l'ont refaite, en calcul pur : plats, tracé, largeur et dévers
+ * des pistes, canons et ancrages. Rien ne change dans l'Éditeur : ce sont des retouches posées par-dessus le plan,
  * gardées en longitude et latitude, et appliquées à chaque préparation du domaine.
  */
 import type { Position } from 'geojson';
+import type { Course } from './course';
 import { bulgeAt, type Bulge, type Oval } from './rings';
 
 // ---------- Ce qui est gardé ----------
@@ -29,6 +30,29 @@ export interface FlatEdit {
 /** La largeur d'une piste : partout (`all`, mètres de chaque côté), ou à un endroit. */
 export type WidthEdit = { name: string; kind: string; at: Position } & ({ all: number } | { dir: number; half: number; left: number; right: number; reach: number });
 
+/** Le tracé d'une piste : les points de son axe sur le plan, et où ils sont maintenant (voir `Course`). */
+export interface CourseEdit {
+  name: string;
+  kind: string;
+  was: Position[];
+  now: Position[];
+  before: number;
+  cut: [number, number];
+}
+
+/**
+ * Le dévers d'une piste, autour de cet endroit (`reach`, m) ou partout (`reach` absent) : elle
+ * descend de `tilt` % vers le côté `dir` (degrés, 0 = nord), négatif de l'autre côté.
+ */
+export interface TiltEdit {
+  name: string;
+  kind: string;
+  at: Position;
+  dir: number;
+  tilt: number;
+  reach?: number;
+}
+
 /**
  * Un canon ou un ancrage : déplacé (`from` et `at`), enlevé (`from` et `gone`) ou ajouté (`at` seul).
  * `id` : ce qui le reconnaît dans le plan, ou « jeu-1 » s'il est ajouté.
@@ -40,18 +64,23 @@ export interface SpotEdit {
   gone?: true;
   kind?: 'snow_lance' | 'snow_cannon';
   name?: string;
+  /** Vers où souffle le canon, et son inclinaison (degrés) ; sinon, le jeu le tourne vers la piste. */
+  dir?: number;
+  tilt?: number;
   /** Ancrage deviné par le jeu, gardé (ou enlevé) faute d'ancrages sur le plan ; oublié dès que le plan a les vrais. */
   guess?: true;
 }
 
 export interface MapEdits {
   flats: FlatEdit[];
+  courses: CourseEdit[];
   widths: WidthEdit[];
+  tilts: TiltEdit[];
   guns: SpotEdit[];
   anchors: SpotEdit[];
 }
 
-export const NO_EDITS: MapEdits = { flats: [], widths: [], guns: [], anchors: [] };
+export const NO_EDITS: MapEdits = { flats: [], courses: [], widths: [], tilts: [], guns: [], anchors: [] };
 
 export const isWhole = (e: WidthEdit): e is Extract<WidthEdit, { all: number }> => 'all' in e;
 
@@ -66,6 +95,8 @@ export const LIMITS = {
   /** Écart d'un bord à un endroit (m). */
   side: [-60, 60],
   reach: [10, 300],
+  /** Dévers (%). */
+  tilt: [-25, 25],
 } as const satisfies Record<string, readonly [number, number]>;
 
 export const within = (v: number, [lo, hi]: readonly [number, number]): number => Math.max(lo, Math.min(hi, v));
@@ -88,6 +119,8 @@ export function parseMap(raw: unknown): MapEdits {
       if (s.gone && (from || s.guess)) e.gone = true;
       if (guns && (s.kind === 'snow_lance' || s.kind === 'snow_cannon')) e.kind = s.kind;
       if (text(s.name)) e.name = text(s.name);
+      if (guns && num(s.dir)) e.dir = s.dir;
+      if (guns && num(s.tilt)) e.tilt = within(s.tilt, [0, 45]);
       if (!guns && s.guess) e.guess = true;
       return [e];
     });
@@ -118,6 +151,18 @@ export function parseMap(raw: unknown): MapEdits {
       if (!num(e.dir) || !num(e.half) || !num(e.left) || !num(e.right) || !num(e.reach)) return [];
       return [{ ...base, dir: e.dir, half: within(e.half, [0, 400]), left: within(e.left, LIMITS.side), right: within(e.right, LIMITS.side), reach: within(e.reach, LIMITS.reach) }];
     }),
+    courses: many(o.courses).flatMap((e): CourseEdit[] => {
+      const line = (v: unknown) => (Array.isArray(v) ? v.slice(0, 60) : []).flatMap((p) => { const at = place(p); return at ? [at] : []; });
+      const [was, now, before] = [line(e.was), line(e.now), num(e.before) ? Math.round(e.before) : 0];
+      if (was.length < 2 || before < 0 || before + was.length > now.length) return [];
+      const cut = (k: 0 | 1) => (Array.isArray(e.cut) && num(e.cut[k]) ? Math.max(0, e.cut[k]) : 0);
+      return [{ name: text(e.name), kind: text(e.kind), was, now, before, cut: [cut(0), cut(1)] }];
+    }),
+    tilts: many(o.tilts).flatMap((e): TiltEdit[] => {
+      const at = place(e.at);
+      if (!at || !num(e.dir) || !num(e.tilt)) return [];
+      return [{ name: text(e.name), kind: text(e.kind), at, dir: e.dir, tilt: within(e.tilt, LIMITS.tilt), ...(num(e.reach) ? { reach: within(e.reach, LIMITS.reach) } : {}) }];
+    }),
     guns: spots(o.guns, true),
     anchors: spots(o.anchors, false),
   };
@@ -133,7 +178,9 @@ export function toldMap(e: MapEdits): string {
   const count = (n: number, one: string, some: string) => (n ? [`${n} ${n > 1 ? some : one}`] : []);
   const list = [
     ...count(e.flats.length, 'plat', 'plats'),
+    ...count(e.courses.length, 'tracé de piste', 'tracés de piste'),
     ...count(e.widths.length, 'largeur de piste', 'largeurs de piste'),
+    ...count(e.tilts.length, 'dévers', 'dévers'),
     ...count(e.guns.length, 'canon', 'canons'),
     ...count(e.anchors.filter((a) => !a.guess || a.gone).length, 'ancrage', 'ancrages'),
   ];
@@ -169,8 +216,13 @@ export const bulgeOf = (frame: ToLocal, e: Exclude<WidthEdit, { all: number }>):
   return { x, y, dir: e.dir * RAD, half: e.half, left: e.left, right: e.right, reach: e.reach };
 };
 
-/** Les changements de largeur qui touchent cette piste. Une piste sans nom est reconnue par l'endroit touché. */
-export function widthsOf(list: WidthEdit[], p: { name: string; kind: string }, holds: (at: Position) => boolean): WidthEdit[] {
+export const courseOf = (frame: ToLocal, e: CourseEdit): Course => {
+  const line = (list: Position[]) => list.map((p) => frame.toLocal(p[0], p[1]));
+  return { was: line(e.was), now: line(e.now), before: e.before, cut: e.cut };
+};
+
+/** Les retouches de largeur ou de dévers qui touchent cette piste. Une piste sans nom est reconnue par l'endroit touché. */
+export function touching<T extends { name: string; kind: string; at: Position }>(list: T[], p: { name: string; kind: string }, holds: (at: Position) => boolean): T[] {
   return list.filter((e) => e.kind === p.kind && e.name === p.name && (e.name !== '' || holds(e.at)));
 }
 
@@ -192,7 +244,12 @@ interface Placed {
   x: number;
   y: number;
   key?: string;
+  /** Orientation et inclinaison données par la carte (radians). */
+  aim?: number;
+  lean?: number;
 }
+
+export const turnedOf = (e: SpotEdit): { aim?: number; lean?: number } => ({ ...(e.dir === undefined ? {} : { aim: e.dir * RAD }), ...(e.tilt === undefined ? {} : { lean: e.tilt * RAD }) });
 
 /** Déplace, enlève et ajoute des canons ou des ancrages. `make` : en crée un. */
 export function editSpots<T extends Placed>(frame: ToLocal, list: T[], edits: SpotEdit[], make: (e: SpotEdit, x: number, y: number) => T): T[] {
@@ -204,9 +261,9 @@ export function editSpots<T extends Placed>(frame: ToLocal, list: T[], edits: Sp
     if (Math.hypot(fx - o.x, fy - o.y) > DRIFT) return [o];
     if (e.gone || !e.at) return [];
     const [x, y] = frame.toLocal(e.at[0], e.at[1]);
-    return [{ ...o, x, y }];
+    return [{ ...o, x, y, ...turnedOf(e) }];
   });
-  for (const e of edits) if (!e.from && e.at && !e.gone) out.push(make(e, ...frame.toLocal(e.at[0], e.at[1])));
+  for (const e of edits) if (!e.from && e.at && !e.gone) out.push({ ...make(e, ...frame.toLocal(e.at[0], e.at[1])), ...turnedOf(e) });
   return out;
 }
 

@@ -634,9 +634,10 @@ export class GroomerModel {
     // Les flaps : à plat au travail, dressés contre la fraise une fois repliés.
     this.flaps.forEach((f, i) => (f.rotation.z = (i ? 1 : -1) * 1.72 * (1 - s.flap[i] * s.flap[i] * (3 - 2 * s.flap[i]))));
 
-    // La tourelle suit l'ancrage ; sans câble, la flèche revient au repos, vers l'avant.
+    // La tourelle suit le câble ; sans câble, la flèche revient au repos, vers l'avant.
     let want = 0;
-    if (s.rope) want = Math.atan2(s.rope.x - s.x, s.rope.y - s.y) - s.heading;
+    const from = s.rope?.via ?? s.rope;
+    if (from) want = Math.atan2(from.x - s.x, from.y - s.y) - s.heading;
     const d = Math.atan2(Math.sin(want - this.aim), Math.cos(want - this.aim));
     this.aim += Math.max(-1.6 * dt, Math.min(1.6 * dt, d));
     this.turret.rotation.y = -this.aim;

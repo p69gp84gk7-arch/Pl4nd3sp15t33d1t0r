@@ -7,13 +7,16 @@
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/glyphs';
 import { alarmOf, nameOf, TIMES, type Fault, type Shift } from './faults';
-import { clockText, DAY, PLANT, SPEC, tempAt, wetBulb, type Gun, type Machine, type Net, type Weather } from './snowmaking';
+import { bestOpening, clockText, DAY, PLANT, progress, quality, SPEC, tempAt, wetBulb, type Gun, type Machine, type Net, type Opening, type Weather } from './snowmaking';
+import { windFrom } from './sitePanel';
 import type { World } from './world';
 
 export interface PcHost {
   net(): Net;
   shift(): Shift;
   weather(): Weather;
+  /** Le temps prévu après `min` minutes de poste. */
+  ahead(min: number): Weather;
   /** Minutes depuis le début du poste. */
   minute(): number;
   world(): World;
@@ -24,14 +27,16 @@ export interface PcHost {
   trend(): { min: number; snow: number; wet: number }[];
   /** Changer un canon, une machine, un réglage. */
   gun(g: Gun, on: boolean): void;
+  open(g: Gun, opening: Opening): void;
   machine(m: Machine, on: boolean): void;
   auto(on: boolean): void;
   pressure(bar: number): void;
   rearm(f: Fault): void;
-  target(f: Fault): void;
+  target(job: Fault | Gun): void;
   close(): void;
 }
 
+const DEG = 180 / Math.PI;
 const num = (v: number, d = 0) => v.toFixed(d).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, d ? '' : ' ').replace(/^-/, '−');
 const TABS: [string, IconName, string][] = [
   ['vue', 'layout', 'Vue d’ensemble'],
@@ -45,6 +50,8 @@ type Tab = 'vue' | 'carte' | 'canons' | 'machines' | 'alarmes';
 /** L'état d'un canon, en deux mots, et sa couleur. */
 export function gunState(g: Gun): { text: string; cls: 'run' | 'wait' | 'fault' | 'off' } {
   if (g.fault) return { text: g.fault.down ? 'renversé' : 'en panne', cls: 'fault' };
+  if (g.state === 'run' && g.hit < 0.5) return { text: 'à côté de la piste', cls: 'wait' };
+  if (g.state === 'run' && quality(g.slush) !== 'good') return { text: quality(g.slush) === 'ice' ? 'fait de la glace' : 'neige humide', cls: 'wait' };
   if (g.state === 'run') return { text: g.kind === 'rubis' ? `souffle · ${g.crowns} couronne${g.crowns > 1 ? 's' : ''}` : 'souffle', cls: 'run' };
   if (g.state === 'start') return { text: 'démarre', cls: 'wait' };
   if (g.on) return { text: g.why || 'attend', cls: 'wait' };
@@ -119,7 +126,7 @@ export class PlantPc {
     this.age = 0;
     const w = this.host.weather();
     this.set(this.clockEl, clockText(this.host.minute()));
-    this.set(this.weatherEl, `${num(w.temp, 1)} °C · ${num(w.rh)} % · vent ${num(w.wind * 3.6)} km/h`);
+    this.set(this.weatherEl, `${num(w.temp, 1)} °C · ${num(w.rh)} % · vent ${num(w.wind * 3.6)} km/h ${windFrom(w.from)}`);
     const open = this.host.shift().open.length;
     this.set(this.bell, open ? String(open) : '');
     for (const f of this.live) f();
@@ -173,7 +180,98 @@ export class PlantPc {
       tile('mountain-snow', 'Neige', () => `${num(net().guns.reduce((a, g) => a + g.rate, 0))} m³/h`, () => `${num(net().snow)} m³ · ${num(net().snow ? (net().useful / net().snow) * 100 : 100)} % sur les pistes`),
       tile('zap', 'Électricité', () => `${num(net().power)} kW`, () => `pression de consigne ${num(net().set)} bar`),
     );
-    return [tiles, this.scheme(), el('div', { class: 'pc-charts' }, this.chart('Neige produite', 'm³/h', (t) => t.snow, true), this.chart('Température humide à 1 650 m', '°C', (t) => t.wet, false))];
+    return [this.goals(), this.forecast(), tiles, this.scheme(), el('div', { class: 'pc-charts' }, this.chart('Neige produite', 'm³/h', (t) => t.snow, true), this.chart('Température humide à 1 650 m', '°C', (t) => t.wet, false))];
+  }
+
+  /** Les pistes à enneiger aujourd'hui : où elles en sont, et leurs canons. */
+  private goals(): HTMLElement {
+    const { goals } = this.host.shift();
+    const net = () => this.host.net();
+    return el(
+      'div',
+      { class: 'pc-goals' },
+      ...goals.map((g) => {
+        const list = () => net().guns.filter((q) => q.piste === g.piste);
+        const bar = el('i', {});
+        const done = () => progress(net(), g);
+        this.live.push(() => {
+          bar.style.width = `${(done() * 100).toFixed(1)}%`;
+          bar.classList.toggle('done', done() >= 1);
+        });
+        const all = el('button', { type: 'button' }, this.text(() => (list().every((q) => q.on) ? 'Arrêter ses canons' : 'Allumer ses canons')));
+        all.addEventListener('click', () => {
+          const on = !list().every((q) => q.on);
+          for (const q of list()) this.host.gun(q, on);
+          this.refresh();
+        });
+        const off = () => list().filter((q) => q.state === 'run' && q.hit < 0.5).length;
+        return el(
+          'section',
+          {},
+          el('p', {}, el('b', {}, g.piste), this.text(() => (done() >= 1 ? 'enneigée' : `${Math.floor(done() * 100)} %`), 'pc-part')),
+          el('div', { class: 'pc-bar' }, bar),
+          this.text(() => `${num(net().fell[g.piste] ?? 0)} m³ sur ${num(g.target)} · ${list().filter((q) => q.state === 'run').length} / ${list().length} canons`, 'pc-sub'),
+          this.text(() => (off() ? `${off()} à tourner : la neige tombe à côté` : ''), 'pc-bad'),
+          all,
+        );
+      }),
+    );
+  }
+
+  /** Le froid et le vent des prochaines heures : de quoi choisir quels canons ouvrir, et jusqu'à quand. */
+  private forecast(): HTMLElement {
+    const low = this.host.net().alt[0] + 150;
+    const wet = (w: Weather, alt: number) => wetBulb(tempAt(w, alt), w.rh);
+    const cell = (min: () => number, cls = '') => {
+      const at = () => this.host.ahead(min());
+      const best = (alt: number) => bestOpening(wet(at(), alt));
+      const arrow = el('span', { class: 'pc-wind' }, icon('arrow-big-up', 15));
+      // La flèche montre où va le vent.
+      this.live.push(() => (arrow.style.transform = `rotate(${(at().from * DEG + 180).toFixed(0)}deg)`));
+      return el(
+        'td',
+        cls ? { class: cls } : {},
+        el('b', {}, this.text(() => `${num(wet(at(), low), 1)}°`)),
+        this.text(() => (best(low) ? `ouverture ${best(low)}` : 'trop doux'), 'pc-sub'),
+        el('b', {}, this.text(() => `${num(wet(at(), 2050), 1)}°`)),
+        this.text(() => (best(2050) ? `ouverture ${best(2050)}` : 'trop doux'), 'pc-sub'),
+        el('span', { class: 'pc-gust' }, arrow, this.text(() => num(at().wind * 3.6))),
+      );
+    };
+    const now = () => this.host.minute();
+    const next = (k: number) => () => Math.min(DAY.minutes, Math.ceil((now() + 1) / 60) * 60 + (k - 1) * 60);
+    const times = [now, ...[1, 2, 3, 4].map(next)];
+    return el(
+      'div',
+      { class: 'pc-forecast' },
+      el(
+        'table',
+        {},
+        el('tr', {}, el('th', {}, 'Température humide'), ...times.map((t, k) => el('th', {}, k ? this.text(() => `${Math.floor((DAY.from + t()) / 60)} h`) : 'Maintenant'))),
+        el('tr', {}, el('th', {}, el('span', {}, `En bas (${num(low)} m)`), el('span', {}, 'En haut (2 050 m)'), el('span', {}, 'Vent (km/h)')), ...times.map((t, k) => cell(t, k ? '' : 'now'))),
+      ),
+      el('p', { class: 'pc-sub' }, 'L’ouverture est le nombre de couronnes que ce froid supporte. Plus ouvert, l’eau ne gèle plus : la neige est humide, puis c’est de la glace.'),
+    );
+  }
+
+  /** Choisir l'ouverture d'un canon, ou de toute une piste ; l'automate n'existe qu'en Débutant. */
+  private opening(label: string, list: () => Gun[]): HTMLElement {
+    const box = el('span', { class: 'pc-open-set', role: 'group', 'aria-label': label });
+    const all: [Opening, string, string][] = [[0, 'Auto', 'L’automate suit le froid'], [1, '1', 'Petite ouverture'], [2, '2', 'Ouverture moyenne'], [3, '3', 'Grande ouverture']];
+    for (const [o, text, tip] of all) {
+      const b = el('button', { type: 'button', title: tip }, text);
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        for (const g of list()) this.host.open(g, o);
+        this.refresh();
+      });
+      this.live.push(() => {
+        b.hidden = !o && this.host.shift().level === 'pro';
+        b.setAttribute('aria-pressed', String(list().every((g) => g.open === o)));
+      });
+      box.append(b);
+    }
+    return box;
   }
 
   /** Le schéma de l'installation : le lac, les deux salles, l'air et les canons. */
@@ -361,15 +459,27 @@ export class PlantPc {
       row('Température humide', () => `${num(g.wet, 1)} °C`),
       row('Pression', () => `${num(g.press)} bar`),
       row('Eau', () => `${num(g.flow, 1)} m³/h`),
-      row('Neige faite', () => `${num(g.snow)} m³${g.good ? '' : ' (à côté de la piste)'}`),
+      row('Neige faite', () => `${num(g.snow)} m³`),
+      row('Sur la piste', () => `${num(g.hit * 100)} %`),
+      el('p', {}, el('span', {}, 'Ouverture'), this.opening(`Ouverture de ${g.name}`, () => [g])),
+      this.goTo(g),
     ];
+  }
+
+  /** La flèche du jeu mènera à ce canon, pour le tourner. */
+  private goTo(g: Gun): HTMLElement {
+    const b = el('button', { type: 'button', class: 'pc-go' }, icon('locate', 15), 'Y aller');
+    b.addEventListener('click', () => this.host.target(g.fault ?? g));
+    return b;
   }
 
   // ---------- Les canons, par piste ----------
 
   private guns(): HTMLElement[] {
     const net = this.host.net();
-    const pistes = [...new Set(net.guns.map((g) => g.piste))].sort((a, b) => a.localeCompare(b, 'fr'));
+    const asked = this.host.shift().goals.map((g) => g.piste);
+    const rank = (p: string) => (asked.includes(p) ? asked.indexOf(p) : asked.length);
+    const pistes = [...new Set(net.guns.map((g) => g.piste))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'fr'));
     return pistes.map((name) => {
       const list = net.guns.filter((g) => g.piste === name).sort((a, b) => b.alt - a.alt);
       const all = (on: boolean, label: string) => {
@@ -381,7 +491,7 @@ export class PlantPc {
         });
         return b;
       };
-      const box = el('details', {}, el('summary', {}, icon('chevron-right', 16), el('b', {}, name), this.text(() => `${list.filter((g) => g.state === 'run').length} / ${list.length} en marche`, 'pc-sub'), this.text(() => (list.some((g) => g.fault) ? `${list.filter((g) => g.fault).length} en panne` : ''), 'pc-bad'), all(true, 'Allumer'), all(false, 'Arrêter')));
+      const box = el('details', {}, el('summary', {}, icon('chevron-right', 16), el('b', {}, name), asked.includes(name) ? el('span', { class: 'pc-asked' }, 'à enneiger') : '', this.text(() => `${list.filter((g) => g.state === 'run').length} / ${list.length} en marche`, 'pc-sub'), this.text(() => (list.some((g) => g.fault) ? `${list.filter((g) => g.fault).length} en panne` : ''), 'pc-bad'), this.opening(`Ouverture, ${name}`, () => list), all(true, 'Allumer'), all(false, 'Arrêter')));
       // Les lignes ne sont écrites qu'à l'ouverture : il peut y avoir des centaines de canons.
       const fill = () => {
         if (box.childElementCount > 1) return;
@@ -390,7 +500,7 @@ export class PlantPc {
             'ul',
             {},
             ...list.map((g) =>
-              el('li', {}, el('b', {}, g.name), this.state(() => gunState(g)), this.text(() => (g.on ? `${num(g.press)} bar · ${num(g.flow, 1)} m³/h` : ''), 'pc-sub'), this.toggle(`Allumer ${g.name}`, () => g.on, (on) => this.host.gun(g, on))),
+              el('li', {}, el('b', {}, g.name), this.state(() => gunState(g)), this.text(() => `${num(g.wet, 1)} °C${g.on ? ` · ${num(g.hit * 100)} % sur la piste` : ''}`, 'pc-sub'), this.opening(`Ouverture de ${g.name}`, () => [g]), this.goTo(g), this.toggle(`Allumer ${g.name}`, () => g.on, (on) => this.host.gun(g, on))),
             ),
           ),
         );

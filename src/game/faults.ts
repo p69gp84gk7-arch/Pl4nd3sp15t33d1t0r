@@ -5,7 +5,7 @@
  * En Débutant, l'alarme dit tout : il suffit d'y aller et de réparer. En Pro, plusieurs pannes
  * donnent la même alarme : il faut regarder les signes pour choisir la bonne réparation.
  */
-import type { Gun, Machine, Net } from './snowmaking';
+import type { Goal, Gun, Machine, Net } from './snowmaking';
 
 export type Level = 'debutant' | 'pro';
 export type FaultOn = 'rubis' | 'tr8' | 'pump' | 'comp';
@@ -120,8 +120,8 @@ export interface Fault {
 export const TIMES = { lift: 3.5, hold: 3, look: 1.2, repair: 4, wrong: 9, rearm: 25 };
 /** Le rythme des pannes (s), combien à la fois, jusqu'où il faut aller (m), et le temps moyen pour trois étoiles (s). */
 const PACE: Record<Level, { first: number; every: [number, number]; most: number; reach: number; quick: number }> = {
-  debutant: { first: 8, every: [50, 80], most: 3, reach: 1100, quick: 120 },
-  pro: { first: 8, every: [40, 65], most: 5, reach: 1700, quick: 150 },
+  debutant: { first: 40, every: [75, 115], most: 2, reach: 1100, quick: 120 },
+  pro: { first: 25, every: [55, 85], most: 4, reach: 1700, quick: 150 },
 };
 /** Un canon réparé, ou déjà choisi il y a peu, ne retombe pas tout de suite en panne. */
 const RECENT = 6;
@@ -151,7 +151,9 @@ export interface Report {
   snow: number;
   useful: number;
   water: number;
-  /** Une à trois étoiles. */
+  /** Les pistes à enneiger : la neige demandée, et la bonne neige tombée dessus (m³). */
+  goals: { piste: string; target: number; made: number }[];
+  /** Une à trois étoiles : la neige des pistes demandées compte pour deux tiers, les pannes pour un tiers. */
   stars: number;
 }
 
@@ -162,6 +164,8 @@ export class Shift {
   times: number[] = [];
   errors = 0;
   lifted = 0;
+  /** Les pistes à enneiger dans la journée. */
+  goals: Goal[] = [];
   /** Les machines qu'on peut aller réparer (il faut une salle des machines sur le plan). */
   reach: (m: Machine) => boolean = () => true;
   private next: number;
@@ -281,7 +285,12 @@ export class Shift {
     // Une alarme tombée juste avant la relève ne compte pas contre lui, ni les canons qu'il trouve couchés.
     const all = this.times.length + this.open.filter((f) => !f.cause.fall && this.clock - f.since > PACE[this.level].quick).length;
     const done = all ? this.times.length / all : 0;
-    const stars = (done >= 0.5 ? 1 : 0) + (done >= 0.75 && this.errors <= this.times.length / 2 ? 1 : 0) + (done >= 0.85 && mean <= PACE[this.level].quick && this.errors <= this.times.length / 4 ? 1 : 0);
-    return { level: this.level, times: this.times, errors: this.errors, open: this.open.length, lifted: this.lifted, snow: net.snow, useful: net.useful, water: net.water, stars };
+    const goals = this.goals.map((g) => ({ ...g, made: net.fell[g.piste] ?? 0 }));
+    // La neige demandée d'abord ; les pannes ensuite, réparées vite et sans se tromper.
+    const snow = goals.reduce((a, g) => a + Math.min(1, g.made / g.target), 0) / (goals.length || 1);
+    const care = all ? Math.min(1, done * (mean <= PACE[this.level].quick ? 1.1 : 0.9)) * (this.errors > this.times.length / 2 ? 0.8 : 1) : 1;
+    const mark = goals.length ? (snow * 2 + care) / 3 : care;
+    const stars = mark >= 0.92 ? 3 : mark >= 0.7 ? 2 : mark >= 0.4 ? 1 : 0;
+    return { level: this.level, times: this.times, errors: this.errors, open: this.open.length, lifted: this.lifted, snow: net.snow, useful: net.useful, water: net.water, goals, stars };
   }
 }

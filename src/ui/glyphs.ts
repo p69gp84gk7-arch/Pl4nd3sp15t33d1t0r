@@ -138,6 +138,7 @@ import {
   Moon,
   ChevronLeft,
   Compass,
+  Equal,
   ChevronUp,
   Triangle,
   Circle,
@@ -156,6 +157,14 @@ import {
   Wind,
   DoorOpen,
   Thermometer,
+  Bandage,
+  BedSingle,
+  Flame,
+  Ambulance,
+  Helicopter,
+  Radio,
+  Siren,
+  HeartPulse,
 } from 'lucide';
 
 type IconNode = [tag: string, attrs: Record<string, string | number | undefined>][];
@@ -338,6 +347,7 @@ const ICONS = {
   moon: Moon,
   'chevron-left': ChevronLeft,
   compass: Compass,
+  equal: Equal,
   'chevron-up': ChevronUp,
   triangle: Triangle,
   circle: Circle,
@@ -355,6 +365,14 @@ const ICONS = {
   wind: Wind,
   door: DoorOpen,
   thermometer: Thermometer,
+  bandage: Bandage,
+  bed: BedSingle,
+  flame: Flame,
+  ambulance: Ambulance,
+  helicopter: Helicopter,
+  radio: Radio,
+  siren: Siren,
+  'heart-pulse': HeartPulse,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

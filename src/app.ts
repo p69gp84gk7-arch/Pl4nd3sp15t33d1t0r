@@ -1310,7 +1310,7 @@ function gameSource(): GameSource | undefined {
           : layer === 'equipment' && (kind === 'snow_plant' || kind === 'transformer')
             ? EQUIPMENT[kind]
             : undefined;
-      return type ? [{ coord: f.geometry.coordinates, label: name || type.label, color: type.color }] : [];
+      return type ? [{ coord: f.geometry.coordinates, label: name || type.label, color: type.color, kind }] : [];
     }),
     // Les sommets et les cols : des repères sur la carte des départs.
     peaks: fc.features.flatMap((f) => {

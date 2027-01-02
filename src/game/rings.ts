@@ -96,6 +96,8 @@ export interface Shape {
   polys: Ring[][];
   lines?: Ring[];
   half?: number;
+  /** Un contour peut se replier sur lui-même (piste tordue) : ce qui est couvert deux fois reste dedans. */
+  wind?: boolean;
 }
 
 /**
@@ -104,7 +106,7 @@ export interface Shape {
  * se touchent n'en font plus qu'une, et un passage trop rétréci se ferme proprement.
  */
 export function reshape(shape: Shape, delta: (x: number, y: number) => number, most: number, step = 2.5): Ring[] {
-  const { polys, lines = [], half = 0 } = shape;
+  const { polys, lines = [], half = 0, wind = false } = shape;
   const all = [...polys.flat(), ...lines];
   const cap = most + half + step * 3;
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -153,19 +155,21 @@ export function reshape(shape: Shape, delta: (x: number, y: number) => number, m
     // Dedans ou dehors : les croisements de chaque ligne avec le contour et ses trous.
     for (let r = 0; r < rows; r++) {
       const y = y0 + r * step;
-      const xs: number[] = [];
-      for (const ring of poly)
+      const xs: [x: number, ring: number, way: number][] = [];
+      poly.forEach((ring, n) => {
         for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
           const [ax, ay] = ring[i];
           const [bx, by] = ring[j];
-          if (ay > y !== by > y) xs.push(ax + ((y - ay) / (by - ay)) * (bx - ax));
+          if (ay > y !== by > y) xs.push([ax + ((y - ay) / (by - ay)) * (bx - ax), n, ay > by ? 1 : -1]);
         }
-      xs.sort((a, b) => a - b);
+      });
+      xs.sort((a, b) => a[0] - b[0]);
       let k = 0;
+      const turns = poly.map(() => 0);
       for (let c = 0; c < cols; c++) {
-        while (k < xs.length && xs[k] < x0 + c * step) k++;
+        for (; k < xs.length && xs[k][0] < x0 + c * step; k++) turns[xs[k][1]] += xs[k][2];
         const i = r * cols + c;
-        f[i] = Math.max(f[i], k % 2 ? d[i] : -d[i]);
+        f[i] = Math.max(f[i], (wind ? turns[0] !== 0 && turns.every((t, n) => !n || !t) : k % 2) ? d[i] : -d[i]);
       }
     }
   }
