@@ -9,7 +9,8 @@
  * Les postures suivent la technique enseignée en école de ski : skis parallèles, jambes
  * inclinées dans le virage et buste qui reste droit, tourné vers la pente ; on se grandit entre
  * deux virages en plantant le bâton, on fléchit dans la courbe ; chasse-neige à petite vitesse ;
- * pas de patineur pour avancer sur le plat.
+ * lancé, on freine en dérapage, skis en travers ; pas de patineur pour avancer sur le plat.
+ * À pied, il porte ses skis sur le dos.
  *
  * Repère du personnage : X à droite, Y perpendiculaire à la neige, −Z vers l'avant.
  */
@@ -20,6 +21,7 @@ import { CUTS, DEFAULT_LOOK, SKINS, type Cut, type Fit, type SkierLook } from '.
 import { type Grab, SKATE_MAX } from './physics';
 import { SIZES } from './settings';
 import { skateBody, skateLeg, type SkateLeg } from './skate';
+import { strideOf, walkLeg, type Foot } from './walk';
 
 /** Mesures du squelette, avant agrandissement (m). */
 export const BODY = {
@@ -41,6 +43,9 @@ export const BODY = {
   head: 0.165,
   helmet: 0.15,
 } as const;
+
+/** À pied : la cheville au-dessus de la semelle (m). */
+const SOLE = 0.112;
 
 /** Taille du personnage debout, casque et chaussures compris (m), à l'échelle 1 (voir `SIZES`). */
 export const SKIER_HEIGHT = BODY.hip + BODY.spine + BODY.head + BODY.helmet;
@@ -545,7 +550,7 @@ function headband(hex: string, accent: string): THREE.BufferGeometry[] {
 }
 
 /** Un petit sac à dos, attaché au haut du dos (repère de la capuche : le cou). */
-function backpack(hex: string, accent: string): THREE.BufferGeometry {
+export function backpack(hex: string, accent: string): THREE.BufferGeometry {
   return mergeGeometries([
     tint(hull([[0, -0.46, 0.17, 0.1, 0.03], [0, -0.445, 0.178, 0.125, 0.05], [0, -0.3, 0.19, 0.132, 0.062], [0, -0.16, 0.184, 0.126, 0.056], [0, -0.085, 0.165, 0.108, 0.042], [0, -0.065, 0.155, 0.08, 0.02]], 'y', 20), hex),
     // Une poche, et la pelle rangée dehors.
@@ -596,6 +601,11 @@ export function softDisc(): THREE.Texture {
   return tex;
 }
 
+/** Freiner à skis : lancé à plus que ça (m/s), on met les skis en travers ; moins vite, on fait le chasse-neige. */
+export const SLIP_SPEED = 6;
+/** En travers, l'angle des skis avec la marche (radians). */
+const ACROSS = 1.32;
+
 /** Ce que fait le skieur à cet instant. */
 export interface Motion {
   /** Position (m, repère du jeu) ; `z` : altitude quand il est en l'air. */
@@ -645,6 +655,8 @@ export interface Motion {
   box?: boolean;
   /** Le film passe à l'envers (« Rembobiner »). */
   back?: boolean;
+  /** À pied, les skis sur le dos : avancée dans la foulée (0 à 1), et ce que font ses mains. */
+  walk?: { at: number; busy?: 'probe' | 'stoop' };
 }
 
 /** La posture : des nombres, lissés d'une image à l'autre pour des gestes fluides. */
@@ -758,6 +770,9 @@ export class SkierModel {
   private push = 0;
   /** Place de chaque ski pendant le pas de patineur. */
   private skateLegs: [SkateLeg, SkateLeg] = [skateLeg(0, 0, 0), skateLeg(0, 1, 0)];
+  /** À pied : la place de chaque pied, et à quel point il marche (0 à 1). */
+  private feet?: [Foot, Foot];
+  private gait = 0;
   private down = 0;
   private downV = 0;
   private normal = V(0, 1, 0);
@@ -780,6 +795,8 @@ export class SkierModel {
   private plant = 0;
   private plantSide = 1;
   private lastTurn = 0;
+  /** Freinage en dérapage : skis en travers vers la droite (1), vers la gauche (−1), ou non (0). */
+  private slip = 0;
   private clock = 0;
   private fresh = true;
   /** Où chaque main tient ses skis (gauche, droite), et depuis combien de temps la figure est tenue (s). */
@@ -1329,6 +1346,22 @@ export class SkierModel {
     return this.shown.skate > 0.5 ? this.skateLegs : undefined;
   }
 
+  /** Ce chemin à pied (m), en foulées. */
+  paces(way: number, speed: number): number {
+    return way / (strideOf(speed) * this.size);
+  }
+
+  /** Où se pose un pied : devant le corps, et sur le côté (m). */
+  footfall(speed: number): { ahead: number; out: number; size: number } {
+    const f = walkLeg(0, 0, strideOf(speed));
+    return { ahead: -f.z * this.gait * this.size, out: 0.11 * this.size, size: this.size };
+  }
+
+  /** À quel point les skis sont en travers de la marche, en freinant (0 à 1) : pour la trace et la neige soulevée. */
+  get across(): number {
+    return this.slip ? clamp(Math.abs(Math.sin(this.shown.switchYaw - this.shown.swing)) / Math.sin(ACROSS), 0, 1) : 0;
+  }
+
   /** Assis (sur un télésiège) ou debout : la posture change d'un coup. */
   setSeated(on: boolean): void {
     if (on !== this.seated) this.fresh = true;
@@ -1338,7 +1371,7 @@ export class SkierModel {
   /** Nouveau départ : pas de geste enchaîné depuis l'ancienne posture. */
   reset(): void {
     this.fresh = true;
-    this.plant = 0;
+    this.plant = this.slip = 0;
   }
 
   /** Place le personnage et son geste pour cette image. */
@@ -1393,7 +1426,7 @@ export class SkierModel {
 
     // 2. La posture voulue, puis on y va en douceur.
     const q = this.root.quaternion
-      .setFromUnitVectors(Y, this.normal)
+      .setFromUnitVectors(Y, m.walk ? Y : this.normal)
       .multiply(new THREE.Quaternion().setFromAxisAngle(Y, -yawNow));
     const up = V(0, 1, 0).applyQuaternion(q.clone().invert());
     if (m.charge > 0) this.lastCharge = m.charge;
@@ -1420,7 +1453,9 @@ export class SkierModel {
     }
 
     // 3. Mise en place : salto autour du centre du corps, chute couchée dans la neige.
-    const base = m.seat !== undefined ? m.seat - this.pose.hip * this.size + 0.1 : m.air ? Math.max(m.z, lift) : lift - this.pose.sink;
+    const base = m.walk ? spots[4].y - this.pose.sink : m.seat !== undefined ? m.seat - this.pose.hip * this.size + 0.1 : m.air ? Math.max(m.z, lift) : lift - this.pose.sink;
+    if (!!m.walk !== !!this.feet) this.standing = NaN;
+    this.feet = m.walk && this.footing(m, m.walk.at, base, k(9));
     this.weight(m, base, snap, dt);
     // En l'air, c'est le corps qui suit la trajectoire : quand les jambes se plient, ce sont les
     // skis qui remontent vers lui. Elles se déplient juste avant de toucher la neige.
@@ -1473,6 +1508,7 @@ export class SkierModel {
       return;
     }
     this.stroke(m, s);
+    this.stride(m, s, dt);
     const low = -this.bob;
     s.hip = clamp(s.hip + this.bob, m.air ? 0.4 : 0.5, 1.01);
     s.bend += low * 0.9;
@@ -1498,6 +1534,48 @@ export class SkierModel {
       s.ry += a * drift(t * 2.1, 7);
       s.lz += a * drift(t * 1.7, 8);
       s.rz += a * drift(t * 1.9, 9);
+    }
+  }
+
+  /** À pied : chaque pied se pose sur la neige là où il est, même dans la pente. */
+  private footing(m: Motion, at: number, base: number, ease: number): [Foot, Foot] {
+    this.gait += (clamp(Math.abs(m.speed) / 0.5, 0, 1) - this.gait) * ease;
+    const [sn, cs] = [Math.sin(m.heading), Math.cos(m.heading)];
+    return [0, 1].map((i) => {
+      const f = walkLeg(at, i, strideOf(m.speed));
+      const z = f.z * this.gait;
+      const [right, ahead] = [(i ? 0.11 : -0.11) * this.size, -z * this.size];
+      const snow = (d: number) => m.ground(m.x + cs * right + sn * (ahead + d), m.y - sn * right + cs * (ahead + d));
+      const lie = Math.atan2(snow(0.14) - snow(-0.14), 0.28);
+      return { z, y: clamp((snow(0) - base - this.pose.sink) / this.size, -0.55, 0.55) + f.y * this.gait, pitch: f.pitch * this.gait + clamp(lie, -0.7, 0.7) * (f.down ? 1 : 0.5), down: f.down };
+    }) as [Foot, Foot];
+  }
+  private standing = NaN;
+
+  /** La marche, ajoutée à la posture : hanches portées par les jambes, bras et bâtons à l'opposé des pieds. */
+  private stride(m: Motion, s: Pose, dt: number): void {
+    const { feet } = this;
+    if (!feet || !m.walk) return;
+    // Aussi haut que les deux jambes le permettent, sans à-coup.
+    const leg = (BODY.thigh + BODY.shin) * 0.985;
+    const high = Math.min(s.hip, ...feet.map((f) => f.y + SOLE + Math.sqrt(Math.max(0.09, leg * leg - f.z * f.z)) + 0.02 * this.gait));
+    this.standing = Number.isFinite(this.standing) ? this.standing + (high - this.standing) * (1 - Math.exp(-dt * 16)) : high;
+    s.hip = this.standing;
+    const a = Math.cos(2 * Math.PI * m.walk.at) * this.gait;
+    s.sway += 0.028 * Math.sin(2 * Math.PI * m.walk.at) * this.gait;
+    s.twist += 0.1 * a;
+    s.look -= 0.06 * a;
+    // Bras gauche devant quand le pied droit est devant ; le bâton se plante, puis reste en arrière.
+    for (const [z, y, pz, way] of [['lz', 'ly', 'lpz', -1], ['rz', 'ry', 'rpz', 1]] as const) {
+      s[z] -= 0.17 * a * way;
+      s[y] += 0.05 * a * way;
+      s[pz] -= 0.3 * a * way;
+    }
+    if (m.walk.busy === 'probe') {
+      // Il sonde : le bâton droit s'enfonce dans la neige, et ressort.
+      const t = Math.sin(this.clock * 7);
+      s.ry += 0.1 * t;
+      s.bend -= 0.05 * t;
     }
   }
 
@@ -1539,6 +1617,23 @@ export class SkierModel {
     }
   }
 
+  /**
+   * Freiner lancé, c'est mettre les skis en travers et déraper jusqu'à l'arrêt ; parti doucement, on
+   * reste en chasse-neige. Le côté : celui où l'on tourne ; en traversée, vers le haut de la pente ;
+   * sinon celui du dernier virage.
+   */
+  private sideslip(m: Motion): number {
+    if (!m.brake || this.look.board || m.box) return (this.slip = 0);
+    const steer = m.steer ?? 0;
+    if (this.slip) {
+      if (steer * this.slip < -0.6) this.slip = -this.slip;
+    } else if (m.speed > SLIP_SPEED) {
+      const cross = m.steep > 0.05 ? Math.sin(m.toFall) : 0;
+      this.slip = Math.abs(steer) > 0.15 ? Math.sign(steer) : Math.abs(cross) > 0.35 ? -Math.sign(cross) : this.lastTurn || 1;
+    }
+    return this.slip;
+  }
+
   /** La posture qui convient à ce que fait le skieur. `up` : la verticale vue depuis les skis. */
   private aim(m: Motion, up: THREE.Vector3, dt: number): Pose {
     const p: Pose = { ...POSE };
@@ -1562,6 +1657,18 @@ export class SkierModel {
       Object.assign(p, { hip: BODY.hip - 0.055 + s * 0.4, bend: 0.12 - Math.atan2(up.z, up.y) * 0.75, back: 0.02 + Math.atan2(up.z, up.y) * 0.62, gap: 0.12, lean: s, look: 0.3 * drift(this.clock * 0.25, 4), chest: Math.atan2(up.x, up.y) });
       Object.assign(p, { lx: -0.27, ly: 0.02, lz: -0.16, rx: 0.03, ry: 0.23, rz: -0.33 });
       Object.assign(p, { lpx: -0.1, lpy: -0.5, lpz: 0.8, rpx: 0.32, rpy: -0.42, rpz: 0.8 });
+      return p;
+    }
+    if (m.walk) {
+      // À pied : le poids des skis le penche un peu en avant, et plus encore dans la montée.
+      const climb = -m.steep * Math.cos(m.toFall) * Math.sign(m.speed || 1);
+      const { busy } = m.walk;
+      Object.assign(p, { hip: 0.9, bend: 0.15 + clamp(climb, -0.15, 0.7) * 0.5, back: 0, gap: 0.11, pitch: 0, switchYaw: 0, nod: 0.06 });
+      hands(0.27, 0.13, -0.3);
+      sticks(0.06, -0.9, 0.34);
+      p.look = -(m.steer ?? 0) * 0.35;
+      if (busy === 'probe') Object.assign(p, { bend: 0.42, hip: 0.82, rx: 0.1, ry: 0.2, rz: -0.46, rpx: 0, rpy: -0.96, rpz: -0.2, nod: -0.1 });
+      if (busy === 'stoop') Object.assign(p, { bend: 0.95, hip: 0.6, back: 0.1, lx: -0.12, rx: 0.12, ly: 0.02, ry: 0.02, lz: -0.5, rz: -0.5, lpy: -0.3, lpz: 0.95, rpy: -0.3, rpz: 0.95, nod: -0.15 });
       return p;
     }
     // En marche arrière, la droite du corps est à gauche de la marche.
@@ -1673,14 +1780,32 @@ export class SkierModel {
       else Object.assign(p, { lx: -0.33, ly: 0.2 - 0.04 * w, lz: -0.38 - 0.13 * w, lpy: -0.72 - 0.4 * w, lpz: 0.68 - 0.95 * w });
     }
 
-    if (m.brake && !this.look.board) {
-      // Chasse-neige : talons écartés, spatules rapprochées, skis sur les carres intérieures. Vite,
-      // il descend plus bas sur ses appuis, mains devant.
+    const slip = this.sideslip(m);
+    if (slip) {
+      // Dérapage : le bas du corps pivote, les skis raclent la neige en travers ; le buste et le
+      // regard restent face à la marche. Les jambes se couchent vers l'arrière de la glisse (les
+      // carres mordent), le haut du corps reste d'aplomb. En traversée, on pivote un peu moins.
+      const a = ACROSS - 0.4 * Math.abs(Math.sin(m.toFall)) * clamp(m.steep * 3, 0, 1);
+      const hard = clamp(m.speed / 14, 0, 1);
+      const legs = 0.36;
+      p.switchYaw = slip * (a - legs);
+      p.swing = -slip * legs;
+      p.twist = slip * (a - legs) * 0.8;
+      p.look = slip * 0.16;
+      p.lean = side * 0.9 + slip * (0.26 + 0.28 * hard);
+      p.chest = side * 0.95 + slip * (0.04 + 0.12 * hard);
+      p.lead = -slip * 0.07;
+      p.gap = 0.15;
+      crouch = 0.4 + 0.25 * hard;
+      p.bend = 0.38 + 0.08 * hard;
+      hands(0.42, 0.22, -0.3);
+      sticks(0.34, -0.55, 0.7);
+    } else if (m.brake && !this.look.board) {
+      // Chasse-neige : talons écartés, spatules rapprochées, skis sur les carres intérieures.
       const w = m.speed > 0.4 ? 1 : 0.35;
-      const fast = clamp((m.speed - 4) / 12, 0, 1);
-      Object.assign(p, { wedge: 0.33 * w, gap: 0.12 + (0.2 + 0.05 * fast) * w, lead: 0, bend: 0.36 + 0.14 * fast });
-      crouch = 0.42 + 0.2 * fast;
-      hands(0.34 + 0.06 * fast, 0.16 + 0.04 * fast, -0.4);
+      Object.assign(p, { wedge: 0.33 * w, gap: 0.12 + 0.2 * w, lead: 0, bend: 0.38 });
+      crouch = 0.44;
+      hands(0.35, 0.17, -0.4);
     } else if (m.brake) {
       // Snowboard : la planche en travers sur la carre arrière, face à la pente ; on continue tout droit.
       const w = clamp(m.speed / 2.5, 0, 1);
@@ -1750,7 +1875,7 @@ export class SkierModel {
       p.back += 0.07 * w;
       for (const [key, x] of [['lx', -0.58], ['rx', 0.58], ['ly', 0.4 + a * 0.22], ['ry', 0.4 - a * 0.22], ['lz', -0.05 + c * 0.16], ['rz', -0.05 - c * 0.16]] as [keyof Pose, number][]) p[key] += (x - p[key]) * w;
     }
-    if (m.fakie) {
+    if (m.fakie && !slip) {
       // En marche arrière, on regarde par-dessus l'épaule.
       p.twist += 0.45;
       p.look = 1.15;
@@ -1764,7 +1889,8 @@ export class SkierModel {
     const p = this.shown;
     const board = this.look.board;
     const seated = this.seated;
-    const sideways = board && !seated;
+    const { feet } = this;
+    const sideways = board && !seated && !feet;
 
     // --- Skis et chevilles ---
     const ankles: THREE.Vector3[] = [];
@@ -1774,6 +1900,14 @@ export class SkierModel {
     const skate = board || seated ? 0 : clamp(p.skate, 0, 1);
     for (const i of [0, 1]) {
       const m = i ? 1 : -1;
+      if (feet) {
+        // À pied : la chaussure sur la neige, pointe un peu ouverte. Le talon levé, elle pivote sur sa pointe.
+        const f = feet[i];
+        const rot = E(f.pitch, -m * 0.14, 0);
+        ankles.push(V(0, SOLE, 0.03).applyQuaternion(rot).add(V(m * 0.11, f.y + Math.abs(Math.sin(f.pitch)) * (f.pitch < 0 ? 0.13 : 0.1), f.z)));
+        footQ.push(rot);
+        continue;
+      }
       const half = board ? 0.148 : 0.062;
       const wedge = board ? 0 : p.wedge * m;
       // Chasse-neige : chaque ski sur sa carre intérieure.
@@ -1866,6 +2000,7 @@ export class SkierModel {
     });
     const fore = V().crossVectors(pelvisX, pelvisUp).negate();
     this.torso.lap = [0, 1].map((i) => clamp(knees[i].mid.clone().sub(joint(i)).dot(fore) / BODY.thigh, 0, 1)) as [number, number];
+    if (feet) this.shoulder(chestQ, neck);
     this.hood.position.copy(neck).addScaledVector(chestUp, -0.004);
     this.hood.quaternion.copy(chestQ);
     this.torso.fit(spineAt, (t, out) => out.lerpVectors(pelvisX, chestX, clamp((t - 0.2) / 0.45, 0, 1)));
@@ -1941,6 +2076,26 @@ export class SkierModel {
         .multiply(E(0, facing * 0.35 + p.twist * 0.6 + p.look, 0))
         .multiply(E(-0.1 - p.bend * 0.16 + p.nod, 0, 0)),
     );
+  }
+
+  /** Les skis sur le sac : un de chaque côté, talons en bas, spatules croisées au-dessus de la tête ; la planche, à plat derrière. */
+  private shoulder(chestQ: THREE.Quaternion, neck: THREE.Vector3): void {
+    const up = new THREE.Quaternion().setFromAxisAngle(X, Math.PI / 2);
+    if (this.look.board) {
+      this.skis[0].position.copy(V(0, -0.27, 0.295).applyQuaternion(chestQ).add(neck));
+      this.skis[0].quaternion.copy(chestQ).multiply(up);
+      return;
+    }
+    for (const i of [0, 1]) {
+      const m = i ? 1 : -1;
+      this.skis[i].position.copy(V(m * 0.17, -0.3, 0.2).applyQuaternion(chestQ).add(neck));
+      // Semelle contre le sac, fixation dehors.
+      this.skis[i].quaternion
+        .copy(chestQ)
+        .multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), m * 0.17))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(Y, (m * Math.PI) / 2))
+        .multiply(up);
+    }
   }
 
   /** Libère la mémoire de la carte graphique. */

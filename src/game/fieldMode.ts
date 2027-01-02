@@ -1,6 +1,6 @@
 /**
  * Travailler sur la montagne : ce que partagent le nivoculteur et le pisteur. On va d'un endroit à
- * l'autre en motoneige, à skis ou en snowboard ; arrêté devant quelque chose, un panneau propose ce
+ * l'autre en motoneige, à skis, en snowboard ou à pied ; arrêté devant quelque chose, un panneau propose ce
  * qu'on peut y faire, et un geste prend un peu de temps.
  *
  * Chaque métier (snowMode.ts, patrolMode.ts) ajoute ses missions ; l'onglet Jeu (gameView.ts) prête
@@ -18,6 +18,7 @@ import { meshHeight } from './scene';
 import type { CameraId } from './settings';
 import type { SiteView } from './sitePanel';
 import { around, startSled, type Sled, type SledGround } from './sled';
+import type { SkierModel } from './skierModel';
 import type { SledModel } from './sledModel';
 import { buildingAt, cellIndex, FOREST, heightAt, PISTE, type World } from './world';
 
@@ -42,6 +43,8 @@ export interface FieldHost extends Obstacles {
   swap(): void;
   /** Ce avec quoi on se déplace, en un mot. */
   rideName(): string;
+  /** Le personnage du joueur, pour marcher. */
+  me(): SkierModel;
 }
 
 /** D'où l'on part. */
@@ -59,6 +62,16 @@ const CAMS: Record<CameraId, { label: string; back: number; up: number }> = {
   head: { label: 'Yeux du pilote', back: 0, up: 0 },
   side: { label: 'De côté', back: 6.5, up: 2.2 },
 };
+/** À pied : plus près, à hauteur d'homme. */
+const FOOT_CAMS: typeof CAMS = {
+  near: { label: 'Proche', back: 3, up: 1.1 },
+  normal: { label: 'Normale', back: 4.4, up: 1.7 },
+  far: { label: 'Éloignée', back: 10, up: 5.5 },
+  head: { label: 'Ses yeux', back: 0, up: 0 },
+  side: { label: 'De côté', back: 4, up: 0.9 },
+};
+/** Un marcheur : il passe partout où il y a la place d'une personne. */
+export const WALK_BODY: Body = { round: 0.28, rounds: [0], brush: 0.1 };
 export const SLED_BODY: Body = { round: 0.62, rounds: [1.15, -0.2, -1.2], brush: 0.15 };
 
 export type Hold = keyof typeof SNOW_KEYS;
@@ -155,6 +168,11 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
   protected get indoors(): boolean {
     return false;
   }
+  private low = 0;
+  /** À pied sur la montagne, les skis sur le dos. */
+  protected get walking(): boolean {
+    return false;
+  }
   /** Ce qui empêche de changer de moyen de transport, à part la vitesse ('' : rien). */
   protected blocked(): string {
     return '';
@@ -225,7 +243,7 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
 
   /** On glisse : l'onglet Jeu dessine le skieur et tient la caméra. */
   get skiing(): boolean {
-    return this.gliding && !this.indoors;
+    return this.gliding && !this.indoors && !this.walking;
   }
 
   /** Prend les skis (ou la motoneige), sur place. */
@@ -263,8 +281,8 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
     this.camHeading = heading;
     this.look = { yaw: 0, lift: 0, held: false, rest: 0 };
     this.model?.update(this.s, 0);
-    if (this.model) this.model.root.visible = !this.gliding;
-    this.host.glide(this.gliding ? { x, y, heading } : undefined);
+    if (this.model) this.model.root.visible = !this.gliding && !this.walking;
+    this.host.glide(this.skiing ? { x, y, heading } : undefined);
     this.placeCamera(true, 0);
   }
 
@@ -316,7 +334,7 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
   };
 
   protected bump(s: Sled): void {
-    const t = touching(this.w!, this.host, SLED_BODY, s);
+    const t = touching(this.w!, this.host, this.walking ? WALK_BODY : SLED_BODY, s);
     if (!t) return;
     const l = Math.hypot(t.dx, t.dy) || 1;
     const k = Math.min(l, 0.6) / l;
@@ -500,9 +518,18 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
     return out;
   }
 
+  /** Les pédales, sous le pouce droit : la machine, ou les jambes. */
+  private pedals: Partial<Record<Hold, HTMLElement>> = {};
+  protected namePads(): void {
+    const [go, back] = this.walking ? ['Avancer', 'Reculer'] : ['Gaz', 'Frein'];
+    setText(this.pedals.go!, go);
+    setText(this.pedals.back!, back);
+  }
+
   private buildPads(): void {
     const pad = (key: Hold, label: string, glyph: IconName, cls: string) => {
-      const b = el('button', { type: 'button', class: `game-pad ${cls}`, 'aria-label': label }, icon(glyph, 30), el('span', {}, label));
+      const text = (this.pedals[key] = el('span', {}, label));
+      const b = el('button', { type: 'button', class: `game-pad ${cls}` }, icon(glyph, 30), text);
       const set = (on: boolean) => (e: Event) => {
         e.preventDefault();
         this.held[key] = on;
@@ -525,20 +552,21 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
   // ---------- La vue ----------
 
   get focus(): THREE.Vector3 {
-    return this.model!.root.position;
+    return (this.walking ? this.host.me() : this.model!).root.position;
   }
 
   cameraLabel(id: CameraId): string {
-    return CAMS[id].label;
+    return (this.walking ? FOOT_CAMS : CAMS)[id].label;
   }
 
   placeCamera(snap: boolean, dt = 0): void {
     const s = this.s;
-    if (!s || !this.model || this.ownCamera(snap, dt) || this.gliding) return;
+    if (!s || !this.model || this.ownCamera(snap, dt) || this.skiing) return;
     const { camera } = this.host;
     const l = this.look;
     const id = this.host.cameraId();
-    const cam = CAMS[id];
+    const { walking } = this;
+    const cam = (walking ? FOOT_CAMS : CAMS)[id];
     this.model.inside = id === 'head';
     if (!l.held && (l.yaw || l.lift)) {
       l.rest += dt;
@@ -555,6 +583,17 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
       camera.clearViewOffset();
       camera.updateProjectionMatrix();
     }
+    if (id === 'head' && walking) {
+      const h = s.heading + l.yaw;
+      this.host.me().eyes(camera.position);
+      // Un peu devant le visage : ni le masque, ni les spatules dans l'image.
+      camera.position.add(new THREE.Vector3(Math.sin(h) * 0.16, 0.02, -Math.cos(h) * 0.16));
+      const to = new THREE.Vector3(Math.sin(h) * 10, -1.4 + l.lift * 8 + Math.tan(s.pitch) * 4, -Math.cos(h) * 10);
+      camera.lookAt(to.add(camera.position));
+      this.camPos.copy(camera.position);
+      this.camHeading = s.heading;
+      return;
+    }
     if (id === 'head') {
       this.model.root.updateMatrixWorld(true);
       this.model.eye(camera.position);
@@ -563,6 +602,10 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
       this.camPos.copy(camera.position);
       return;
     }
+    // À pied, le panneau du bas ne doit pas cacher ses jambes : on regarde plus bas, il remonte dans l'image.
+    const sunk = walking && this.view ? 1 : 0;
+    this.low = snap ? sunk : this.low + (sunk - this.low) * (1 - Math.exp(-dt * 4));
+    const high = walking ? 0.85 - 0.2 * cam.back * this.low : 1;
     const turn = Math.atan2(Math.sin(s.heading - this.camHeading), Math.cos(s.heading - this.camHeading));
     this.camHeading += snap ? turn : turn * (1 - Math.exp(-dt * 3.4));
     this.camPitch += snap ? s.pitch - this.camPitch : (s.pitch - this.camPitch) * (1 - Math.exp(-dt * 3));
@@ -573,9 +616,9 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
     const { trailing } = this;
     const away = Math.hypot(cam.back, cam.up) * (upright ? 1.3 : 1) * (trailing ? 1.75 : 1);
     const slope = id === 'side' ? 0 : -Math.sin(this.camPitch) * Math.cos(l.yaw) * 0.6;
-    const want = new THREE.Vector3(s.x - Math.sin(h) * away * Math.cos(tilt), s.z + 1 + away * (Math.sin(tilt) + slope), -(s.y - Math.cos(h) * away * Math.cos(tilt)));
+    const want = new THREE.Vector3(s.x - Math.sin(h) * away * Math.cos(tilt), s.z + high + away * (Math.sin(tilt) + slope), -(s.y - Math.cos(h) * away * Math.cos(tilt)));
     // Un talus derrière la machine : la caméra se lève avant de le toucher, sans à-coup.
-    want.y = Math.max(want.y, this.ground.height(want.x, -want.z) + 1.7);
+    want.y = Math.max(want.y, this.ground.height(want.x, -want.z) + (walking ? 1.2 : 1.7));
     if (snap) this.camPos.copy(want);
     else this.camPos.lerp(want, 1 - Math.exp(-dt * (l.held ? 16 : 9 + v * 0.35)));
     const w = this.w!;
