@@ -1,14 +1,15 @@
 /**
  * Les canons à neige en 3D : des perches (type Rubis : un tube qui se penche, une tête à trois
  * étages de buses) et des ventilateurs (type TR8 : un fût court qui tourne et se relève, sur son mât,
- * ou sur un châssis quand le nivoculteur l'a déplacé). Aucun logo n'est reproduit.
+ * ou sur un châssis quand le nivoculteur l'a déplacé). À côté de chacun, son regard : la chambre de la
+ * vanne, avec l'eau et l'air qui en partent ; il suit le canon qu'on déplace. Aucun logo n'est reproduit.
  *
  * Chaque morceau est dessiné une fois et posé partout où il faut (maillages instanciés) ; un voyant
  * dit où en est chaque canon.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { isFan, tiltOf } from './guns';
+import { isFan, pitOf, tiltOf } from './guns';
 import { painted } from './liftModels';
 import { bar, both, box, hose, side, wheel, type Geo } from './parts';
 import type { Cannon, World } from './world';
@@ -48,14 +49,38 @@ const lanceBase = (): Geo =>
     p(post(0.365, 0.05, 1.45, 18), '#c99a0c'),
     p(post(0.365, 0.05, 0.45, 18), '#c99a0c'),
     p(post(0.11, 0.5, 1.55, 10), GREY),
-    // L'abri de la vanne et son capot.
-    p(box(0.62, 0.72, 0.42, 0.72, 0.4, -0.15), '#d5d9dd'),
-    p(box(0.68, 0.06, 0.48, 0.72, 0.79, -0.15, 0.06), GALVA),
-    p(box(0.3, 0.34, 0.02, 0.72, 0.45, 0.07), GREY),
-    p(hose([[0.6, 0.2, -0.1], [0.42, 0.3, 0.05], [0.3, 1.1, 0.34], [0.1, 1.6, 0.16]], 0.03), BLACK),
-    p(hose([[0.66, 0.2, -0.22], [0.45, 0.35, -0.3], [0.32, 1.1, -0.34], [0.1, 1.62, -0.14]], 0.022), '#2f6fb5'),
+    // L'eau et l'air montent le long du pied.
+    p(hose([[0.34, 0.12, 0.1], [0.42, 0.4, 0.12], [0.3, 1.1, 0.34], [0.1, 1.6, 0.16]], 0.03), BLACK),
+    p(hose([[0.34, 0.12, -0.1], [0.45, 0.4, -0.2], [0.32, 1.1, -0.34], [0.1, 1.62, -0.14]], 0.022), '#2f6fb5'),
     // Le vérin.
     p(bar([0, 1.05, -0.4], [0, 1.95, -0.16], 0.035), DARK),
+  ]);
+
+/** Le regard : une chambre en béton enterrée, son couvercle entrouvert sur les vannes, et son coffret. */
+const pitBox = (): Geo =>
+  join([
+    ...both((s) => [p(box(0.1, 1.5, 1, s * 0.45, -0.4, 0), '#a7a29a'), p(box(0.8, 1.5, 0.1, 0, -0.4, s * 0.45), '#a7a29a')]),
+    ...both((s) => [p(box(0.14, 0.05, 1.06, s * 0.45, 0.37, 0), '#c4c0b8'), p(box(0.8, 0.05, 0.14, 0, 0.37, s * 0.46), '#c4c0b8')]),
+    p(box(0.82, 0.04, 0.82, 0, -0.05, 0), DARK),
+    // Dedans : la vanne d'eau, son volant rouge, et celle de l'air.
+    p(bar([-0.34, 0.1, 0.12], [0.34, 0.1, 0.12], 0.06), '#2f6fb5'),
+    p(post(0.03, 0.24, 0.24, 8).translate(-0.02, 0, 0.12), STEEL),
+    p(new THREE.TorusGeometry(0.11, 0.018, 7, 18).rotateX(Math.PI / 2).translate(-0.02, 0.36, 0.12), '#d62828'),
+    p(bar([-0.34, 0.08, -0.16], [0.34, 0.08, -0.16], 0.035), BLACK),
+    // Le couvercle relevé, avec sa bande jaune et sa poignée.
+    p(box(0.04, 0.92, 0.96, 0.62, 0.72, 0).rotateZ(0), GALVA),
+    p(box(0.045, 0.12, 0.96, 0.62, 1.1, 0), YELLOW),
+    p(bar([0.655, 0.86, -0.12], [0.655, 0.86, 0.12], 0.014), DARK),
+    // Le coffret électrique, sur son pied.
+    p(box(0.05, 1.1, 0.05, 0.2, 0.55, -0.62), GREY),
+    p(box(0.34, 0.42, 0.18, 0.2, 1, -0.62), '#d5d9dd'),
+    p(box(0.28, 0.34, 0.012, 0.2, 1, -0.525), GREY),
+  ]);
+/** Les tuyaux, du regard au pied du canon, couchés sur la neige (longs d'un mètre, étirés). */
+const pitHoses = (): Geo =>
+  join([
+    p(hose([[1.02, 0.14, 0.12], [0.86, 0.3, 0.16], [0.6, 0.12, 0.3], [0.3, 0.12, 0.05], [0, 0.22, 0.1]], 0.04), BLACK),
+    p(hose([[1.02, 0.12, -0.16], [0.84, 0.28, -0.1], [0.55, 0.12, -0.28], [0.25, 0.11, -0.2], [0, 0.2, -0.1]], 0.028), '#2f6fb5'),
   ]);
 
 /** Déplacée, elle tient sur un châssis à trois patins. */
@@ -68,8 +93,6 @@ const lanceSled = (): Geo =>
     p(bar([0, 0.08, 1.0], [0, 0.4, 1.0], 0.05), GREY),
     p(post(0.12, 1.45, 1.0, 12), GREY),
     p(box(0.34, 0.5, 0.26, 0.42, 0.66, -0.75), '#d5d9dd'),
-    p(hose([[0.42, 0.5, -0.8], [0.55, 0.2, -1.2], [0.2, 0.06, -1.7], [0.5, 0.04, -2.3]], 0.03), BLACK),
-    p(hose([[0.36, 0.5, -0.8], [0.2, 0.25, -1.2], [0.55, 0.05, -1.7], [0.3, 0.03, -2.3]], 0.022), '#2f6fb5'),
   ]);
 
 /** Le tube, long d'un mètre (étiré à sa vraie longueur). */
@@ -118,8 +141,6 @@ const fanSled = (): Geo =>
     p(box(1.5, 0.12, 0.14, 0, 0.5, -1.15), GALVA),
     p(box(1.5, 0.12, 0.14, 0, 0.5, 0.95), GALVA),
     p(box(1.3, 0.08, 1.2, 0, 0.6, -0.1), GREY),
-    p(hose([[0.3, 0.6, -0.9], [0.45, 0.2, -1.5], [0.1, 0.06, -2.1], [0.4, 0.05, -2.8]], 0.05), BLACK),
-    p(hose([[-0.3, 0.6, -0.9], [-0.35, 0.2, -1.5], [-0.05, 0.04, -2.2], [-0.35, 0.03, -2.9]], 0.03), '#d0461f'),
   ]);
 
 /** Le corps noir sous le fût, qui pivote avec lui (dessiné sous un axe à `y` = 0). */
@@ -203,7 +224,7 @@ const iceGeometry = (r: number): Geo =>
 export const LAMPS = { off: '#5b6470', wait: '#ffab1a', run: '#36d86b', fault: '#ff2d1f', dark: '#14161a' } as const;
 export type Lamp = keyof typeof LAMPS;
 
-type Part = 'lanceBase' | 'lanceSled' | 'lancePole' | 'lanceHead' | 'fanPost' | 'fanSled' | 'fanBody' | 'fanBarrel' | 'letters' | 'lamp' | 'ice' | 'fanIce';
+type Part = 'pit' | 'pitHose' | 'lanceBase' | 'lanceSled' | 'lancePole' | 'lanceHead' | 'fanPost' | 'fanSled' | 'fanBody' | 'fanBarrel' | 'letters' | 'lamp' | 'ice' | 'fanIce';
 
 /** Où et comment un canon est posé. `pose` : tiré par la motoneige (matrice de son socle). */
 export interface GunPose {
@@ -249,6 +270,8 @@ export class GunModels {
       this.parts[part] = m;
       this.group.add(m);
     };
+    make('pit', pitBox(), paint, list.length);
+    make('pitHose', pitHoses(), paint, list.length);
     make('lanceBase', lanceBase(), paint, lances);
     make('lanceSled', lanceSled(), paint, lances);
     make('lancePole', lancePole(), paint, lances);
@@ -328,6 +351,19 @@ export class GunModels {
       parts[part].setMatrixAt(i, m);
       parts[part].instanceMatrix.needsUpdate = true;
     };
+    // Le regard, de niveau avec le canon ; tiré par la motoneige, il n'en a plus : on le retrouve où il est posé.
+    const pit = q.pose ? undefined : pitOf(this.w, { ...c, x: q.x, y: q.y, moved: q.mobile });
+    const beside = pit && new THREE.Matrix4().makeRotationY(Math.PI / 2 - pit.dir).setPosition(pit.x, this.ground(pit.x, pit.y) - 0.06, -pit.y);
+    put('pit', n, beside ?? this.none);
+    if (pit) {
+      const z = this.ground(pit.x, pit.y) - 0.06;
+      const m = new THREE.Matrix4().makeRotationY(Math.PI / 2 - pit.dir).setPosition(q.x, q.z + 0.04, -q.y);
+      const near = q.mobile ? (isFan(c) ? 1 : 0.3) : 0.3;
+      const span = pit.off - 0.4 - near;
+      // Étirés jusqu'au regard, et penchés s'il est un peu plus haut ou plus bas.
+      m.multiply(new THREE.Matrix4().makeTranslation(near, 0, 0)).multiply(new THREE.Matrix4().makeRotationZ(Math.atan2(z - q.z, pit.off))).multiply(new THREE.Matrix4().makeScale(span, 1, 1));
+      put('pitHose', n, m);
+    } else put('pitHose', n, this.none);
     const { down } = c;
     const lie = down === undefined || q.pose ? 0 : (this.lying.get(n) ?? 1);
     if (!lie && down === undefined) this.lying.delete(n);
@@ -367,7 +403,8 @@ export class GunModels {
     }
     put('lanceHead', k, pole.clone().multiply(head));
     put('lancePole', k, pole.multiply(new THREE.Matrix4().makeScale(1, len, 1)));
-    put('lamp', n, foot.clone().multiply(new THREE.Matrix4().makeTranslation(q.mobile ? 0.42 : 0.72, q.mobile ? 1.0 : 0.9, q.mobile ? 0.75 : 0.15)));
+    // Le voyant est sur le coffret du regard.
+    put('lamp', n, beside ? beside.clone().multiply(new THREE.Matrix4().makeTranslation(0.2, 1.28, -0.62)) : foot.clone().multiply(new THREE.Matrix4().makeTranslation(0.42, 1, 0.75)));
   }
 
   /** D'où part la neige du canon `n`, et dans quelle direction (repère three.js). */

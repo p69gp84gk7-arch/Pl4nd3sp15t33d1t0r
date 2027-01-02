@@ -24,6 +24,15 @@ export interface News {
 
 /** De la plus récente à la plus ancienne. */
 export const NEWS: News[] = [
+  { n: 41, day: '2027-01-02', mode: 'tous', title: 'Le canon avalancheur sur la carte', text: 'L’éditeur de carte montre les pentes à surveiller, et celles que le canon atteint de là où vous le posez.', full: true },
+  { n: 40, day: '2027-01-02', mode: 'tous', title: 'Le dévers, toute la piste ou au pinceau', text: 'Dans l’éditeur de carte : un réglage pour la piste entière, un pinceau, et une vue en 3D pour voir la pente.', full: true },
+  { n: 39, day: '2027-01-02', mode: 'damage', title: 'La nuit, les remontées dorment', text: 'Pendant le damage de nuit, les remontées sont à l’arrêt.' },
+  { n: 38, day: '2027-01-02', mode: 'damage', title: 'Une vitesse plus précise', text: 'Le curseur se règle au dixième de km/h, avec un bouton pour aller un peu plus vite et un pour ralentir.' },
+  { n: 37, day: '2027-01-02', mode: 'nivoculteur', title: 'Motoneige : la vue plus basse', text: 'La caméra passe au ras de la neige, derrière le pilote.' },
+  { n: 36, day: '2027-01-02', mode: 'nivoculteur', title: 'Le canon suit la souris', text: 'Déplacez un canon avec son regard, à la souris ou au doigt : un rond montre où tombera la neige.' },
+  { n: 35, day: '2027-01-02', mode: 'pisteur', title: 'L’uniforme des pisteurs', text: 'Le pisteur porte sa tenue de service. En mode ski, vous retrouvez la vôtre.' },
+  { n: 34, day: '2027-01-02', mode: 'pisteur', title: 'Le PIDA à skis', text: 'Chaussez les skis pour aller d’un point à l’autre ; la charge, elle, se pose toujours à pied.' },
+  { n: 33, day: '2027-01-02', mode: 'pisteur', title: 'Le canon avalancheur', text: 'Pour le PIDA, choisissez la charge ou le canon avalancheur : jumelles, zone à la radio, pointage, et la flèche part vers la plaque.' },
   { n: 32, day: '2027-01-02', mode: 'pisteur', title: 'Le PIDA se fait à pied', text: 'Le pisteur marche le long de la crête, les skis sur le dos. Une fois les pistes sûres, il rechausse et descend.' },
   { n: 31, day: '2027-01-02', mode: 'pisteur', title: 'Un sac à dos pour le pisteur', text: 'Il l’a toujours avec lui, à pied, à skis comme en motoneige.' },
   { n: 30, day: '2027-01-02', mode: 'ski', title: 'Freiner comme un vrai skieur', text: 'Chasse-neige à petite vitesse ; lancé, il met ses skis en travers et dérape. Il garde toujours la même ligne.' },

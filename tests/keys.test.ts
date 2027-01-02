@@ -4,7 +4,7 @@ import { keyHelp, type KeyMode } from '../src/game/keyHelp';
 import { ACT_IDS, ACTS, BLADE_ACTS, codeOf, EASY_TOOLS, GRAB_KEYS, GROOM_KEYS, GROOM_TAPS, PATROL_TAPS, SKI_KEYS, SNOW_KEYS, SNOW_TAPS, tokenOf, type ActId } from '../src/game/keys';
 import { parseSettings } from '../src/game/settings';
 
-const MODES: KeyMode[] = ['ski', 'groom', 'groomEasy', 'sled', 'snowski', 'aid', 'aidski', 'foot'];
+const MODES: KeyMode[] = ['ski', 'groom', 'groomEasy', 'sled', 'snowski', 'aid', 'aidski', 'foot', 'footski', 'blaster'];
 const shown = (m: KeyMode, b = new Bindings()) => new Set(keyHelp(m, b).flatMap((g) => g.rows.flatMap((r) => r.caps.flat(2).flatMap((c) => c.codes))));
 /** Les commandes sans touche d'origine ne sont écrites que si le joueur leur en donne une. */
 const real = (codes: string[]) => codes.filter((k) => !k.startsWith('Act:'));
@@ -30,7 +30,9 @@ describe('jeu : les touches du menu pause', () => {
       sled: [...Object.values(SNOW_KEYS).flat(), ...Object.keys(SNOW_TAPS)],
       snowski: [...Object.values(SKI_KEYS).flat(), 'KeyE', 'Enter', ...Object.keys(SNOW_TAPS).filter((k) => k !== 'KeyT')],
       aid: [SNOW_KEYS.go, SNOW_KEYS.back, SNOW_KEYS.left, SNOW_KEYS.right, SNOW_KEYS.act, Object.keys(PATROL_TAPS)].flat(),
-      foot: [SNOW_KEYS.go, SNOW_KEYS.back, SNOW_KEYS.left, SNOW_KEYS.right, SNOW_KEYS.act, 'KeyV'].flat(),
+      foot: [SNOW_KEYS.go, SNOW_KEYS.back, SNOW_KEYS.left, SNOW_KEYS.right, SNOW_KEYS.act, 'KeyV', 'KeyX'].flat(),
+      footski: [...Object.values(SKI_KEYS).flat(), 'KeyE', 'Enter', 'KeyV', 'KeyX'],
+      blaster: [SNOW_KEYS.go, SNOW_KEYS.back, SNOW_KEYS.left, SNOW_KEYS.right, SNOW_KEYS.act, 'KeyV', 'KeyF', 'KeyB', 'KeyN', 'KeyI', 'KeyK'].flat(),
       aidski: [...Object.values(SKI_KEYS).flat(), 'KeyE', 'Enter', ...Object.keys(PATROL_TAPS)],
     };
     for (const m of MODES) {

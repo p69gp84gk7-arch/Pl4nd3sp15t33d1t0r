@@ -55,10 +55,11 @@ export interface Start {
   label: string;
 }
 
+/** En motoneige, la vue est rasante : à hauteur du pilote, la neige file juste dessous. */
 const CAMS: Record<CameraId, { label: string; back: number; up: number }> = {
-  near: { label: 'Proche', back: 5.2, up: 2.3 },
-  normal: { label: 'Normale', back: 7.6, up: 3.4 },
-  far: { label: 'Éloignée', back: 15, up: 8 },
+  near: { label: 'Proche', back: 4.8, up: 0.35 },
+  normal: { label: 'Normale', back: 6.8, up: 0.6 },
+  far: { label: 'Éloignée', back: 13, up: 3 },
   head: { label: 'Yeux du pilote', back: 0, up: 0 },
   side: { label: 'De côté', back: 6.5, up: 2.2 },
 };
@@ -518,10 +519,14 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
     return out;
   }
 
+  /** Ce que font les deux pédales. */
+  protected get pedalNames(): [string, string] {
+    return this.walking ? ['Avancer', 'Reculer'] : ['Gaz', 'Frein'];
+  }
   /** Les pédales, sous le pouce droit : la machine, ou les jambes. */
   private pedals: Partial<Record<Hold, HTMLElement>> = {};
   protected namePads(): void {
-    const [go, back] = this.walking ? ['Avancer', 'Reculer'] : ['Gaz', 'Frein'];
+    const [go, back] = this.pedalNames;
     setText(this.pedals.go!, go);
     setText(this.pedals.back!, back);
   }
@@ -618,12 +623,12 @@ export abstract class FieldMode<H extends FieldHost = FieldHost> {
     const slope = id === 'side' ? 0 : -Math.sin(this.camPitch) * Math.cos(l.yaw) * 0.6;
     const want = new THREE.Vector3(s.x - Math.sin(h) * away * Math.cos(tilt), s.z + high + away * (Math.sin(tilt) + slope), -(s.y - Math.cos(h) * away * Math.cos(tilt)));
     // Un talus derrière la machine : la caméra se lève avant de le toucher, sans à-coup.
-    want.y = Math.max(want.y, this.ground.height(want.x, -want.z) + (walking ? 1.2 : 1.7));
+    want.y = Math.max(want.y, this.ground.height(want.x, -want.z) + (walking ? 1.2 : 0.8));
     if (snap) this.camPos.copy(want);
     else this.camPos.lerp(want, 1 - Math.exp(-dt * (l.held ? 16 : 9 + v * 0.35)));
     const w = this.w!;
     const house = buildingAt(w, this.camPos.x, -this.camPos.z);
-    const floor = this.ground.height(this.camPos.x, -this.camPos.z) + (house ? house.height + 2 : 0.9);
+    const floor = this.ground.height(this.camPos.x, -this.camPos.z) + (house ? house.height + 2 : walking ? 0.9 : 0.65);
     if (this.camPos.y < floor) this.camPos.y = floor;
     // Un mur de gare entre la machine et la caméra : elle passe devant.
     const free = this.host.solids().sight(s.x, s.y, s.z + 2, this.camPos.x, -this.camPos.z, this.camPos.y);

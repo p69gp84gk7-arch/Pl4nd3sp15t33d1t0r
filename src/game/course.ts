@@ -360,13 +360,23 @@ export const bendPiece = (rings: Ring[], c: Course): Ring[][] => pieces(reshape(
 
 // ---------- Trouver l'axe ----------
 
-/**
- * L'axe d'une piste : le chemin qui va d'un bout à l'autre en restant au milieu. On le cherche sur une
- * petite grille, entre les deux points les plus éloignés l'un de l'autre en restant sur la neige.
- */
-export function axisOf(rings: Ring[]): Point[] {
+/** La neige d'une piste sur une petite grille : ce que chaque case a de place autour d'elle, et les chemins de l'une à l'autre. */
+interface SnowGrid {
+  /** Pas de la grille (m), nombre de colonnes et de cases. */
+  g: number;
+  cols: number;
+  n: number;
+  at(i: number): Point;
+  cell(x: number, y: number): number;
+  /** Distance au bord (m) ; 0 : hors de la piste. */
+  edge: Float32Array;
+  /** Les plus courts chemins depuis ces cases ; `mid` : en préférant le milieu. `far` : la case la plus loin. */
+  walk(from: number[], mid: boolean): { far: number; back: Int32Array; cost: Float32Array };
+}
+
+function gridOf(rings: Ring[]): SnowGrid | undefined {
   const [outer] = rings;
-  if (!outer || outer.length < 3) return [];
+  if (!outer || outer.length < 3) return undefined;
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, y] of outer) [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
   const g = Math.max(2.5, Math.sqrt(((x1 - x0) * (y1 - y0)) / 30000));
@@ -374,7 +384,6 @@ export function axisOf(rings: Ring[]): Point[] {
   const cols = Math.ceil((x1 - x0) / g) + 2;
   const rows = Math.ceil((y1 - y0) / g) + 2;
   const n = cols * rows;
-  const at = (i: number): Point => [x0 + (i % cols) * g, y0 + Math.floor(i / cols) * g];
   // Distance au bord, de proche en proche.
   const edge = new Float32Array(n);
   for (let r = 0; r < rows; r++) {
@@ -401,35 +410,67 @@ export function axisOf(rings: Ring[]): Point[] {
       if (!edge[i]) continue;
       for (const [dc, dr, d] of near) edge[i] = Math.min(edge[i], edge[i + s * (dr * cols + dc)] + d);
     }
+  const ways: [number, number][] = [[1, g], [-1, g], [cols, g], [-cols, g], [cols + 1, D], [cols - 1, D], [1 - cols, D], [-1 - cols, D]];
+  return {
+    g,
+    cols,
+    n,
+    edge,
+    at: (i) => [x0 + (i % cols) * g, y0 + Math.floor(i / cols) * g],
+    cell: (x, y) => Math.max(0, Math.min(rows - 1, Math.round((y - y0) / g))) * cols + Math.max(0, Math.min(cols - 1, Math.round((x - x0) / g))),
+    walk(from, mid) {
+      const cost = new Float32Array(n).fill(Infinity);
+      const back = new Int32Array(n).fill(-1);
+      const heap = new Heap();
+      for (const i of from) {
+        cost[i] = 0;
+        heap.push(0, i);
+      }
+      let far = from[0];
+      for (let i = heap.pop(cost); i >= 0; i = heap.pop(cost)) {
+        far = i;
+        for (const [d, len] of ways) {
+          const j = i + d;
+          if (!edge[j]) continue;
+          const v = cost[i] + len * (mid ? 1 + 14 / (edge[j] + 1) : 1);
+          if (v >= cost[j] - 1e-4) continue;
+          cost[j] = v;
+          back[j] = i;
+          heap.push(v, j);
+        }
+      }
+      return { far, back, cost };
+    },
+  };
+}
+
+/** Arrondit une ligne faite de cases. */
+function eased(line: Point[], wide: number): Point[] {
+  for (let k = 0; k < 3; k++)
+    line = line.map((_, i) => {
+      const w = Math.min(wide, i, line.length - 1 - i);
+      let [x, y] = [0, 0];
+      for (let j = i - w; j <= i + w; j++) [x, y] = [x + line[j][0], y + line[j][1]];
+      return [x / (2 * w + 1), y / (2 * w + 1)];
+    });
+  return line;
+}
+const easing = (g: number) => Math.max(3, Math.round(16 / g));
+
+/**
+ * L'axe d'une piste : le chemin qui va d'un bout à l'autre en restant au milieu. On le cherche sur une
+ * petite grille, entre les deux points les plus éloignés l'un de l'autre en restant sur la neige.
+ */
+export function axisOf(rings: Ring[]): Point[] {
+  const grid = gridOf(rings);
+  if (!grid) return [];
+  const { g, n, edge, at, walk } = grid;
   let heart = -1;
   for (let i = 0; i < n; i++) if (edge[i] && (heart < 0 || edge[i] > edge[heart])) heart = i;
   if (heart < 0) return [];
-  const ways: [number, number][] = [[1, g], [-1, g], [cols, g], [-cols, g], [cols + 1, D], [cols - 1, D], [1 - cols, D], [-1 - cols, D]];
-  /** Le plus court chemin depuis une case ; `mid` : en préférant le milieu. */
-  const walk = (start: number, mid: boolean): { far: number; back: Int32Array } => {
-    const cost = new Float32Array(n).fill(Infinity);
-    const back = new Int32Array(n).fill(-1);
-    const heap = new Heap();
-    cost[start] = 0;
-    heap.push(0, start);
-    let far = start;
-    for (let i = heap.pop(cost); i >= 0; i = heap.pop(cost)) {
-      far = i;
-      for (const [d, len] of ways) {
-        const j = i + d;
-        if (!edge[j]) continue;
-        const v = cost[i] + len * (mid ? 1 + 14 / (edge[j] + 1) : 1);
-        if (v >= cost[j] - 1e-4) continue;
-        cost[j] = v;
-        back[j] = i;
-        heap.push(v, j);
-      }
-    }
-    return { far, back };
-  };
-  const a = walk(heart, false).far;
-  const b = walk(a, false).far;
-  const { back } = walk(a, true);
+  const a = walk([heart], false).far;
+  const b = walk([a], false).far;
+  const { back } = walk([a], true);
   const cells: number[] = [];
   for (let i = b; i >= 0; i = back[i]) cells.push(i);
   let line = cells.map(at);
@@ -458,15 +499,59 @@ export function axisOf(rings: Ring[]): Point[] {
     const m = Math.floor(line.length / 2);
     line = line.slice(Math.max(0, m - 2), m + 3);
   }
-  const wide = Math.max(3, Math.round(16 / g));
-  for (let k = 0; k < 3; k++)
-    line = line.map((_, i) => {
-      const w = Math.min(wide, i, line.length - 1 - i);
-      let [x, y] = [0, 0];
-      for (let j = i - w; j <= i + w; j++) [x, y] = [x + line[j][0], y + line[j][1]];
-      return [x / (2 * w + 1), y / (2 * w + 1)];
-    });
-  return line;
+  return eased(line, easing(g));
+}
+
+/** Une branche plus courte que cela (m) n'est qu'un élargissement de la piste. */
+const BRANCH = 35;
+
+/**
+ * Les branches d'une piste : ce que son axe laisse de côté (une variante, un accès à une remontée).
+ * Chacune va de son bout jusqu'à l'endroit où elle rejoint l'axe, ou une autre branche.
+ */
+export function branchesOf(rings: Ring[], axis: Point[]): Point[][] {
+  const grid = gridOf(rings);
+  if (!grid || axis.length < 2) return [];
+  const { g, n, cols, edge, at, cell, walk } = grid;
+  const done = new Uint8Array(n);
+  const from: number[] = [];
+  /** Cette ligne couvre la piste d'un bord à l'autre, le long de son passage. */
+  const cover = (line: Point[]) => {
+    const total = lengthOf(line);
+    for (let s = 0; s <= total; s += g) {
+      const q = alongLine(line, s);
+      const i = cell(q.x, q.y);
+      if (edge[i]) from.push(i);
+      const r = Math.ceil((edge[i] * 1.45) / g) + 1;
+      for (let dr = -r; dr <= r; dr++)
+        for (let dc = -r; dc <= r; dc++) {
+          const j = i + dr * cols + dc;
+          const on = (i % cols) + dc;
+          if (on >= 0 && on < cols && j >= 0 && j < n && dr * dr + dc * dc <= r * r) done[j] = 1;
+        }
+    }
+  };
+  cover(axis);
+  const out: Point[][] = [];
+  for (let k = 0; k < 16 && from.length; k++) {
+    const { cost } = walk(from, false);
+    let tip = -1;
+    for (let i = 0; i < n; i++) if (edge[i] && !done[i] && cost[i] < Infinity && (tip < 0 || cost[i] > cost[tip])) tip = i;
+    if (tip < 0 || cost[tip] < BRANCH) break;
+    const { back } = walk(from, true);
+    let cells: number[] = [];
+    for (let i = tip; i >= 0; i = back[i]) cells.push(i);
+    // Ce que l'axe couvre déjà n'est pas à elle.
+    const last = cells.findIndex((i) => done[i]);
+    if (last >= 0) cells = cells.slice(0, last + 1);
+    let s = 0;
+    const start = cells.findIndex((i, c) => (s += c ? dist(at(cells[c - 1]), at(i)) : 0) >= edge[i] * 0.9);
+    const line = eased(cells.slice(Math.max(0, start)).map(at), easing(g));
+    if (line.length > 2 && lengthOf(line) >= BRANCH * 0.6) out.push(line);
+    cover(line.length > 1 ? line : cells.map(at));
+    done[tip] = 1;
+  }
+  return out;
 }
 
 /** Une file où l'on reprend toujours le moins cher. */

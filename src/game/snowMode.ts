@@ -13,7 +13,8 @@ import { sweep, touching, type Push } from './bump';
 import { alarmOf, CHECKS, fixesFor, nameOf, Shift, TIMES, type Fault, type Level, type Report } from './faults';
 import { FieldMode, meters, num, setText as set, SLED_BODY, type FieldHost, type Start } from './fieldMode';
 import type { GunModels, Lamp } from './gunModels';
-import { driftOf, growPile, headings, heapFor, heapMax, isFan, landing, MOST_HEAPS, pileOfHeap, pisteOf, pisteOn, snowfall, throwOf, TILT, tiltOf, whyNotHere, type Heap } from './guns';
+import { GunMove } from './gunMove';
+import { bestAim, driftOf, growPile, headings, heapFor, heapMax, isFan, landing, MOST_HEAPS, pileOfHeap, pisteOf, pisteOn, snowfall, throwOf, TILT, tiltOf, whyNotHere, type Heap } from './guns';
 import { mine } from './bindings';
 import { key, keyCap } from './keyCaps';
 import { SNOW_TAPS, type ActId, type Press } from './keys';
@@ -29,7 +30,7 @@ import { SledModel } from './sledModel';
 import { reflect } from './sky';
 import { bestOpening, clockText, DAY, dayGoals, firstGuns, type Gun, makeNet, type Net, type NewGun, type Opening, progress, quality, replaceGuns, runNet, SPEC, tempAt, type Weather, weatherAt, wetBulb } from './snowmaking';
 import { layPile, SnowPack, type Pile } from './snowpack';
-import { cellIndex, FOREST, heightAt, pisteAt, trueAltitude, type Cannon, type World } from './world';
+import { cellIndex, FOREST, heightAt, pisteAt, trueAltitude, worldBbox, type Cannon, type World } from './world';
 
 /** Ce que l'onglet Jeu prête au nivoculteur. */
 export interface SnowHost extends FieldHost {
@@ -133,7 +134,7 @@ export class SnowMode extends FieldMode<SnowHost> {
     next: () => this.nextJob(),
     tow: () => this.toggleTow(),
     aim: () => this.act('aim', true),
-    list: () => this.act('list', true),
+    list: () => this.act(this.gun && !this.gun.fault ? 'move' : 'list', true),
     swap: () => this.host.swap(),
   };
 
@@ -195,6 +196,7 @@ export class SnowMode extends FieldMode<SnowHost> {
     this.doors = plantDoors(w);
     this.ground.relief = w.relief;
     this.tow = undefined;
+    this.moving = undefined;
     this.gun = undefined;
     this.clearView();
     // Un autre plan : une autre journée.
@@ -279,6 +281,7 @@ export class SnowMode extends FieldMode<SnowHost> {
 
   /** Une nouvelle journée : la neige faite jusqu'ici a été étalée, les canons restent à leur place. */
   freshDay(): void {
+    this.dropMove();
     this.dropTow();
     if (this.w) for (const c of this.w.cannons) c.heaps = undefined;
     this.day = undefined;
@@ -327,6 +330,7 @@ export class SnowMode extends FieldMode<SnowHost> {
     if (!this.w) return;
     this.start = at;
     this.leaveRoom();
+    this.dropMove();
     this.dropTow();
     if (!this.active) {
       this.active = true;
@@ -351,6 +355,7 @@ export class SnowMode extends FieldMode<SnowHost> {
   leave(): void {
     if (!this.active) return;
     this.active = false;
+    this.dropMove();
     this.dropTow();
     this.leaveRoom();
     this.pc.hide();
@@ -369,6 +374,8 @@ export class SnowMode extends FieldMode<SnowHost> {
 
   /** Enregistre les canons (leur place, leur orientation, leurs tas). */
   save(): void {
+    // En cours de déplacement, rien n'est décidé : on attend qu'il soit posé.
+    if (this.moving) return void (this.saveAt = this.clock + 1);
     this.saveAt = Infinity;
     this.host.gunsChanged(true, this.tow?.n);
   }
@@ -388,7 +395,7 @@ export class SnowMode extends FieldMode<SnowHost> {
     return !!this.room;
   }
   protected blocked(): string {
-    return this.room ? 'Sortez d’abord de la salle des machines.' : this.tow ? 'Posez d’abord le canon.' : '';
+    return this.room ? 'Sortez d’abord de la salle des machines.' : this.tow || this.moving ? 'Posez d’abord le canon.' : '';
   }
   protected beforeMount(glide: boolean): void {
     this.aiming = this.fixing = false;
@@ -407,7 +414,106 @@ export class SnowMode extends FieldMode<SnowHost> {
 
   /** Gauche et droite tournent le canon, pas les skis. */
   get turning(): boolean {
-    return this.aiming && !!this.gun;
+    return (this.aiming && !!this.gun) || !!this.moving;
+  }
+
+  // ---------- Déplacer un canon à la souris ----------
+
+  /** Le canon qu'on déplace, avec son regard, vu d'en haut. */
+  moving?: GunMove;
+
+  private startMove(): void {
+    const [s, w, g] = [this.s, this.w, this.gun];
+    if (!s || !w || !g || this.room || this.busy || this.tow || this.moving) return;
+    if (g.fault) return this.host.toast('Il est en panne : réparez-le avant de le déplacer.');
+    const c = w.cannons[g.n];
+    const d = Math.hypot(c.x - s.x, c.y - s.y);
+    this.moving = new GunMove(g.n, c, d > 0.5 ? Math.atan2(c.x - s.x, c.y - s.y) : s.heading, (x, y) => this.ground.height(x, y), worldBbox(w));
+    g.on = false;
+    this.aiming = this.fixing = false;
+    this.release();
+    this.host.gunsChanged(false, g.n);
+    this.namePads();
+  }
+
+  /** Posé là où il est, s'il peut l'être. */
+  private endMove(): void {
+    const [w, m] = [this.w!, this.moving!];
+    const c = w.cannons[m.n];
+    const g = this.day!.net.guns[m.n];
+    const why = this.moveBlock();
+    if (why) return this.host.toast(`Impossible ici : ${why}.`);
+    c.dir = this.host.aims()[m.n];
+    this.stopMove();
+    this.moved(g);
+    this.host.gunsChanged(true);
+    const far = this.s ? Math.hypot(c.x - this.s.x, c.y - this.s.y) : 0;
+    this.host.toast(`${g.name} et son regard sont posés${far > REACH ? `, à ${num(far)} m d’ici` : ''}${g.hit >= OFF ? ` : il enneige ${pisteNamed(g.over)}` : ''}. ${far > REACH ? 'Allez l’allumer, ou faites-le à l’ordinateur.' : 'Allumez-le.'}`);
+  }
+
+  /** On renonce : il revient à sa place, avec son regard. */
+  private dropMove(): void {
+    const m = this.moving;
+    if (!m) return;
+    m.undo();
+    if (m.from.dir !== undefined) this.host.aims()[m.n] = m.from.dir;
+    else this.host.aims()[m.n] = headings(this.w!)[m.n];
+    this.stopMove();
+    this.moved(this.day!.net.guns[m.n]);
+    this.host.gunsChanged(false);
+  }
+
+  private stopMove(): void {
+    this.moving = undefined;
+    this.release();
+    this.namePads();
+  }
+
+  /** Pourquoi il ne peut pas être posé là ; rien s'il le peut, ou s'il n'a pas bougé. */
+  private moveBlock(): string {
+    const m = this.moving!;
+    const c = this.w!.cannons[m.n];
+    return Math.hypot(c.x - m.from.x, c.y - m.from.y) < 0.6 ? '' : whyNotHere(this.w!, m.n, c.x, c.y);
+  }
+
+  /** La souris passe sur l'image (de −1 à 1), ou la quitte. */
+  hover(at?: [number, number]): void {
+    this.moving?.hover(at);
+  }
+  /** Un clic sur la neige pose le canon. Renvoie `true` s'il a servi. */
+  click(): boolean {
+    if (!this.moving) return false;
+    // Là où est la souris à cet instant, même entre deux images.
+    this.slideGun({ go: 0, turn: 0, dir: 0, tilt: 0 }, 0);
+    this.endMove();
+    return true;
+  }
+  /** La souris tenue (bouton droit ou du milieu) tourne la vue d'en haut. */
+  orbit(dx: number, dy: number): void {
+    this.moving?.view.orbit(dx, dy);
+  }
+
+  override drag(dx: number, dy: number): void {
+    if (!this.moving) return super.drag(dx, dy);
+    this.moving.pull(dx, dy, this.host.camera);
+  }
+  override get still(): boolean {
+    return super.still || !!this.moving;
+  }
+  protected override get pedalNames(): [string, string] {
+    return this.moving ? ['Plus loin', 'Plus près'] : super.pedalNames;
+  }
+
+  private slideGun(inp: { go: number; turn: number; dir: number; tilt: number }, dt: number): void {
+    const m = this.moving!;
+    const w = this.w!;
+    const c = w.cannons[m.n];
+    const g = this.day!.net.guns[m.n];
+    const went = m.update(this.host.camera, { go: inp.go, right: inp.turn, zoom: inp.tilt }, dt);
+    c.moved ||= Math.hypot(c.x - m.from.x, c.y - m.from.y) > 0.6 || undefined;
+    if (went && m.auto && c.moved) c.dir = this.host.aims()[m.n] = bestAim(w, c, this.host.aims()[m.n], this.day!.weather);
+    if (inp.dir) this.turnTo('dir', (this.host.aims()[m.n] + inp.dir * dt * 1.2) * DEG);
+    else if (went) this.moved(g);
   }
 
   /** L'épaisseur de neige des tas, sous les skis. */
@@ -510,6 +616,7 @@ export class SnowMode extends FieldMode<SnowHost> {
     if (!g) return;
     const c = this.w!.cannons[g.n];
     const t = TILT[g.kind];
+    if (this.moving && what === 'dir') this.moving.auto = false;
     if (what === 'dir') this.host.aims()[g.n] = c.dir = deg / DEG;
     else c.tilt = Math.max(t.min, Math.min(t.max, deg / DEG));
     this.moved(g);
@@ -636,7 +743,10 @@ export class SnowMode extends FieldMode<SnowHost> {
     const spot = this.room?.near();
     const run: Record<string, () => void> = {
       power: () => g && this.power(g, !g.on),
-      aim: () => (this.aiming = !!g && !g.fault && !this.aiming),
+      aim: () => !this.moving && (this.aiming = !!g && !g.fault && !this.aiming),
+      move: () => this.startMove(),
+      drop: () => this.moving && this.endMove(),
+      undo: () => this.dropMove(),
       open: () => g && !g.fault && this.setOpening(g, +arg as Opening),
       tow: () => this.toggleTow(),
       enter: () => this.enterRoom(+arg as 1 | 2),
@@ -700,8 +810,12 @@ export class SnowMode extends FieldMode<SnowHost> {
     this.pc.show(this.day.shift.open.length ? 'alarmes' : 'vue');
   }
 
-  /** Échap ferme d'abord l'ordinateur. Renvoie `true` si c'est fait. */
+  /** Échap ferme d'abord l'ordinateur, ou renonce au canon qu'on déplace. Renvoie `true` si c'est fait. */
   escape(): boolean {
+    if (this.moving) {
+      this.dropMove();
+      return true;
+    }
     if (!this.pc.open) return false;
     this.pc.hide();
     return true;
@@ -709,7 +823,7 @@ export class SnowMode extends FieldMode<SnowHost> {
 
   /** Un cran de molette tourne le canon qu'on oriente (1 : vers la droite). Renvoie `true` s'il a servi. */
   turnWheel(way: number): boolean {
-    if (!this.aiming || !this.gun) return false;
+    if ((!this.aiming && !this.moving) || !this.gun) return false;
     this.turnTo('dir', this.host.aims()[this.gun.n] * DEG + way * 4);
     return true;
   }
@@ -757,7 +871,7 @@ export class SnowMode extends FieldMode<SnowHost> {
       const inp = this.input(dt);
       const { still } = this;
       // Canon à orienter, machine arrêtée : gauche et droite tournent le canon.
-      if (this.turning && !inp.go && Math.abs(s.speed) < 0.4) [inp.dir, inp.turn] = [inp.dir || inp.turn, 0];
+      if (this.turning && !this.moving && !inp.go && Math.abs(s.speed) < 0.4) [inp.dir, inp.turn] = [inp.dir || inp.turn, 0];
       const [go, turn] = still ? [0, 0] : [inp.go, inp.turn];
       if (this.room) {
         // Regarder autour de soi avec le doigt tourne aussi la marche.
@@ -777,7 +891,8 @@ export class SnowMode extends FieldMode<SnowHost> {
           this.powder(s, go, dt);
         }
         this.leaks(s, dt);
-        if (this.turning && (inp.dir || inp.tilt)) {
+        if (this.moving) this.slideGun(inp, dt);
+        else if (this.turning && (inp.dir || inp.tilt)) {
           const g = this.gun!;
           if (inp.dir) this.turnTo('dir', (this.host.aims()[g.n] + inp.dir * dt * 0.7) * DEG);
           if (inp.tilt) this.turnTo('tilt', (tiltOf(w.cannons[g.n]) + inp.tilt * dt * 0.35) * DEG);
@@ -870,7 +985,7 @@ export class SnowMode extends FieldMode<SnowHost> {
   /** Le canon à portée : celui qu'on dépanne d'abord, sinon le plus proche. */
   private nearGun(s: Sled, w: World, d: Day): void {
     if (this.room || this.tow || (this.gliding && s.air)) return void (this.gun = undefined);
-    if (this.busy) return;
+    if (this.busy || this.moving) return;
     let best: Gun | undefined;
     let least = Infinity;
     for (const g of d.net.guns) {
@@ -957,7 +1072,7 @@ export class SnowMode extends FieldMode<SnowHost> {
   private drawRing(s: Sled, w: World): void {
     const ring = this.ring!;
     const g = this.aiming ? this.gun : undefined;
-    ring.visible = !!g || !!this.tow;
+    ring.visible = !!g || !!this.tow || !!this.moving;
     if (!ring.visible) return;
     let [x, y] = [0, 0];
     let good = false;
@@ -966,6 +1081,10 @@ export class SnowMode extends FieldMode<SnowHost> {
       const at = this.fall(g);
       [x, y, good] = [at.x, at.y, at.hit >= OFF];
       ring.scale.setScalar(isFan(c) ? 5 : 3.2);
+    } else if (this.moving) {
+      const c = w.cannons[this.moving.n];
+      [x, y, good] = [c.x, c.y, !this.moveBlock()];
+      ring.scale.setScalar(3.4);
     } else {
       [x, y] = towed(s);
       good = !whyNotHere(w, this.tow!.n, x, y);
@@ -982,9 +1101,13 @@ export class SnowMode extends FieldMode<SnowHost> {
 
   protected ownCamera(snap: boolean, dt: number): boolean {
     if (this.room) this.room.camera(this.host.camera, this.look);
-    else if (this.aiming && this.gun) this.aimCamera(this.gun, snap, dt);
+    else if (this.moving) {
+      this.model!.inside = false;
+      this.moving.view.camera(this.host.camera, snap, dt, this.host.camera.aspect < 0.8 ? 0.2 : 0.1);
+      this.camPos.copy(this.host.camera.position);
+    } else if (this.aiming && this.gun) this.aimCamera(this.gun, snap, dt);
     else this.aimHeading = undefined;
-    return !!this.room || (this.aiming && !!this.gun);
+    return !!this.room || !!this.moving || (this.aiming && !!this.gun);
   }
 
   /** Derrière le canon qu'on oriente : on voit son jet, et le rond où tombe la neige. */
@@ -1047,6 +1170,18 @@ export class SnowMode extends FieldMode<SnowHost> {
       if (m.fault) return this.repairView(m.fault, d.shift, busy);
       return { title: nameOf({ machine: m }), state: machineState(m), text: d.net.auto ? 'L’automate la commande : il la remettra comme il faut.' : undefined, groups: [{ acts: [{ id: 'machine', label: m.on ? 'Arrêter' : 'Démarrer', glyph: 'power', key: mine.cap('act'), primary: true, on: m.on }] }] };
     }
+    if (this.moving) {
+      const g = d.net.guns[this.moving.n];
+      const c = this.w!.cannons[g.n];
+      const why = this.moveBlock();
+      const t = TILT[g.kind];
+      return {
+        title: `${g.name} et son regard`,
+        state: why ? { text: why, cls: 'fault' } : { text: 'peut se poser là', cls: 'run' },
+        aim: { dir: this.host.aims()[g.n] * DEG, tilt: tiltOf(c) * DEG, min: Math.round(t.min * DEG), max: Math.round(t.max * DEG), lands: this.landsText(g, c, d) },
+        groups: [{ acts: [{ id: 'drop', label: 'Poser ici', glyph: 'arrow-down-to-line', key: mine.cap('act'), primary: !why }, { id: 'undo', label: 'Remettre à sa place', glyph: 'undo', key: 'Échap' }] }],
+      };
+    }
     if (this.tow) {
       if (Math.abs(s.speed) > 1.5) return undefined;
       const g = d.net.guns[this.tow.n];
@@ -1074,7 +1209,8 @@ export class SnowMode extends FieldMode<SnowHost> {
             acts: [
               { id: 'power', label: g.on ? 'Arrêter' : 'Allumer', glyph: 'power', key: mine.cap('act'), primary: true, on: g.on },
               { id: 'aim', label: 'Orienter', glyph: 'compass', key: mine.cap('aim'), on: this.aiming },
-              ...(this.gliding ? [] : [{ id: 'tow', label: 'Déplacer', glyph: 'cable' as IconName, key: mine.cap('tow') }]),
+              { id: 'move', label: 'Déplacer', glyph: 'move', key: mine.cap('list') },
+              ...(this.gliding ? [] : [{ id: 'tow', label: 'Accrocher', glyph: 'cable' as IconName, key: mine.cap('tow') }]),
             ],
           },
           ...(this.aiming ? [] : [{ title: this.openTitle(g, d), cls: 'open', acts: this.openings(g, d) }]),
@@ -1143,6 +1279,7 @@ export class SnowMode extends FieldMode<SnowHost> {
     this.site.show(this.view, this.picked);
     // Devant une panne, le panneau prend la place : la flèche et le petit plan ne servent plus.
     this.root.classList.toggle('at-fault', this.view?.state.cls === 'fault');
+    this.root.classList.toggle('placing', !!this.moving);
     const { open } = d.shift;
     const jobs = this.jobs();
     const { pc, next, tow, ride } = this.tools;
@@ -1196,6 +1333,7 @@ export class SnowMode extends FieldMode<SnowHost> {
   }
 
   private advice(s: Sled, d: Day): string {
+    if (this.moving) return this.host.touch() ? 'Glissez le doigt : le canon et son regard suivent.' : 'Le canon et son regard suivent la souris. Clic : poser ; molette : tourner ; bouton droit : tourner la vue.';
     if (this.view || this.pc.open) return '';
     const t = this.host.touch();
     if (this.room) return this.clock < 0 ? '' : 'Approchez-vous d’une machine, de l’ordinateur ou de la porte.';

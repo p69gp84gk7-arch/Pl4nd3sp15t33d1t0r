@@ -30,8 +30,8 @@ export interface SiteView {
   groups: { title?: string; cls?: string; acts: SiteAct[] }[];
   /** Un geste en cours : son nom, et où il en est (0 à 1). */
   busy?: { label: string; part: number; bad?: boolean; long?: boolean };
-  /** Les curseurs d'orientation (degrés). */
-  aim?: { dir: number; tilt: number; min: number; max: number; lands: { text: string; good: boolean } };
+  /** Les curseurs d'orientation (degrés) ; `dirs`, `step`, `names` et `says` pour le canon avalancheur, réglé au dixième. */
+  aim?: { dir: number; tilt: number; min: number; max: number; lands: { text: string; good: boolean }; dirs?: [number, number]; step?: number; names?: [string, string]; says?: [string, string] };
 }
 
 const POINTS = ['nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest'];
@@ -57,6 +57,7 @@ export class SitePanel {
   private dirOut = el('output', {});
   private tiltOut = el('output', {});
   private lands = el('p', { class: 'site-lands' });
+  private names = [document.createTextNode('Direction'), document.createTextNode('Inclinaison')];
   private key = '';
   /** Un bouton est gardé appuyé, ou vient d'être lâché : ce doigt-là n'appuie sur rien d'autre. */
   private held = false;
@@ -70,7 +71,7 @@ export class SitePanel {
       input.addEventListener('input', () => turn(what, +input.value));
       input.addEventListener('change', () => input.blur());
     }
-    this.aim = el('div', { class: 'groom-rows site-aim' }, el('label', {}, el('span', {}, el('b', {}, 'Direction', keyCap('turnLeft'), keyCap('turnRight')), this.dirOut), this.dir), el('label', {}, el('span', {}, el('b', {}, 'Inclinaison', keyCap('lower'), keyCap('raise')), this.tiltOut), this.tilt), this.lands);
+    this.aim = el('div', { class: 'groom-rows site-aim' }, el('label', {}, el('span', {}, el('b', {}, this.names[0], keyCap('turnLeft'), keyCap('turnRight')), this.dirOut), this.dir), el('label', {}, el('span', {}, el('b', {}, this.names[1], keyCap('lower'), keyCap('raise')), this.tiltOut), this.tilt), this.lands);
     this.root.append(el('p', { class: 'site-title' }, this.title, this.state), this.text, this.seen, this.aim, this.groups, this.busy);
   }
 
@@ -100,13 +101,18 @@ export class SitePanel {
     this.aim.hidden = !v.aim;
     if (v.aim) {
       const { dir, tilt, min, max, lands } = v.aim;
-      const d = Math.round(((((dir + 180) % 360) + 360) % 360) - 180);
+      const { dirs = [-180, 180], step = 1, names = ['Direction', 'Inclinaison'], says = [compass(dir), `${Math.round(tilt)}°`] } = v.aim;
+      const d = v.aim.dirs ? +dir.toFixed(1) : Math.round(((((dir + 180) % 360) + 360) % 360) - 180);
+      for (const [input, lo, hi] of [[this.dir, ...dirs], [this.tilt, min, max]] as const) {
+        input.min = String(lo);
+        input.max = String(hi);
+        input.step = String(step);
+      }
       if (document.activeElement !== this.dir || +this.dir.value !== d) this.dir.value = String(d);
-      this.tilt.min = String(min);
-      this.tilt.max = String(max);
-      this.tilt.value = String(Math.round(tilt));
-      set(this.dirOut, compass(dir));
-      set(this.tiltOut, `${Math.round(tilt)}°`);
+      this.tilt.value = String(step < 1 ? +tilt.toFixed(1) : Math.round(tilt));
+      names.forEach((n, i) => this.names[i].data !== n && (this.names[i].data = n));
+      set(this.dirOut, says[0]);
+      set(this.tiltOut, says[1]);
       set(this.lands, lands.text);
       this.lands.classList.toggle('bad', !lands.good);
     }
